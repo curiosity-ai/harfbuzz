@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HarfBuzz/HarfBuzz.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HarfBuzz.Tests/HarfBuzz.Tests.csproj" />
+  </Folder>
+</Solution>

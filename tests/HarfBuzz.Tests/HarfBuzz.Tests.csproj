@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/HarfBuzz/HarfBuzz.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fonts/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="HarfBuzzReference.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

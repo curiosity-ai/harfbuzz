@@ -323,16 +323,108 @@ internal static class KerxTable
     }
 
     /// <summary><c>hb_ot_layout_kern</c> → <c>kern::apply</c>.</summary>
-    public static void ApplyKern(ref AatApplyContext c)
+    public static void ApplyKern(ref AatApplyContext c, AatSubtableAccel[] accels)
     {
         if (KernFlavor(c.Table) is KerxFlavor flavor)
         {
-            Apply(ref c, flavor);
+            Apply(ref c, flavor, accels);
         }
     }
 
+    /// <summary><c>kern::create_accelerator_data</c>.</summary>
+    public static AatSubtableAccel[] CreateKernAccel(ReadOnlySpan<byte> t, uint numGlyphs) =>
+        KernFlavor(t) is KerxFlavor flavor ? CreateAccel(t, flavor, numGlyphs) : [];
+
+    /// <summary><c>KerxTable::create_accelerator_data</c> (<c>KerxSubTable::collect_glyphs</c> per subtable).</summary>
+    public static AatSubtableAccel[] CreateAccel(ReadOnlySpan<byte> t, KerxFlavor flavor, uint numGlyphs)
+    {
+        if (t.IsEmpty)
+        {
+            return [];
+        }
+        ReadTableHeader(t, flavor, out uint count, out int st);
+        var accels = new AatSubtableAccel[count];
+        bool extended = Extended(flavor);
+        int u = HbUintSize(flavor);
+        for (uint i = 0; i < count; i++)
+        {
+            var a = new AatSubtableAccel();
+            accels[i] = a;
+            var h = new Header(t, st, flavor);
+            int body = st + h.Size;
+            switch (h.Type)
+            {
+                case 0:
+                {
+                    uint n = ReadHbUint(t, body, flavor);
+                    int pairs = body + (4 * u);
+                    for (uint p = 0; p < n; p++)
+                    {
+                        a.FirstSet.Add(R.U16(t, pairs + ((int)p * 6)));
+                        a.SecondSet.Add(R.U16(t, pairs + ((int)p * 6) + 2));
+                    }
+                    break;
+                }
+                case 1:
+                {
+                    var machine = new StateTable(t, body, extended, extended ? 2 : 0);
+                    var dc = new Format1Context(extended, body, 0, false, 0);
+                    AatCollect.InitialGlyphs(t, machine, numGlyphs, a.FirstSet, dc);
+                    a.SecondSetGates = AatCollect.SecondGlyphs(t, machine, numGlyphs, a.SecondSet, dc);
+                    break;
+                }
+                case 2:
+                {
+                    int left = st + (int)Math.Min(ReadHbUint(t, body + u, flavor), int.MaxValue / 2);
+                    int right = st + (int)Math.Min(ReadHbUint(t, body + (2 * u), flavor), int.MaxValue / 2);
+                    if (extended)
+                    {
+                        AatCollect.LookupGlyphs(t, left, numGlyphs, a.FirstSet, default, filtered: false);
+                        AatCollect.LookupGlyphs(t, right, numGlyphs, a.SecondSet, default, filtered: false);
+                    }
+                    else
+                    {
+                        AatCollect.ClassTableGlyphs(t, left, a.FirstSet, default, filtered: false, 2);
+                        AatCollect.ClassTableGlyphs(t, right, a.SecondSet, default, filtered: false, 2);
+                    }
+                    break;
+                }
+                case 3:
+                    if (!extended && R.U16(t, body) != 0 && numGlyphs > 0)
+                    {
+                        a.FirstSet.AddRange(0, numGlyphs - 1);
+                        a.SecondSet.AddRange(0, numGlyphs - 1);
+                    }
+                    break;
+                case 4:
+                    if (extended)
+                    {
+                        var machine = new StateTable(t, body, true, 2);
+                        var dc = new Format4Context(0, 0);
+                        AatCollect.InitialGlyphs(t, machine, numGlyphs, a.FirstSet, dc);
+                        a.SecondSetGates = AatCollect.SecondGlyphs(t, machine, numGlyphs, a.SecondSet, dc);
+                    }
+                    break;
+                case 6:
+                    if (extended)
+                    {
+                        bool isLong = (R.U32(t, body) & 1) != 0;
+                        int row = st + (int)Math.Min(R.U32(t, body + 8), int.MaxValue / 2);
+                        int column = st + (int)Math.Min(R.U32(t, body + 12), int.MaxValue / 2);
+                        AatCollect.LookupGlyphs(t, row, numGlyphs, a.FirstSet, default, filtered: false, isLong ? 4 : 2);
+                        AatCollect.LookupGlyphs(t, column, numGlyphs, a.SecondSet, default, filtered: false, isLong ? 4 : 2);
+                    }
+                    break;
+                default:
+                    break;
+            }
+            st = After(st, h.Length);
+        }
+        return accels;
+    }
+
     /// <summary><c>KerxTable::apply</c>.</summary>
-    public static bool Apply(ref AatApplyContext c, KerxFlavor flavor)
+    public static bool Apply(ref AatApplyContext c, KerxFlavor flavor, AatSubtableAccel[] accels)
     {
         Buffer buffer = c.Buffer;
         buffer.UnsafeToConcat();
@@ -353,6 +445,26 @@ internal static class KerxTable
             }
             if (buffer.Direction.IsHorizontal() != h.IsHorizontal)
             {
+                goto skip;
+            }
+            AatSubtableAccel? accel = i < accels.Length ? accels[i] : null;
+            c.FirstSet = accel?.FirstSet;
+            c.SecondSet = accel?.SecondSet;
+            c.SecondSetGates = accel?.SecondSetGates ?? false;
+            if (!c.BufferIntersectsMachine())
+            {
+                if (buffer.Messaging)
+                {
+                    buffer.Message(c.Font, $"skipped subtable {i} because no glyph matches");
+                }
+                goto skip;
+            }
+            if (!c.BufferIntersectsSecond())
+            {
+                if (buffer.Messaging)
+                {
+                    buffer.Message(c.Font, $"skipped subtable {i} because no completer glyph matches");
+                }
                 goto skip;
             }
             bool reverse = h.Backwards != buffer.Direction.IsBackward();
@@ -552,21 +664,17 @@ internal static class KerxTable
             ReadOnlySpan<byte> t = c.Table;
             uint numGlyphs = c.NumGlyphs;
             uint l, r;
+            if (!c.FirstSet!.Has(left) || !c.SecondSet!.Has(right))
+            {
+                return 0;
+            }
             if (flavor == KerxFlavor.Kerx)
             {
-                if (!AatLookup.Covers(t, leftClassTable, left, numGlyphs) || !AatLookup.Covers(t, rightClassTable, right, numGlyphs))
-                {
-                    return 0;
-                }
                 l = AatLookup.GetClass(t, leftClassTable, left, numGlyphs, 0);
                 r = AatLookup.GetClass(t, rightClassTable, right, numGlyphs, 0);
             }
             else
             {
-                if (!AatClassTable.Covers(t, leftClassTable, left, 2) || !AatClassTable.Covers(t, rightClassTable, right, 2))
-                {
-                    return 0;
-                }
                 l = AatClassTable.GetClass(t, leftClassTable, left, 0, 2);
                 r = AatClassTable.GetClass(t, rightClassTable, right, 0, 2);
             }
@@ -620,7 +728,7 @@ internal static class KerxTable
             int column = st + (int)Math.Min(R.U32(t, body + 12), int.MaxValue / 2);
             long array = st + (long)R.U32(t, body + 16);
             long vector = st + (long)R.U32(t, body + 20);
-            if (!AatLookup.Covers(t, row, left, numGlyphs) || !AatLookup.Covers(t, column, right, numGlyphs))
+            if (!c.FirstSet!.Has(left) || !c.SecondSet!.Has(right))
             {
                 return 0;
             }
@@ -775,6 +883,8 @@ internal static class KerxTable
         }
 
         public readonly bool InPlace => true;
+
+        public readonly bool IsActionInitiable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & 0x8000) != 0;
 
         private readonly bool PerformsAction(ReadOnlySpan<byte> t, int entry) =>
             extended ? R.U16(t, entry + 4) != 0xFFFF : (StateTable.Flags(t, entry) & 0x3FFF) != 0;
@@ -937,6 +1047,8 @@ internal static class KerxTable
         private int _mark;
 
         public readonly bool InPlace => true;
+
+        public readonly bool IsActionInitiable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & 0x8000) != 0;
 
         public readonly bool IsActionable(ReadOnlySpan<byte> t, int entry) => R.U16(t, entry + 4) != 0xFFFF;
 

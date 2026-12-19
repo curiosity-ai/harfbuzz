@@ -10,11 +10,88 @@ internal readonly struct MortMorx
 {
     public readonly ReadOnlyMemory<byte> Blob;
     public readonly bool Extended;
+    private readonly AatSubtableAccel[]?[] _accels;
+    private readonly uint _numGlyphs;
 
-    public MortMorx(ReadOnlyMemory<byte> blob, bool extended)
+    public MortMorx(ReadOnlyMemory<byte> blob, bool extended, uint numGlyphs = 0)
     {
         Blob = blob;
         Extended = extended;
+        _numGlyphs = numGlyphs;
+        _accels = R.U16(blob.Span, 0) != 0 ? new AatSubtableAccel[]?[R.U32(blob.Span, 4)] : [];
+    }
+
+    /// <summary><c>accelerator_t::get_accel</c>: the subtable glyph sets of chain <paramref name="index"/>, built on first use.</summary>
+    private AatSubtableAccel[]? GetAccel(uint index, int chain)
+    {
+        if (index >= _accels.Length)
+        {
+            return null;
+        }
+        AatSubtableAccel[]? accel = Volatile.Read(ref _accels[index]);
+        if (accel is null)
+        {
+            accel = CreateChainAccel(Blob.Span, chain);
+            accel = Interlocked.CompareExchange(ref _accels[index], accel, null) ?? accel;
+        }
+        return accel;
+    }
+
+    /// <summary><c>hb_aat_layout_chain_accelerator_t::create</c> / <c>Chain::accelerate</c>.</summary>
+    private AatSubtableAccel[] CreateChainAccel(ReadOnlySpan<byte> t, int chain)
+    {
+        ReadChain(t, chain, out _, out _, out uint featureCount, out uint count);
+        var accels = new AatSubtableAccel[count];
+        int subtable = After(chain + ChainHeaderSize, (long)featureCount * 12);
+        uint numGlyphs = _numGlyphs;
+        for (uint i = 0; i < count; i++)
+        {
+            var a = new AatSubtableAccel();
+            accels[i] = a;
+            int body = subtable + SubtableHeaderSize;
+            switch (ReadHbUint(t, subtable + HbUintSize) & 0xFF)
+            {
+                case 0:
+                {
+                    var machine = new StateTable(t, body, Extended, 0);
+                    var dc = new RearrangementContext();
+                    AatCollect.InitialGlyphs(t, machine, numGlyphs, a.FirstSet, dc);
+                    a.SecondSetGates = AatCollect.SecondGlyphs(t, machine, numGlyphs, a.SecondSet, dc);
+                    break;
+                }
+                case 1:
+                {
+                    var machine = new StateTable(t, body, Extended, 4);
+                    var dc = new ContextualContext(Extended, body, 0);
+                    AatCollect.InitialGlyphs(t, machine, numGlyphs, a.FirstSet, dc);
+                    a.SecondSetGates = AatCollect.SecondGlyphs(t, machine, numGlyphs, a.SecondSet, dc);
+                    break;
+                }
+                case 2:
+                {
+                    var machine = new StateTable(t, body, Extended, Extended ? 2 : 0);
+                    var dc = new LigatureContext(Extended, body, 0, 0, 0);
+                    AatCollect.InitialGlyphs(t, machine, numGlyphs, a.FirstSet, dc);
+                    a.SecondSetGates = AatCollect.SecondGlyphs(t, machine, numGlyphs, a.SecondSet, dc);
+                    break;
+                }
+                case 4:
+                    AatCollect.LookupGlyphs(t, body, numGlyphs, a.FirstSet, default, filtered: false);
+                    break;
+                case 5:
+                {
+                    var machine = new StateTable(t, body, Extended, 4);
+                    var dc = new InsertionContext(0);
+                    AatCollect.InitialGlyphs(t, machine, numGlyphs, a.FirstSet, dc);
+                    a.SecondSetGates = AatCollect.SecondGlyphs(t, machine, numGlyphs, a.SecondSet, dc);
+                    break;
+                }
+                default:
+                    break;
+            }
+            subtable = After(subtable, ReadHbUint(t, subtable));
+        }
+        return accels;
     }
 
     public bool HasData => R.U16(Blob.Span, 0) != 0;
@@ -272,15 +349,18 @@ internal readonly struct MortMorx
             return;
         }
         c.Buffer.UnsafeToConcat();
+        c.BufferGlyphs?.Setup(c.Buffer);
         ReadOnlySpan<byte> t = c.Table;
         int chain = 8;
         uint count = ChainCount;
+        int lookupIndex = 0;
         for (uint i = 0; i < count; i++)
         {
+            AatSubtableAccel[]? accel = GetAccel(i, chain);
             List<AatRangeFlags>? ranges = i < map.ChainFlags.Count ? map.ChainFlags[(int)i] : null;
             c.RangeFlags = ranges is null ? default : System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ranges);
             c.HasRangeFlags = ranges is not null;
-            ApplyChain(ref c, chain);
+            ApplyChain(ref c, chain, accel, ref lookupIndex);
             if (!c.Buffer.Successful)
             {
                 return;
@@ -291,7 +371,7 @@ internal readonly struct MortMorx
     }
 
     /// <summary><c>Chain::apply</c>.</summary>
-    private void ApplyChain(ref AatApplyContext c, int chain)
+    private void ApplyChain(ref AatApplyContext c, int chain, AatSubtableAccel[]? accel, ref int lookupIndex)
     {
         ReadOnlySpan<byte> t = c.Table;
         ReadChain(t, chain, out _, out _, out uint featureCount, out uint count);
@@ -320,10 +400,30 @@ internal readonly struct MortMorx
                 goto skip;
             }
             c.SubtableFlags = subtableFlags;
+            AatSubtableAccel? sa = accel is not null && i < accel.Length ? accel[i] : null;
+            c.FirstSet = sa?.FirstSet;
+            c.SecondSet = sa?.SecondSet;
+            c.SecondSetGates = sa?.SecondSetGates ?? false;
+            if (!c.BufferIntersectsMachine())
+            {
+                if (buffer.Messaging)
+                {
+                    buffer.Message(c.Font, $"skipped chainsubtable {lookupIndex} because no glyph matches");
+                }
+                goto skip;
+            }
+            if (!c.BufferIntersectsSecond())
+            {
+                if (buffer.Messaging)
+                {
+                    buffer.Message(c.Font, $"skipped chainsubtable {lookupIndex} because no completer glyph matches");
+                }
+                goto skip;
+            }
             bool reverse = (coverage & 0x10) != 0
                 ? (coverage & 0x40) != 0
                 : ((coverage & 0x40) != 0) != buffer.Direction.IsBackward();
-            if (buffer.Messaging && !buffer.Message(c.Font, $"start chainsubtable {i}"))
+            if (buffer.Messaging && !buffer.Message(c.Font, $"start chainsubtable {lookupIndex}"))
             {
                 goto skip;
             }
@@ -334,7 +434,7 @@ internal readonly struct MortMorx
             ApplySubtable(ref c, subtable, coverageField & 0xFF);
             if (buffer.Messaging)
             {
-                buffer.Message(c.Font, $"end chainsubtable {i}");
+                buffer.Message(c.Font, $"end chainsubtable {lookupIndex}");
             }
             if (!buffer.Successful)
             {
@@ -342,6 +442,7 @@ internal readonly struct MortMorx
             }
         skip:
             subtable = After(subtable, ReadHbUint(t, subtable));
+            lookupIndex++;
         }
         if (c.BufferIsReversed)
         {
@@ -438,6 +539,8 @@ internal readonly struct MortMorx
 
         public readonly bool InPlace => true;
 
+        public readonly bool IsActionInitiable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & 0x8000) != 0;
+
         public readonly bool IsActionable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & Verb) != 0;
 
         public void Transition(ref AatApplyContext c, in StateTable machine, int entry)
@@ -506,6 +609,8 @@ internal readonly struct MortMorx
         private int _mark;
 
         public readonly bool InPlace => true;
+
+        public readonly bool IsActionInitiable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & 0x8000) != 0;
 
         public readonly bool IsActionable(ReadOnlySpan<byte> t, int entry) =>
             extended
@@ -602,6 +707,8 @@ internal readonly struct MortMorx
         }
 
         public readonly bool InPlace => false;
+
+        public readonly bool IsActionInitiable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & 0x8000) != 0;
 
         private readonly bool PerformsAction(ReadOnlySpan<byte> t, int entry) =>
             extended ? (StateTable.Flags(t, entry) & 0x2000) != 0 : (StateTable.Flags(t, entry) & 0x3FFF) != 0;
@@ -733,6 +840,8 @@ internal readonly struct MortMorx
         private int _mark;
 
         public readonly bool InPlace => false;
+
+        public readonly bool IsActionInitiable(ReadOnlySpan<byte> t, int entry) => (StateTable.Flags(t, entry) & 0x8000) != 0;
 
         public readonly bool IsActionable(ReadOnlySpan<byte> t, int entry) =>
             (StateTable.Flags(t, entry) & (CurrentInsertCount | MarkedInsertCount)) != 0 &&

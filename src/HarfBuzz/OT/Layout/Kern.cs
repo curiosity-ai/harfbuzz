@@ -25,7 +25,7 @@ internal static class Kern
             return;
         }
         var c = new AatApplyContext(plan, font, buffer, font.Face.Aat.Kern.Span);
-        KerxTable.ApplyKern(ref c);
+        KerxTable.ApplyKern(ref c, font.Face.Aat.KernAccel);
         if (buffer.Messaging)
         {
             buffer.Message(font, "end table kern");

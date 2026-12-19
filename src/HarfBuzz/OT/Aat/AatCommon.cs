@@ -592,6 +592,11 @@ internal ref struct AatApplyContext
     public uint SubtableFlags;
     public bool BufferIsReversed;
     public readonly uint NumGlyphs;
+    /// <summary>The buffer glyphs for the subtable skip tests (morx only), or null to scan the buffer.</summary>
+    public AatBufferGlyphs? BufferGlyphs;
+    public GlyphSet? FirstSet;
+    public GlyphSet? SecondSet;
+    public bool SecondSetGates;
 
     public AatApplyContext(ShapePlan plan, Font font, Buffer buffer, ReadOnlySpan<byte> table)
     {
@@ -607,6 +612,22 @@ internal ref struct AatApplyContext
 
     public readonly ReadOnlySpan<byte> Table => Sanitizer.Data;
 
+    /// <summary><c>buffer_intersects_machine</c>.</summary>
+    public readonly bool BufferIntersectsMachine() =>
+        FirstSet is not null && (BufferGlyphs is { } g ? g.Intersects(FirstSet, Buffer) : AatBufferGlyphs.ScanIntersects(FirstSet, Buffer));
+
+    /// <summary><c>buffer_intersects_second</c>.</summary>
+    public readonly bool BufferIntersectsSecond() =>
+        !SecondSetGates || (BufferGlyphs is { } g ? g.Intersects(SecondSet!, Buffer) : AatBufferGlyphs.ScanIntersects(SecondSet!, Buffer));
+
+    private readonly void Collect(uint glyph)
+    {
+        if (BufferGlyphs is { Using: true } g)
+        {
+            g.Add(glyph);
+        }
+    }
+
     public void ReverseBuffer()
     {
         Buffer.Reverse();
@@ -618,6 +639,10 @@ internal ref struct AatApplyContext
     {
         Buffer buffer = Buffer;
         ReadOnlySpan<byte> t = Table;
+        for (int i = 0; i < count; i++)
+        {
+            Collect(R.U16(t, glyphs + (2 * i)));
+        }
         for (int i = 0; i < count; i++)
         {
             uint glyph = R.U16(t, glyphs + (2 * i));
@@ -652,6 +677,7 @@ internal ref struct AatApplyContext
             buffer.ScratchFlags |= AatConst.AatHasDeleted;
             GlyphInfoProps.SetAatDeleted(ref buffer.Cur());
         }
+        Collect(glyph);
         if (HasGlyphClasses)
         {
             buffer.Cur().GlyphProps = Gdef.GetGlyphProps(glyph);
@@ -664,6 +690,7 @@ internal ref struct AatApplyContext
         Buffer buffer = Buffer;
         buffer.ScratchFlags |= AatConst.AatHasDeleted;
         GlyphInfoProps.SetAatDeleted(ref buffer.Cur());
+        Collect(AatConst.DeletedGlyph);
         return buffer.ReplaceGlyph(AatConst.DeletedGlyph);
     }
 
@@ -676,6 +703,7 @@ internal ref struct AatApplyContext
             buffer.ScratchFlags |= AatConst.AatHasDeleted;
             GlyphInfoProps.SetAatDeleted(ref buffer.Info[i]);
         }
+        Collect(glyph);
         if (HasGlyphClasses)
         {
             buffer.Info[i].GlyphProps = Gdef.GetGlyphProps(glyph);
@@ -728,11 +756,9 @@ internal ref struct AatApplyContext
 }
 
 /// <summary>The <c>driver_context_t</c> of a state-machine subtable.</summary>
-internal interface IAatDriverContext
+internal interface IAatDriverContext : AatCollect.IEntryPredicates
 {
     bool InPlace { get; }
-
-    bool IsActionable(ReadOnlySpan<byte> t, int entry);
 
     void Transition(ref AatApplyContext c, in StateTable machine, int entry);
 }

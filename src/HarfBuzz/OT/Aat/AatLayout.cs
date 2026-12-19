@@ -42,22 +42,32 @@ internal sealed class AatFace
     public readonly Trak Trak;
     public readonly Feat Feat;
     public readonly bool HasStat;
+    private readonly uint _numGlyphs;
+    private AatSubtableAccel[]? _kerxAccel;
+    private AatSubtableAccel[]? _kernAccel;
+
+    /// <summary>The kerx subtable glyph sets (<c>kerx::accelerator_t::accel_data</c>).</summary>
+    public AatSubtableAccel[] KerxAccel => _kerxAccel ?? Interlocked.CompareExchange(ref _kerxAccel, KerxTable.CreateAccel(Kerx.Span, KerxFlavor.Kerx, _numGlyphs), null) ?? _kerxAccel;
+
+    /// <summary>The kern subtable glyph sets (<c>kern::accelerator_t::accel_data</c>).</summary>
+    public AatSubtableAccel[] KernAccel => _kernAccel ?? Interlocked.CompareExchange(ref _kernAccel, KerxTable.CreateKernAccel(Kern.Span, _numGlyphs), null) ?? _kernAccel;
 
     public AatFace(Face face)
     {
         uint numGlyphs = (uint)face.GlyphCount;
+        _numGlyphs = numGlyphs;
         ReadOnlyMemory<byte> morx = face.ReferenceTable(new Tag(OtTags.T("morx")));
         if (!MortMorx.Sanitize(morx.Span, extended: true, numGlyphs) || IsMorxBlocklisted(face, morx.Length))
         {
             morx = ReadOnlyMemory<byte>.Empty;
         }
-        Morx = new MortMorx(morx, extended: true);
+        Morx = new MortMorx(morx, extended: true, numGlyphs);
         ReadOnlyMemory<byte> mort = face.ReferenceTable(new Tag(OtTags.T("mort")));
         if (!MortMorx.Sanitize(mort.Span, extended: false, numGlyphs))
         {
             mort = ReadOnlyMemory<byte>.Empty;
         }
-        Mort = new MortMorx(mort, extended: false);
+        Mort = new MortMorx(mort, extended: false, numGlyphs);
         ReadOnlyMemory<byte> kerx = face.ReferenceTable(new Tag(OtTags.T("kerx")));
         Kerx = KerxTable.Sanitize(kerx.Span, KerxFlavor.Kerx, numGlyphs) ? kerx : ReadOnlyMemory<byte>.Empty;
         ReadOnlyMemory<byte> kern = face.ReferenceTable(new Tag(OtTags.Kern));
@@ -221,7 +231,13 @@ internal static class AatLayout
             return;
         }
         var c = new AatApplyContext(plan, font, buffer, table.Blob.Span);
+        AatBufferGlyphs? glyphs = table.Extended ? AatBufferGlyphs.Rent() : null;
+        c.BufferGlyphs = glyphs;
         table.Apply(ref c, map);
+        if (glyphs is not null)
+        {
+            AatBufferGlyphs.Return(glyphs);
+        }
         if (buffer.Messaging)
         {
             buffer.Message(font, $"end table {name}");
@@ -252,7 +268,7 @@ internal static class AatLayout
         }
         var c = new AatApplyContext(plan, font, buffer, aat.Kerx.Span);
         c.AnkrTable = aat.Ankr.Span;
-        KerxTable.Apply(ref c, KerxFlavor.Kerx);
+        KerxTable.Apply(ref c, KerxFlavor.Kerx, aat.KerxAccel);
         if (buffer.Messaging)
         {
             buffer.Message(font, "end table kerx");

@@ -7,7 +7,7 @@ hbref = os.environ.get('HBREF', './hbref')
 for l in open(sys.argv[1]):
     m = re.match(r'^(\S+)#(\d+) \[([^\]]+)\]: glyph (\d+): (.*)$', l.strip())
     if not m: 
-        if l.startswith('# AAT'): break
+        if l.startswith('# Native'): break
         continue
     path, idx, grp, g, msg = m.groups()
     ref = subprocess.run([hbref,'--metrics',path,idx,g],capture_output=True,text=True).stdout.strip()

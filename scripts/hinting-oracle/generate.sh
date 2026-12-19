@@ -32,3 +32,5 @@ gen plex-regular tests/HarfBuzz.Tests/Fonts/ibm-plex-sans/IBMPlexSans-Regular.tt
 gen plex-italic tests/HarfBuzz.Tests/Fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf 0 "$latin" "11 19.5"
 gen lilex-regular tests/HarfBuzz.Tests/Fonts/lilex/Lilex-Regular.ttf 0 "$latin"
 gen lilex-bold tests/HarfBuzz.Tests/Fonts/lilex/Lilex-Bold.ttf 0 "$latin" "11 19.5"
+gen inter-cff tests/HarfBuzz.Tests/Fonts/inter/Inter-Regular-subset.otf 0 "$latin"
+gen source-han-cid .references/harfbuzz/test/subset/data/fonts/SourceHanSans-Regular_subset.otf 0 '永中文字体渲染测试一二三国あいアイ의한' "9 13 19.5 26"

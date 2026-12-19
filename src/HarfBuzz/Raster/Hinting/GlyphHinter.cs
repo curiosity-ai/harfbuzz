@@ -3,6 +3,7 @@
 // the TrueType interpreter for glyf fonts with hinting instructions, CFF hinting for CFF fonts and the
 // automatic hinter otherwise.
 using System.Runtime.CompilerServices;
+using HarfBuzz.Raster.Hinting.Cff;
 using HarfBuzz.Raster.Hinting.TrueType;
 
 namespace HarfBuzz.Raster.Hinting;
@@ -31,6 +32,9 @@ public sealed class GlyphHinter
     private const int MaxCachedInstances = 8;
 
     private readonly List<Entry> _glyfEntries = new(MaxCachedInstances);
+    private readonly List<Entry> _cffEntries = new(MaxCachedInstances);
+    private readonly CffGlyphDrawer _cffDrawer = new();
+    private readonly CffSubfont _scratchSubfont = new();
     private ulong _serial;
     private readonly TtGlyphLoader _ttLoader = new();
 
@@ -46,6 +50,8 @@ public sealed class GlyphHinter
     private sealed class FaceData(FontFace face)
     {
         public readonly TtOutlines? Glyf = face.OutlineFormat == OutlineFormat.TrueType && face.Variations.IsEmpty ? TtOutlines.TryCreate(face) : null;
+
+        public readonly CffOutlines? Cff = face.OutlineFormat == OutlineFormat.Cff && face.Variations.IsEmpty ? CffOutlines.TryCreate(face) : null;
     }
 
     private sealed class Entry
@@ -55,6 +61,7 @@ public sealed class GlyphHinter
         public ulong Serial;
         public bool Enabled;
         public readonly TtHintInstance Instance = new();
+        public readonly List<CffSubfont> Subfonts = [];
     }
 
     /// <summary>
@@ -78,7 +85,11 @@ public sealed class GlyphHinter
     }
 
     /// <summary>True when <see cref="TryGetOutline"/> supports <paramref name="face"/>; otherwise callers draw it unhinted.</summary>
-    public static bool Supports(FontFace face) => s_faces.GetValue(face, f => new FaceData(f)).Glyf is not null;
+    public static bool Supports(FontFace face)
+    {
+        FaceData data = s_faces.GetValue(face, f => new FaceData(f));
+        return data.Glyf is not null || data.Cff is not null;
+    }
 
     private bool Draw(FontFace face, GlyphId glyph, float pixelSize, HintedOutline output)
     {
@@ -93,19 +104,69 @@ public sealed class GlyphHinter
                 // TODO: skrifa's automatic hinter; until it is ported, draw as skrifa does unhinted.
                 return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
             }
-            Entry entry = GetEntry(face, glyf, pixelSize > 0 ? pixelSize : 0);
+            Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, e => Configure(e.Instance, glyf, e.Size));
             if (!entry.Enabled)
             {
                 return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
             }
             return _ttLoader.Draw(glyf, glyph.Value, ppem, entry.Instance, output);
         }
+        if (data.Cff is { } cff)
+        {
+            if (glyph.Value >= cff.GlyphCount)
+            {
+                return false;
+            }
+            float? ppem = pixelSize > 0 && cff.UnitsPerEm > 0 ? pixelSize : null;
+            Entry entry = GetEntry(_cffEntries, face, pixelSize > 0 ? pixelSize : 0, e => ConfigureCff(e, cff, ppem));
+            int subfontIndex = cff.SubfontIndex(glyph.Value);
+            if (entry.Enabled)
+            {
+                return subfontIndex < entry.Subfonts.Count && _cffDrawer.Draw(cff, entry.Subfonts[subfontIndex], glyph.Value, true, output);
+            }
+            // Unhinted, as skrifa's draw_unhinted: a subfont for this glyph only.
+            try
+            {
+                cff.SetupSubfont(_scratchSubfont, subfontIndex, ppem);
+            }
+            catch (Exception e) when (e is CffException or IndexOutOfRangeException or ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+            return _cffDrawer.Draw(cff, _scratchSubfont, glyph.Value, false, output);
+        }
         return false;
     }
 
-    private Entry GetEntry(FontFace face, TtOutlines outlines, float size)
+    /// <summary>skrifa's <c>HintingInstance::reconfigure</c> for CFF: one subfont per font DICT; any failure disables hinting.</summary>
+    private static bool ConfigureCff(Entry entry, CffOutlines cff, float? ppem)
     {
-        List<Entry> entries = _glyfEntries;
+        int count = cff.SubfontCount;
+        while (entry.Subfonts.Count < count)
+        {
+            entry.Subfonts.Add(new CffSubfont());
+        }
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                cff.SetupSubfont(entry.Subfonts[i], i, ppem);
+            }
+        }
+        catch (Exception e) when (e is CffException or IndexOutOfRangeException or ArgumentOutOfRangeException)
+        {
+            entry.Subfonts.Clear();
+            return false;
+        }
+        if (entry.Subfonts.Count > count)
+        {
+            entry.Subfonts.RemoveRange(count, entry.Subfonts.Count - count);
+        }
+        return true;
+    }
+
+    private Entry GetEntry(List<Entry> entries, FontFace face, float size, Func<Entry, bool> configure)
+    {
         ulong foundSerial = ulong.MaxValue;
         int foundIndex = 0;
         Entry? entry = null;
@@ -144,7 +205,7 @@ public sealed class GlyphHinter
             entry.Size = size;
             // skrifa: an instance whose fpgm or prep fails is not created, and one whose prep disables
             // hinting draws unhinted; swash then draws unhinted either way.
-            entry.Enabled = Configure(entry.Instance, outlines, size);
+            entry.Enabled = configure(entry);
         }
         return entry;
     }

@@ -700,7 +700,7 @@ internal sealed partial class ApplyContext
             {
                 continue;
             }
-            bool applied = TableIndex == 0 ? ApplySubst(l.SubtableTypes[i], sub, l.SubtableCaches[i]) : ApplyPos(l.SubtableTypes[i], sub, l.SubtableCaches[i]);
+            bool applied = TableIndex == 0 ? ApplySubst(l.SubtableTypes[i], sub, l.SubtableCaches[i], l.SetDigests[i]) : ApplyPos(l.SubtableTypes[i], sub, l.SubtableCaches[i], l.SetDigests[i]);
             if (applied)
             {
                 return true;

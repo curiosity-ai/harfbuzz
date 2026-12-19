@@ -531,6 +531,14 @@ internal sealed class LookupInfo
     /// first <see cref="GsubGpos.MaxCachedSubtables"/> subtables), null for subtables without one. Shared by every thread shaping with the face.
     /// </summary>
     public ushort[]?[] SubtableCaches = [];
+
+    /// <summary>
+    /// Second-glyph digests per set of the cached LigatureSubstFormat1 subtables (one per ligature set; the
+    /// <c>seconds</c> digest of <c>LigatureSubstFormat1::external_cache_t</c>, kept per set) and
+    /// PairPosFormat1 subtables (one per pair set, <c>PairPosFormat1::external_cache_t::pair_sets</c>).
+    /// A glyph outside the digest cannot be the second glyph of any entry of the set.
+    /// </summary>
+    public SetDigest[]?[] SetDigests = [];
 }
 
 /// <summary>The GSUB/GPOS common header (<c>GSUBGPOS</c>) with script, feature and lookup lists.</summary>
@@ -1067,11 +1075,16 @@ internal sealed class GsubGpos
         info.SubtableTypes = [.. types];
         info.SubtableDigests = new SetDigest[subs.Count];
         info.SubtableCaches = new ushort[]?[subs.Count];
+        info.SetDigests = new SetDigest[]?[subs.Count];
         for (int i = 0; i < subs.Count; i++)
         {
             if (i < MaxCachedSubtables)
             {
                 info.SubtableCaches[i] = CreateSubtableCache(t, subs[i], types[i]);
+                if (subs[i] != 0 && R.U16(t, subs[i]) == 1 && (IsGsub ? types[i] == 4 : types[i] == 2))
+                {
+                    info.SetDigests[i] = IsGsub ? CreateLigatureSetDigests(t, subs[i]) : CreatePairSetDigests(t, subs[i]);
+                }
             }
             info.SubtableDigests[i] = SubtableDigest(t, subs[i], types[i]);
             info.Digest.Union(info.SubtableDigests[i]);
@@ -1148,6 +1161,57 @@ internal sealed class GsubGpos
             }
         }
         return true;
+    }
+
+    /// <summary>PairPosFormat1: the second-glyph digest of each pair set (empty for a null set, which never matches).</summary>
+    private static SetDigest[] CreatePairSetDigests(ReadOnlySpan<byte> t, int sub)
+    {
+        int len1 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 4) & 0xFFu);
+        int len2 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 6) & 0xFFu);
+        int recordSize = 2 + ((len1 + len2) * 2);
+        int count = R.U16(t, sub + 8);
+        var digests = new SetDigest[count];
+        for (int i = 0; i < count; i++)
+        {
+            int set = Off(t, sub, 10 + (i * 2));
+            int n = set == 0 ? 0 : R.U16(t, set);
+            for (int j = 0; j < n; j++)
+            {
+                digests[i].Add(R.U16(t, set + 2 + (j * recordSize)));
+            }
+        }
+        return digests;
+    }
+
+    /// <summary>
+    /// LigatureSubstFormat1: per ligature set, the first components of its ligatures; full unless every
+    /// ligature of the set is non-null with two or more components, so that a miss means exactly what the
+    /// apply loop concludes (no ligature applies and the result is unsafe to concat).
+    /// </summary>
+    private static SetDigest[] CreateLigatureSetDigests(ReadOnlySpan<byte> t, int sub)
+    {
+        int count = R.U16(t, sub + 4);
+        var digests = new SetDigest[count];
+        for (int i = 0; i < count; i++)
+        {
+            int set = Off(t, sub, 6 + (i * 2));
+            if (set == 0)
+            {
+                continue;
+            }
+            int numLigs = R.U16(t, set);
+            for (int j = 0; j < numLigs; j++)
+            {
+                int lig = Off(t, set, 2 + (j * 2));
+                if (lig == 0 || R.U16(t, lig + 2) < 2)
+                {
+                    digests[i] = SetDigest.Full;
+                    break;
+                }
+                digests[i].Add(R.U16(t, lig + 4));
+            }
+        }
+        return digests;
     }
 
     /// <summary>PairPosFormat1: the second glyphs of every pair set.</summary>

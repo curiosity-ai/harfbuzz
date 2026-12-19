@@ -13,10 +13,10 @@ internal sealed partial class ApplyContext
     private const uint XPlacement = 0x0001, YPlacement = 0x0002, XAdvance = 0x0004, YAdvance = 0x0008,
         XPlaDevice = 0x0010, YPlaDevice = 0x0020, XAdvDevice = 0x0040, YAdvDevice = 0x0080, DevicesMask = 0x00F0;
 
-    private bool ApplyPos(int type, int sub, ushort[]? cache) => type switch
+    private bool ApplyPos(int type, int sub, ushort[]? cache, SetDigest[]? setDigests) => type switch
     {
         1 => SinglePos(sub, cache),
-        2 => PairPos(sub, cache),
+        2 => PairPos(sub, cache, setDigests),
         3 => CursivePos(sub, cache),
         4 => MarkBasePos(sub, cache),
         5 => MarkLigPos(sub, cache),
@@ -174,7 +174,7 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool PairPos(int sub, ushort[]? cache)
+    private bool PairPos(int sub, ushort[]? cache, SetDigest[]? pairSets)
     {
         ReadOnlySpan<byte> t = T;
         int format = R.U16(t, sub);
@@ -199,6 +199,13 @@ internal sealed partial class ApplyContext
         int len1 = ValueLen(vf1), len2 = ValueLen(vf2);
         if (format == 1)
         {
+            // The pair set's second-glyph digest rejects most glyphs before the search; a miss is the
+            // search's not-found result.
+            if (pairSets is not null && (uint)index < (uint)pairSets.Length && !pairSets[index].MayHave(buffer.Info[skippy.Idx].Codepoint))
+            {
+                buffer.UnsafeToConcat(buffer.Idx, skippy.Idx + 1);
+                return false;
+            }
             int set = index < R.U16(t, sub + 8) ? Off16(sub, 10 + (index * 2)) : 0;
             return PairSetApply(set, vf1, vf2, len1, len2, skippy.Idx);
         }

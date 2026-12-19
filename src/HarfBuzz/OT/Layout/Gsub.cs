@@ -4,12 +4,12 @@ namespace HarfBuzz.OT.Layout;
 internal sealed partial class ApplyContext
 {
     /// <summary>Applies one GSUB subtable of <paramref name="type"/> at <c>buffer.idx</c>.</summary>
-    private bool ApplySubst(int type, int sub, ushort[]? cache) => type switch
+    private bool ApplySubst(int type, int sub, ushort[]? cache, SetDigest[]? setDigests) => type switch
     {
         1 => SingleSubst(sub, cache),
         2 => MultipleSubst(sub, cache),
         3 => AlternateSubst(sub, cache),
-        4 => LigatureSubst(sub, cache),
+        4 => LigatureSubst(sub, cache, setDigests),
         5 => ContextApply(sub, cache),
         6 => ChainContextApply(sub, cache),
         8 => ReverseChainSingleSubst(sub, cache),
@@ -133,7 +133,7 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool LigatureSubst(int sub, ushort[]? cache)
+    private bool LigatureSubst(int sub, ushort[]? cache, SetDigest[]? setDigests)
     {
         ReadOnlySpan<byte> t = T;
         if (R.U16(t, sub) != 1)
@@ -146,10 +146,10 @@ internal sealed partial class ApplyContext
             return false;
         }
         int set = index < R.U16(t, sub + 4) ? Off16(sub, 6 + (index * 2)) : 0;
-        return set != 0 && LigatureSetApply(set);
+        return set != 0 && LigatureSetApply(set, setDigests is not null && (uint)index < (uint)setDigests.Length ? setDigests[index] : SetDigest.Full);
     }
 
-    private bool LigatureSetApply(int set)
+    private bool LigatureSetApply(int set, in SetDigest seconds)
     {
         ReadOnlySpan<byte> t = T;
         int numLigs = R.U16(t, set);
@@ -170,10 +170,18 @@ internal sealed partial class ApplyContext
         {
             return LigatureSetApplySlow(set, numLigs);
         }
+        if (!seconds.MayHave(second))
+        {
+            // Every ligature has two or more components and none starts with this glyph (see
+            // CreateLigatureSetDigests): the loop below would apply none and flag unsafe-to-concat.
+            Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo);
+            return false;
+        }
         bool unsafeToConcat = false;
         for (int i = 0; i < numLigs; i++)
         {
-            int lig = Off16(set, 2 + (i * 2));
+            int lo = R.U16(t, set + 2 + (i * 2));
+            int lig = lo == 0 ? 0 : set + lo;
             int compCount = R.U16(t, lig + 2);
             if (compCount <= 1 || R.U16(t, lig + 4) == second)
             {

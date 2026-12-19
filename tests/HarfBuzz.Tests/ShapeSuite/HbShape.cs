@@ -64,6 +64,7 @@ public static class ShapeTestFiles
     {
         var cases = new List<ShapeTestCase>();
         bool fontFuncsOt = true;
+        bool shaperOt = true, faceLoaderOt = true;
         string[] lines = File.ReadAllLines(file, Encoding.UTF8);
         for (int n = 0; n < lines.Length; n++)
         {
@@ -83,7 +84,20 @@ public static class ShapeTestFiles
                 }
                 else if (directive.StartsWith("shaper", StringComparison.Ordinal) || directive.StartsWith("face-loader", StringComparison.Ordinal))
                 {
-                    // We only have the "ot" and "fallback" shapers and the "ot" face loader.
+                    // We only have the "ot" shaper and face loader (and "fallback", which the suites
+                    // never select by directive). run-tests.py intersects the list with the supported
+                    // backends and runs nothing when the intersection is empty.
+                    string[] kv = directive.Split('=');
+                    string[] values = [.. kv[1].Split(',').Select(v => v.Trim())];
+                    bool ot = kv[0].EndsWith('-') ? !values.Contains("ot") : values.Contains("ot");
+                    if (directive.StartsWith("shaper", StringComparison.Ordinal))
+                    {
+                        shaperOt = ot;
+                    }
+                    else
+                    {
+                        faceLoaderOt = ot;
+                    }
                 }
                 continue;
             }
@@ -104,7 +118,7 @@ public static class ShapeTestFiles
                 continue;
             }
             string options = parts[1];
-            if (!fontFuncsOt || HasUnsupportedBackend(options))
+            if (!fontFuncsOt || !shaperOt || !faceLoaderOt || HasUnsupportedBackend(options))
             {
                 skipped++;
                 continue;

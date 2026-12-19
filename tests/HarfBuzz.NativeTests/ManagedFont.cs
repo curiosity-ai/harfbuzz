@@ -65,6 +65,14 @@ public sealed class ManagedFont
         return sink.Ops;
     }
 
+    /// <summary>The glyph outline from <see cref="Font.DrawGlyph{TSink}(uint, ref TSink)"/> (with the font's variations).</summary>
+    public List<PathOp> DrawWithFont(uint glyph)
+    {
+        var sink = new RecordingSink();
+        Font.DrawGlyph(glyph, ref sink);
+        return sink.Ops;
+    }
+
     private struct RecordingSink() : IGlyphOutlineSink
     {
         public readonly List<PathOp> Ops = [];

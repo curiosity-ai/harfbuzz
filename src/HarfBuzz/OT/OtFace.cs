@@ -96,6 +96,26 @@ internal sealed class OtFace
         }
     }
 
+    public bool HasCffOutlines => _cff is not null;
+
+    /// <summary>Streams a CFF glyph outline (unscaled, y up).</summary>
+    public bool DrawCff<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform)
+        where TSink : IGlyphOutlineSink
+    {
+        if (_cff is null || glyph > ushort.MaxValue)
+        {
+            return false;
+        }
+        try
+        {
+            return _cff.Decode(Face.Data.Span.Slice(_cffOffset, _cffLength), (ushort)glyph, ref sink, transform);
+        }
+        catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or FontFormatException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>glyf_accelerator_t::num_glyphs.</summary>
     public readonly int GlyfGlyphCount;
 

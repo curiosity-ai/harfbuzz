@@ -377,6 +377,152 @@ internal static class Glyf
 
     private static List<ContourPoint> Scratch => t_points ??= [];
 
+    /// <summary>
+    /// Draws a glyf outline with the font's variations applied (<c>glyf::get_path</c> with
+    /// <c>path_builder_t</c>; quadratic contours only). Points are passed through <paramref name="transform"/>.
+    /// </summary>
+    public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform)
+        where TSink : IGlyphOutlineSink
+    {
+        var pts = Scratch;
+        if (!LoadPoints(font, glyph, pts))
+        {
+            return false;
+        }
+        int count = pts.Count - PhantomCount;
+        var builder = new PathBuilder<TSink>(transform);
+        for (int i = 0; i < count; i++)
+        {
+            if (pts[i].OnCurve)
+            {
+                // First point is on-curve: draw the contour.
+                for (; i < count; i++)
+                {
+                    builder.Consume(ref sink, pts[i]);
+                    if (pts[i].IsEndPoint)
+                    {
+                        builder.ContourEnd(ref sink);
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                // Start the contour at its last point, as FreeType and CoreText do.
+                int start = i;
+                for (; i < count; i++)
+                {
+                    if (pts[i].IsEndPoint)
+                    {
+                        break;
+                    }
+                }
+                int end = i;
+                if (end < count)
+                {
+                    builder.Consume(ref sink, pts[end]);
+                }
+                for (i = start; i < end; i++)
+                {
+                    builder.Consume(ref sink, pts[i]);
+                }
+                i = end;
+                builder.ContourEnd(ref sink);
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Port of OT/glyf/path-builder.hh (quadratic).</summary>
+    private struct PathBuilder<TSink>(OutlineTransform transform)
+        where TSink : IGlyphOutlineSink
+    {
+        private (float X, float Y)? _firstOn, _firstOff, _lastOff;
+
+        private readonly (float, float) P(in ContourPoint c)
+        {
+            System.Numerics.Vector2 v = transform.Apply(c.X, c.Y);
+            return (v.X, v.Y);
+        }
+
+        private static (float, float) Mid((float X, float Y) a, (float X, float Y) b) => ((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+
+        public void Consume(ref TSink sink, in ContourPoint point)
+        {
+            (float X, float Y) p = P(point);
+            if (_firstOn is null)
+            {
+                if (point.OnCurve)
+                {
+                    _firstOn = p;
+                    sink.MoveTo(p.X, p.Y);
+                }
+                else if (_firstOff is { } fo)
+                {
+                    (float X, float Y) mid = Mid(fo, p);
+                    _firstOn = mid;
+                    _lastOff = p;
+                    sink.MoveTo(mid.X, mid.Y);
+                }
+                else
+                {
+                    _firstOff = p;
+                }
+            }
+            else if (_lastOff is { } lo)
+            {
+                if (point.OnCurve)
+                {
+                    sink.QuadraticTo(lo.X, lo.Y, p.X, p.Y);
+                    _lastOff = null;
+                }
+                else
+                {
+                    (float X, float Y) mid = Mid(lo, p);
+                    sink.QuadraticTo(lo.X, lo.Y, mid.X, mid.Y);
+                    _lastOff = p;
+                }
+            }
+            else if (point.OnCurve)
+            {
+                sink.LineTo(p.X, p.Y);
+            }
+            else
+            {
+                _lastOff = p;
+            }
+        }
+
+        public void ContourEnd(ref TSink sink)
+        {
+            if (_firstOff is { } fo && _lastOff is { } lo)
+            {
+                (float X, float Y) mid = Mid(lo, fo);
+                sink.QuadraticTo(lo.X, lo.Y, mid.X, mid.Y);
+                _lastOff = null;
+            }
+            if (_firstOff is { } f && _firstOn is { } on)
+            {
+                sink.QuadraticTo(f.X, f.Y, on.X, on.Y);
+            }
+            else if (_lastOff is { } l && _firstOn is { } on2)
+            {
+                sink.QuadraticTo(l.X, l.Y, on2.X, on2.Y);
+            }
+            else if (_firstOn is { } on3)
+            {
+                sink.LineTo(on3.X, on3.Y);
+            }
+            else if (_firstOff is { } f2)
+            {
+                sink.MoveTo(f2.X, f2.Y);
+                sink.QuadraticTo(f2.X, f2.Y, f2.X, f2.Y);
+            }
+            _firstOn = _firstOff = _lastOff = null;
+            sink.Close();
+        }
+    }
+
     public static bool TryGetContourPoint(Font font, uint glyph, uint pointIndex, out int x, out int y)
     {
         x = y = 0;
@@ -443,22 +589,444 @@ internal static class Glyf
             maxX = Math.Max(maxX, pts[i].X);
             maxY = Math.Max(maxY, pts[i].Y);
         }
+        if (minX >= maxX || minY >= maxY)
+        {
+            return true;
+        }
         font.ScaleGlyphBounds(minX, minY, maxX, maxY, ref extents);
         return true;
     }
 }
 
-/// <summary>gvar deltas. Not ported yet: points are left unvaried.</summary>
+/// <summary>Port of hb-ot-var-gvar-table.hh <c>apply_deltas_to_points</c>: glyph variation deltas with IUP.</summary>
 internal static class Gvar
 {
-    public static bool ApplyDeltasToPoints(Font font, uint gid, ReadOnlySpan<int> coords, List<ContourPoint> points, int start, bool phantomOnly)
+    private const int SharedPointNumbers = 0x8000, CountMask = 0x0FFF;
+    private const int EmbeddedPeakTuple = 0x8000, IntermediateRegion = 0x4000, PrivatePointNumbers = 0x2000, TupleIndexMask = 0x0FFF;
+
+    [ThreadStatic]
+    private static Scratch? t_scratch;
+
+    private sealed class Scratch
     {
-        _ = font;
-        _ = gid;
-        _ = coords;
-        _ = points;
-        _ = start;
-        _ = phantomOnly;
+        public readonly List<int> SharedIndices = [];
+        public readonly List<int> PrivateIndices = [];
+        public float[] XDeltas = [];
+        public float[] YDeltas = [];
+        public (float X, float Y, bool Flag)[] Deltas = [];
+        public ContourPoint[] Orig = [];
+    }
+
+    /// <summary>The GlyphVariationData bytes of a glyph (<c>get_glyph_var_data_bytes</c>).</summary>
+    private static ReadOnlySpan<byte> GlyphData(ReadOnlySpan<byte> t, uint glyph, int glyphCount)
+    {
+        bool longOffsets = (R.U16(t, 14) & 1) != 0;
+        int arrayOffset = (int)R.U32(t, 16);
+        long start, end;
+        if (longOffsets)
+        {
+            start = R.U32(t, 20 + (int)(glyph * 4));
+            end = R.U32(t, 24 + (int)(glyph * 4));
+        }
+        else
+        {
+            start = R.U16(t, 20 + (int)(glyph * 2)) * 2L;
+            end = R.U16(t, 22 + (int)(glyph * 2)) * 2L;
+        }
+        _ = glyphCount;
+        if (end <= start || arrayOffset + end > t.Length)
+        {
+            return default;
+        }
+        return t.Slice(arrayOffset + (int)start, (int)(end - start));
+    }
+
+    /// <summary><c>TupleVariationHeader::calculate_scalar</c>.</summary>
+    private static float Scalar(ReadOnlySpan<byte> peak, ReadOnlySpan<byte> start, ReadOnlySpan<byte> end, bool intermediate, ReadOnlySpan<int> coords, int axisCount)
+    {
+        float scalar = 1f;
+        for (int i = 0; i < axisCount; i++)
+        {
+            int v = i < coords.Length ? coords[i] : 0;
+            int p = R.I16(peak, i * 2);
+            if (p == 0 || v == p)
+            {
+                continue;
+            }
+            if (intermediate)
+            {
+                int s = R.I16(start, i * 2), e = R.I16(end, i * 2);
+                if (s > p || p > e || (s < 0 && e > 0 && p != 0))
+                {
+                    continue;
+                }
+                if (v < s || v > e)
+                {
+                    return 0f;
+                }
+                if (v < p)
+                {
+                    if (p != s)
+                    {
+                        scalar *= (float)(v - s) / (p - s);
+                    }
+                }
+                else if (p != e)
+                {
+                    scalar *= (float)(e - v) / (e - p);
+                }
+            }
+            else if (v == 0 || v < Math.Min(0, p) || v > Math.Max(0, p))
+            {
+                return 0f;
+            }
+            else
+            {
+                scalar *= (float)v / p;
+            }
+        }
+        return scalar;
+    }
+
+    /// <summary>Packed point numbers; an empty list means all points.</summary>
+    private static bool DecompilePoints(ReadOnlySpan<byte> d, ref int p, List<int> points)
+    {
+        points.Clear();
+        if (p >= d.Length)
+        {
+            return false;
+        }
+        int count = d[p++];
+        if ((count & 0x80) != 0)
+        {
+            if (p >= d.Length)
+            {
+                return false;
+            }
+            count = ((count & 0x7F) << 8) | d[p++];
+        }
+        int n = 0;
+        while (points.Count < count)
+        {
+            if (p >= d.Length)
+            {
+                return false;
+            }
+            int control = d[p++];
+            int run = (control & 0x7F) + 1;
+            bool words = (control & 0x80) != 0;
+            for (int j = 0; j < run && points.Count < count; j++)
+            {
+                if (p + (words ? 2 : 1) > d.Length)
+                {
+                    return false;
+                }
+                n += words ? R.U16(d, p) : d[p];
+                p += words ? 2 : 1;
+                points.Add(n);
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Packed deltas; values before <paramref name="start"/> are decoded but not stored.</summary>
+    private static bool DecompileDeltas(ReadOnlySpan<byte> d, ref int p, Span<float> deltas, int start)
+    {
+        int i = 0;
+        while (i < deltas.Length)
+        {
+            if (p >= d.Length)
+            {
+                return false;
+            }
+            int control = d[p++];
+            int run = (control & 0x3F) + 1;
+            int size = (control & 0xC0) switch
+            {
+                0x80 => 0,
+                0x40 => 2,
+                0xC0 => 4,
+                _ => 1,
+            };
+            if (p + ((long)run * size) > d.Length)
+            {
+                return false;
+            }
+            for (int j = 0; j < run && i < deltas.Length; j++, i++)
+            {
+                float v = size switch
+                {
+                    0 => 0,
+                    1 => (sbyte)d[p],
+                    2 => R.I16(d, p),
+                    _ => R.I32(d, p),
+                };
+                p += size;
+                if (i >= start)
+                {
+                    deltas[i] = v;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static float InferDelta(float target, float prev, float next, float prevDelta, float nextDelta)
+    {
+        if (prev == next)
+        {
+            return prevDelta == nextDelta ? prevDelta : 0f;
+        }
+        if (target <= Math.Min(prev, next))
+        {
+            return prev < next ? prevDelta : nextDelta;
+        }
+        if (target >= Math.Max(prev, next))
+        {
+            return prev > next ? prevDelta : nextDelta;
+        }
+        float r = (target - prev) / (next - prev);
+        return prevDelta + (r * (nextDelta - prevDelta));
+    }
+
+    private static int NextIndex(int i, int start, int end) => i >= end ? start : i + 1;
+
+    public static bool ApplyDeltasToPoints(Font font, uint gid, ReadOnlySpan<int> coords, List<ContourPoint> pointList, int first, bool phantomOnly)
+    {
+        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Gvar);
+        if (R.U32(t, 0) != 0x00010000)
+        {
+            return true;
+        }
+        int axisCount = R.U16(t, 4);
+        int glyphCount = R.U16(t, 12);
+        if (gid >= glyphCount)
+        {
+            return true;
+        }
+        ReadOnlySpan<byte> data = GlyphData(t, gid, glyphCount);
+        if (data.Length < 4)
+        {
+            return true;
+        }
+        Span<ContourPoint> points = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(pointList)[first..];
+        int count = points.Length;
+        Scratch scratch = t_scratch ??= new Scratch();
+        ReadOnlySpan<byte> sharedTuples = R.From(t, (int)R.U32(t, 8));
+
+        int tupleCount = R.U16(data, 0);
+        int dataOffset = R.U16(data, 2);
+        int serialized = dataOffset;
+        List<int> sharedIndices = scratch.SharedIndices;
+        sharedIndices.Clear();
+        if ((tupleCount & SharedPointNumbers) != 0 && !DecompilePoints(data, ref serialized, sharedIndices))
+        {
+            return true;
+        }
+        int tuples = tupleCount & CountMask;
+        if (tuples == 0)
+        {
+            return true;
+        }
+
+        // Pass over the headers once: any private points?
+        bool anyPrivate = false;
+        int h = 4;
+        for (int k = 0; k < tuples; k++)
+        {
+            int index = R.U16(data, h + 2);
+            anyPrivate |= (index & PrivatePointNumbers) != 0;
+            h += 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((index & IntermediateRegion) != 0 ? axisCount * 4 : 0);
+        }
+        _ = anyPrivate;
+
+        if (scratch.Deltas.Length < count)
+        {
+            scratch.Deltas = new (float, float, bool)[count];
+            scratch.Orig = new ContourPoint[count];
+        }
+        Span<(float X, float Y, bool Flag)> deltas = scratch.Deltas.AsSpan(0, count);
+        int clearFrom = phantomOnly ? Math.Max(0, count - 4) : 0;
+        deltas[clearFrom..].Clear();
+        bool haveOrig = false;
+        bool flush = false;
+
+        h = 4;
+        for (int k = 0; k < tuples; k++)
+        {
+            int size = R.U16(data, h);
+            int index = R.U16(data, h + 2);
+            int headerLength = 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((index & IntermediateRegion) != 0 ? axisCount * 4 : 0);
+            if (!R.Has(data, h, headerLength))
+            {
+                return false;
+            }
+            ReadOnlySpan<byte> peak = (index & EmbeddedPeakTuple) != 0
+                ? data.Slice(h + 4, axisCount * 2)
+                : R.Slice(sharedTuples, (index & TupleIndexMask) * axisCount * 2, axisCount * 2);
+            ReadOnlySpan<byte> start = default, end = default;
+            bool intermediate = (index & IntermediateRegion) != 0;
+            if (intermediate)
+            {
+                int o = h + 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0);
+                start = data.Slice(o, axisCount * 2);
+                end = data.Slice(o + (axisCount * 2), axisCount * 2);
+            }
+            int tupleData = serialized;
+            serialized += size;
+            h += headerLength;
+            if (peak.Length < axisCount * 2)
+            {
+                return false;
+            }
+            float scalar = Scalar(peak, start, end, intermediate, coords, axisCount);
+            if (scalar == 0f)
+            {
+                continue;
+            }
+            if (!R.Has(data, tupleData, size))
+            {
+                return false;
+            }
+            ReadOnlySpan<byte> d = data[..(tupleData + size)];
+            int p = tupleData;
+            bool hasPrivate = (index & PrivatePointNumbers) != 0;
+            if (hasPrivate && !DecompilePoints(d, ref p, scratch.PrivateIndices))
+            {
+                return false;
+            }
+            List<int> indices = hasPrivate ? scratch.PrivateIndices : sharedIndices;
+            bool applyToAll = indices.Count == 0;
+            int numDeltas = applyToAll ? count : indices.Count;
+            int startDeltas = applyToAll && phantomOnly && numDeltas >= 4 ? numDeltas - 4 : 0;
+            if (scratch.XDeltas.Length < numDeltas)
+            {
+                scratch.XDeltas = new float[numDeltas];
+                scratch.YDeltas = new float[numDeltas];
+            }
+            Span<float> xd = scratch.XDeltas.AsSpan(0, numDeltas), yd = scratch.YDeltas.AsSpan(0, numDeltas);
+            if (!DecompileDeltas(d, ref p, xd, startDeltas) || !DecompileDeltas(d, ref p, yd, startDeltas))
+            {
+                return false;
+            }
+
+            if (!applyToAll)
+            {
+                if (!haveOrig && !phantomOnly)
+                {
+                    points.CopyTo(scratch.Orig);
+                    haveOrig = true;
+                }
+                if (flush)
+                {
+                    for (int i = clearFrom; i < count; i++)
+                    {
+                        points[i].X += deltas[i].X;
+                        points[i].Y += deltas[i].Y;
+                    }
+                }
+                deltas[clearFrom..].Clear();
+            }
+
+            for (int i = applyToAll ? clearFrom : 0; i < numDeltas; i++)
+            {
+                int pt = applyToAll ? i : indices[i];
+                if (pt >= count || (phantomOnly && pt < count - 4))
+                {
+                    continue;
+                }
+                ref var delta = ref deltas[pt];
+                if (!applyToAll)
+                {
+                    delta.Flag = true;
+                }
+                delta.X += scalar == 1f ? xd[i] : xd[i] * scalar;
+                delta.Y += scalar == 1f ? yd[i] : yd[i] * scalar;
+            }
+
+            // Infer deltas for unreferenced points.
+            if (!applyToAll && !phantomOnly)
+            {
+                ReadOnlySpan<ContourPoint> orig = scratch.Orig.AsSpan(0, count);
+                int startPoint = 0, endPoint = 0;
+                while (true)
+                {
+                    while (endPoint < count && !points[endPoint].IsEndPoint)
+                    {
+                        endPoint++;
+                    }
+                    if (endPoint == count)
+                    {
+                        break;
+                    }
+                    int referenced = 0;
+                    for (int i = startPoint; i <= endPoint; i++)
+                    {
+                        referenced += deltas[i].Flag ? 1 : 0;
+                    }
+                    int unref = endPoint - startPoint + 1 - referenced;
+                    int j = startPoint;
+                    if (unref != 0 && unref <= endPoint - startPoint)
+                    {
+                        while (true)
+                        {
+                            int i, prev, next;
+                            while (true)
+                            {
+                                i = j;
+                                j = NextIndex(i, startPoint, endPoint);
+                                if (deltas[i].Flag && !deltas[j].Flag)
+                                {
+                                    break;
+                                }
+                            }
+                            prev = j = i;
+                            while (true)
+                            {
+                                i = j;
+                                j = NextIndex(i, startPoint, endPoint);
+                                if (!deltas[i].Flag && deltas[j].Flag)
+                                {
+                                    break;
+                                }
+                            }
+                            next = j;
+                            i = prev;
+                            bool done = false;
+                            while (true)
+                            {
+                                i = NextIndex(i, startPoint, endPoint);
+                                if (i == next)
+                                {
+                                    break;
+                                }
+                                deltas[i].X = InferDelta(orig[i].X, orig[prev].X, orig[next].X, deltas[prev].X, deltas[next].X);
+                                deltas[i].Y = InferDelta(orig[i].Y, orig[prev].Y, orig[next].Y, deltas[prev].Y, deltas[next].Y);
+                                if (--unref == 0)
+                                {
+                                    done = true;
+                                    break;
+                                }
+                            }
+                            if (done)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    startPoint = endPoint = endPoint + 1;
+                }
+            }
+            flush = true;
+        }
+        if (flush)
+        {
+            for (int i = clearFrom; i < count; i++)
+            {
+                points[i].X += deltas[i].X;
+                points[i].Y += deltas[i].Y;
+            }
+        }
         return true;
     }
 }

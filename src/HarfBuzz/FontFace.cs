@@ -107,7 +107,7 @@ public sealed class FontFace
 
     public string PostScriptName { get; }
 
-    public FontWeight Weight { get; }
+    public FontWeight Weight { get; private set; }
 
     public FontStyle Style { get; }
 
@@ -123,16 +123,68 @@ public sealed class FontFace
 
     public OutlineFormat OutlineFormat { get; }
 
-    /// <summary>True when the font has color glyph tables (COLR, CBDT or sbix). They are not rendered in color.</summary>
+    /// <summary>True when the font has color glyph tables (COLR, CBDT or sbix); see <see cref="Raster.ColorGlyphRasterizer"/>.</summary>
     public bool HasColorGlyphs { get; }
 
-    /// <summary>True for variable fonts. Only the default instance is used.</summary>
+    /// <summary>True for variable fonts (an fvar table); <see cref="WithVariations"/> makes instances.</summary>
     public bool IsVariable { get; }
 
     private Font? _hbFont;
+    private Variation[] _variations = [];
+    private bool _isInstance;
 
     /// <summary>The HarfBuzz font for this face at a scale of one unit per em (positions in font units).</summary>
     internal Font HbFont => _hbFont ?? Interlocked.CompareExchange(ref _hbFont, new Font(new Face(_data, FaceIndex)), null) ?? _hbFont;
+
+    /// <summary>The variation settings of this instance (empty for the default instance).</summary>
+    public ReadOnlySpan<Variation> Variations => _variations;
+
+    /// <summary>The fvar axes (<c>hb_ot_var_get_axis_infos</c>): tag, minimum, default and maximum in design units.</summary>
+    public IReadOnlyList<VariationAxis> VariationAxes
+    {
+        get
+        {
+            var fvar = new OT.Var.Fvar(HbFont.Face);
+            var axes = new VariationAxis[fvar.AxisCount];
+            for (int a = 0; a < axes.Length; a++)
+            {
+                fvar.GetAxis(a, out float min, out float def, out float max);
+                axes[a] = new VariationAxis(fvar.AxisTag(a), min, def, max);
+            }
+            return axes;
+        }
+    }
+
+    /// <summary>
+    /// An instance of this variable face at <paramref name="variations"/> (axis values in design
+    /// units, clamped to the axes): shaping uses the varied metrics (HVAR, gvar phantom points),
+    /// outlines and bounds of glyf fonts follow gvar, and <see cref="Weight"/> follows the wght
+    /// axis. CFF2 outlines are not varied. Returns this face when it is not variable.
+    /// </summary>
+    public FontFace WithVariations(ReadOnlySpan<Variation> variations)
+    {
+        if (!IsVariable || variations.IsEmpty)
+        {
+            return this;
+        }
+        var instance = (FontFace)MemberwiseClone();
+        var font = new Font(HbFont.Face);
+        font.SetVariations(variations);
+        instance._hbFont = font;
+        instance._variations = variations.ToArray();
+        instance._isInstance = true;
+        foreach (VariationAxis axis in VariationAxes)
+        {
+            foreach (Variation v in variations)
+            {
+                if (v.Tag == axis.Tag && axis.Tag == Tag.Create('w', 'g', 'h', 't'))
+                {
+                    instance.Weight = new FontWeight((ushort)Math.Clamp(MathF.Round(Math.Clamp(v.Value, axis.Min, axis.Max)), 1, 1000));
+                }
+            }
+        }
+        return instance;
+    }
 
     // ---------------------------------------------------------------- loading
 
@@ -322,6 +374,10 @@ public sealed class FontFace
     /// <summary>Horizontal advance in font units.</summary>
     public int GetAdvanceWidth(GlyphId glyph)
     {
+        if (_isInstance)
+        {
+            return HbFont.GetGlyphHAdvance(glyph.Value);
+        }
         var f = _data.Span;
         int n = _hhea.NumberOfHMetrics;
         int index = glyph.Value < n ? glyph.Value : n - 1;
@@ -392,6 +448,10 @@ public sealed class FontFace
         {
             return false;
         }
+        if (_isInstance && OutlineFormat == OutlineFormat.TrueType)
+        {
+            return HbFont.DrawGlyph(glyph.Value, ref sink, transform);
+        }
         var f = _data.Span;
         try
         {
@@ -420,7 +480,7 @@ public sealed class FontFace
         {
             return false;
         }
-        if (OutlineFormat == OutlineFormat.TrueType)
+        if (OutlineFormat == OutlineFormat.TrueType && !_isInstance)
         {
             var f = _data.Span;
             var data = GlyfTable.GetGlyphData(f.Slice(_glyf, _glyfLength), f.Slice(_loca, _locaLength), _longLoca, GlyphCount, glyph.Value);

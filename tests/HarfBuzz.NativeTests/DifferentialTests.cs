@@ -11,14 +11,14 @@ namespace HarfBuzz.NativeTests;
 /// (not implemented yet) and do not count. <c>HB_NATIVE_SEED</c> and <c>HB_NATIVE_ITERATIONS</c>
 /// select the random strings; the run is deterministic for a given seed.
 /// </summary>
-public sealed class DifferentialTests
+public sealed partial class DifferentialTests
 {
     // Maximum number of bundled and upstream test fonts allowed to mismatch (AAT fonts and the
     // machine's system fonts are reported but not counted); lower these as gaps close (TODO.md).
     private const int CmapBaseline = 3;
-    private const int MetricsBaseline = 97;
+    private const int MetricsBaseline = 86;
     private const int OutlineBaseline = 82;
-    private const int ShapingBaseline = 265; // native 15.0 varies by a few between runs (its caches)
+    private const int ShapingBaseline = 258; // native 15.0 varies by a few between runs (its caches)
 
     private static readonly uint[] Spice =
         [0x0020, 0x00A0, 0x00AD, 0x034F, 0x200B, 0x200C, 0x200D, 0x2060, 0x25CC, 0x0301, 0x0640, 0xFE0F, 0xFE00, 0x0308, 0x093C, 0x0651];

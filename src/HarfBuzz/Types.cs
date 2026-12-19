@@ -91,3 +91,6 @@ public readonly record struct FontMetrics(
     /// <summary>Scales a value in font units to pixels at <paramref name="fontSize"/>.</summary>
     public float Scale(float fontUnits, float fontSize) => fontUnits * fontSize / UnitsPerEm;
 }
+
+/// <summary>A variation axis of a variable font (<c>hb_ot_var_axis_info_t</c>), in design units.</summary>
+public readonly record struct VariationAxis(Tag Tag, float Min, float Default, float Max);

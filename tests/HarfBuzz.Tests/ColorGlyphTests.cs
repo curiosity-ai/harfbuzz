@@ -1,0 +1,236 @@
+using System.Numerics;
+using HarfBuzz.Raster;
+using HarfBuzz.Tests.ShapeSuite;
+
+namespace HarfBuzz.Tests;
+
+/// <summary>Color glyph paint (COLR/CPAL, CBDT, sbix) and its rasterization to premultiplied BGRA.</summary>
+public class ColorGlyphTests
+{
+    private static string ApiFont(string name) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ShapeTestFiles.ReferenceRoot))!, "api", "fonts", name);
+
+    private static FontFace Load(string name) => FontFace.Load(File.ReadAllBytes(ApiFont(name)));
+
+    private static uint Named(FontFace face, string name)
+    {
+        Assert.True(face.HbFont.TryGetGlyphFromName(name, out uint glyph), name);
+        return glyph;
+    }
+
+    private static (byte B, byte G, byte R, byte A) Pixel(byte[] bgra, RasterBounds bounds, int x, int y)
+    {
+        int o = (((y - bounds.Y) * bounds.Width) + (x - bounds.X)) * 4;
+        return (bgra[o], bgra[o + 1], bgra[o + 2], bgra[o + 3]);
+    }
+
+    private static byte[] Render(FontFace face, uint glyph, float size, out RasterBounds bounds, uint palette = 0)
+    {
+        bounds = ColorGlyphRasterizer.Shared.GetRasterBounds(face, new GlyphId((ushort)glyph), size, Vector2.Zero);
+        Assert.False(bounds.IsEmpty, $"glyph {glyph} has no color bounds");
+        var bgra = new byte[bounds.Width * bounds.Height * 4];
+        Assert.True(ColorGlyphRasterizer.Shared.Rasterize(face, new GlyphId((ushort)glyph), size, Vector2.Zero, bounds, bgra, bounds.Width * 4, palette));
+        return bgra;
+    }
+
+    private sealed class Recorder : IPaintFuncs
+    {
+        public List<string> Calls { get; } = [];
+
+        public void PushTransform(float xx, float yx, float xy, float yy, float dx, float dy) => Calls.Add("transform");
+
+        public void PopTransform() => Calls.Add("pop_transform");
+
+        public bool ColorGlyph(uint glyph, Font font) => false;
+
+        public void PushClipGlyph(uint glyph, Font font) => Calls.Add($"clip {glyph}");
+
+        public void PushClipRectangle(float xMin, float yMin, float xMax, float yMax) => Calls.Add("clip_rect");
+
+        public void PopClip() => Calls.Add("pop_clip");
+
+        public void Color(bool isForeground, Color color) => Calls.Add($"color {(isForeground ? "fg" : color.ToString())}");
+
+        public bool Image(ReadOnlySpan<byte> data, uint width, uint height, Tag format, float slant, GlyphExtents? extents)
+        {
+            Calls.Add($"image {format} {width}x{height} {extents}");
+            return true;
+        }
+
+        public void LinearGradient(ColorLine colorLine, float x0, float y0, float x1, float y1, float x2, float y2) => Calls.Add("linear");
+
+        public void RadialGradient(ColorLine colorLine, float x0, float y0, float r0, float x1, float y1, float r1) => Calls.Add("radial");
+
+        public void SweepGradient(ColorLine colorLine, float x0, float y0, float startAngle, float endAngle) => Calls.Add("sweep");
+
+        public void PushGroup() => Calls.Add("group");
+
+        public void PopGroup(CompositeMode mode) => Calls.Add($"pop_group {mode}");
+
+        public bool CustomPaletteColor(uint colorIndex, out Color color)
+        {
+            color = default;
+            return false;
+        }
+    }
+
+    [Fact]
+    public void PalettesAndLayersOfACpalFont()
+    {
+        var face = new Face(File.ReadAllBytes(ApiFont("cpal-v1.ttf")));
+        Assert.True(OtColor.HasPalettes(face));
+        Assert.True(OtColor.PaletteCount(face) >= 2);
+        Span<Color> colors = stackalloc Color[16];
+        int total = OtColor.GetPaletteColors(face, 0, 0, colors, out int count);
+        Assert.Equal(total, count);
+        Assert.True(total > 0);
+        Assert.True(OtColor.HasLayers(face));
+    }
+
+    [Fact]
+    public void OutlineGlyphsFallBackToAForegroundFill()
+    {
+        var font = new Font(new Face(File.ReadAllBytes(TestFonts.PathOf("ibm-plex-sans/IBMPlexSans-Regular.ttf"))));
+        var recorder = new Recorder();
+        Assert.False(font.TryPaintGlyph(36, ref recorder, 0, Color.Black));
+        Assert.Empty(recorder.Calls);
+        font.PaintGlyph(36, ref recorder, 0, Color.Black);
+        Assert.Equal(["clip 36", "color fg", "pop_clip"], recorder.Calls);
+    }
+
+    [Fact]
+    public void ColrV0GlyphRastersInPaletteColors()
+    {
+        FontFace face = Load("chromacheck-colr.ttf");
+        uint glyph = face.GetGlyphIndex('A').Value is var g && g != 0 ? g : 1u;
+        var recorder = new Recorder();
+        Assert.True(face.HbFont.TryPaintGlyph(glyph, ref recorder, 0, Color.Black));
+        Assert.Contains(recorder.Calls, c => c.StartsWith("color #", StringComparison.Ordinal));
+        byte[] bgra = Render(face, glyph, 64, out RasterBounds bounds);
+        // The glyph is opaque in its middle, in a palette color, and premultiplied everywhere.
+        (byte b, byte gg, byte r, byte a) = Pixel(bgra, bounds, bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2));
+        Assert.Equal(255, a);
+        Span<Color> palette = stackalloc Color[64];
+        OtColor.GetPaletteColors(face.HbFont.Face, 0, 0, palette, out int n);
+        Assert.Contains(palette[..n].ToArray(), c => Math.Abs(c.Red - r) <= 1 && Math.Abs(c.Green - gg) <= 1 && Math.Abs(c.Blue - b) <= 1);
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            Assert.True(bgra[i] <= bgra[i + 3] && bgra[i + 1] <= bgra[i + 3] && bgra[i + 2] <= bgra[i + 3]);
+        }
+    }
+
+    [Fact]
+    public void ColrV1LinearGradientRunsFromItsFirstToItsLastStop()
+    {
+        // A square filled with a horizontal linear gradient.
+        FontFace face = Load("test_glyphs-glyf_colr_1.ttf");
+        uint glyph = Named(face, "linear_repeat_0_1");
+        var recorder = new Recorder();
+        Assert.True(face.HbFont.TryPaintGlyph(glyph, ref recorder, 0, Color.Black));
+        Assert.Contains("linear", recorder.Calls);
+        byte[] bgra = Render(face, glyph, 100, out RasterBounds bounds);
+        int y = bounds.Y + (bounds.Height / 2);
+        var left = Pixel(bgra, bounds, bounds.X + 2, y);
+        var right = Pixel(bgra, bounds, bounds.Right - 3, y);
+        Assert.Equal(255, left.A);
+        Assert.Equal(255, right.A);
+        Assert.NotEqual((left.B, left.G, left.R), (right.B, right.G, right.R));
+    }
+
+    [Fact]
+    public void ColrV1RadialAndSweepGradientsPaint()
+    {
+        FontFace face = Load("test_glyphs-glyf_colr_1.ttf");
+        foreach (string name in new[] { "sweep_0_360_pad_narrow", "radial_contained_gradient_extend_mode_reflect", "composite_SRC_OVER" })
+        {
+            uint glyph = Named(face, name);
+            byte[] bgra = Render(face, glyph, 100, out RasterBounds bounds);
+            int opaque = 0;
+            var distinct = new HashSet<int>();
+            for (int i = 0; i < bgra.Length; i += 4)
+            {
+                if (bgra[i + 3] == 255)
+                {
+                    opaque++;
+                    distinct.Add((bgra[i] << 16) | (bgra[i + 1] << 8) | bgra[i + 2]);
+                }
+            }
+            Assert.True(opaque > bounds.Width * bounds.Height / 8, $"{name}: {opaque} opaque pixels of {bounds}");
+            Assert.True(distinct.Count > (name.StartsWith("composite", StringComparison.Ordinal) ? 1 : 20), $"{name}: {distinct.Count} colors");
+        }
+    }
+
+    [Fact]
+    public void CompositeModesFollowTheW3CFormulas()
+    {
+        float[] d = [0.5f, 0, 0, 0.5f];
+        Composite.Apply(CompositeMode.SrcOver, [0, 0.5f, 0, 0.5f], d);
+        Assert.Equal([0.25f, 0.5f, 0, 0.75f], d);
+        d = [0.5f, 0, 0, 0.5f];
+        Composite.Apply(CompositeMode.DestOut, [0, 0, 0, 1], d);
+        Assert.Equal([0f, 0, 0, 0], d);
+        d = [0.5f, 0.5f, 0.5f, 1];
+        Composite.Apply(CompositeMode.Multiply, [1, 0, 0.5f, 1], d);
+        Assert.Equal([0.5f, 0, 0.25f, 1], d);
+        d = [0.2f, 0.4f, 0.6f, 1];
+        Composite.Apply(CompositeMode.HslLuminosity, [0.2f, 0.4f, 0.6f, 1], d);
+        Assert.Equal(0.2f, d[0], 4);
+        Assert.Equal(0.6f, d[2], 4);
+    }
+
+    private sealed class SolidDecoder : IPaintImageDecoder
+    {
+        public int Calls;
+
+        public bool TryDecode(ReadOnlySpan<byte> data, Tag format, out int width, out int height, out byte[] premultipliedBgra)
+        {
+            Calls++;
+            Assert.Equal(PaintImageFormat.Png, format);
+            Assert.True(data.Length > 8 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G');
+            (width, height) = (4, 4);
+            premultipliedBgra = [.. Enumerable.Repeat<byte[]>([0, 0, 255, 255], 16).SelectMany(p => p)];
+            return true;
+        }
+    }
+
+    [Theory]
+    [InlineData("chromacheck-cbdt.ttf")]
+    [InlineData("chromacheck-sbix.ttf")]
+    public void BitmapGlyphsPaintTheirPngOverTheirExtents(string file)
+    {
+        FontFace face = Load(file);
+        uint glyph = 0;
+        for (uint g = 0; g < face.GlyphCount && glyph == 0; g++)
+        {
+            if (!OtColor.GlyphReferencePng(face.HbFont, g).IsEmpty)
+            {
+                glyph = g;
+            }
+        }
+        Assert.NotEqual(0u, glyph);
+        Assert.True(face.HbFont.TryGetGlyphExtents(glyph, out GlyphExtents extents));
+        Assert.True(extents.Width > 0 && extents.Height < 0);
+        var recorder = new Recorder();
+        Assert.True(face.HbFont.TryPaintGlyph(glyph, ref recorder, 0, Color.Black));
+        Assert.Single(recorder.Calls, c => c.StartsWith("image png ", StringComparison.Ordinal));
+
+        var decoder = new SolidDecoder();
+        IPaintImageDecoder? previous = ColorGlyphRasterizer.ImageDecoder;
+        ColorGlyphRasterizer.ImageDecoder = decoder;
+        try
+        {
+            float size = face.UnitsPerEm / 10f;
+            byte[] bgra = Render(face, glyph, size, out RasterBounds bounds);
+            Assert.True(decoder.Calls > 0);
+            // The image covers the glyph extents (scaled to pixels, y down).
+            float s = size / face.UnitsPerEm;
+            Assert.Equal(MathF.Floor(extents.XBearing * s), bounds.X, 1f);
+            Assert.Equal(MathF.Floor(-extents.YBearing * s), bounds.Y, 1f);
+            Assert.Equal((0, 0, 255, 255), Pixel(bgra, bounds, bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2)));
+        }
+        finally
+        {
+            ColorGlyphRasterizer.ImageDecoder = previous;
+        }
+    }
+}

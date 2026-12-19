@@ -11,7 +11,7 @@ public sealed class ShapeSuiteTests
     // Minimum number of passing tests per suite; see TODO.md's validation table.
     private static readonly Dictionary<string, int> Baselines = new()
     {
-        ["in-house"] = 5482,
+        ["in-house"] = 5498,
         ["aots"] = 276,
         ["text-rendering-tests"] = 334,
     };

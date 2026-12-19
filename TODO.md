@@ -16,7 +16,7 @@ baseline; raise the baselines with the numbers here.
 
 | Suite (`.references/harfbuzz/test/shape/data/…`) | Passing |
 |---|---|
-| in-house | 5482/5736 (95.6%), 153 skipped (unsupported options) |
+| in-house | 5498/5736 (95.9%), 153 skipped (unsupported options) |
 | aots | 276/276 (100%) |
 | text-rendering-tests | 334/437 (76.4%); every failure is a MORX/MORT (AAT) test |
 | GPUI reference cases (`tests/HarfBuzz.Tests/HarfBuzzReference.txt`, via `TextShaper`) | all pass |
@@ -35,9 +35,17 @@ cluster level and features, and prints a minimal reproducer per mismatching font
 | Check (repository fonts) | Fonts matching native 15.0 | Baseline |
 |---|---|---|
 | cmap (U+0000–U+1FFFF, VS) | 901/904 | 3 |
-| metrics (advances, h/v origins, extents) | 807/904 | 97 |
+| metrics (advances, h/v origins, extents) | 818/904 | 86 |
 | outlines (`hb_font_draw_glyph`) | 821/904 (one AAT font not counted) | 82 |
-| shaping fuzz | ~646/904 (92 AAT fonts not counted) | 265 |
+| shaping fuzz | ~651/904 (92 AAT fonts not counted) | 258 |
+| color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 896/904 | 8 |
+| variations (`VariableGlyphs`: gvar outlines, advances, extents at named instance 1) | 890/904 | 14 |
+
+The 8 color differences are all 15.0 → 15.2 changes or the sanitizer: CBDT format 19 images (5 fonts;
+15.2 added them), linear gradients with P1 or P2 at P0 that 15.2 no longer paints (2), and a truncated
+color line that the sanitizer drops (1). The 14 variation differences are VARC glyphs (10), COLR glyph
+extents (3) and an anchored composite that 15.0 places differently from 15.2 (1). Variable glyf extents
+are compared within a unit because 15.0 rounds them where 15.2 floors and ceils.
 
 Most remaining shaping differences are not port bugs: `scripts/hbref.cc` (HarfBuzz 15.2 from
 `.references`, the spec) agrees with the managed output for ~75% of them
@@ -66,8 +74,8 @@ accelerators) made this 2–8× faster; HarfBuzz's per-lookup caches (coverage/c
 hot subtable cache) are not ported yet.
 
 Remaining in-house failures by file: aat-kerx 170, aat-morx 22, aat-trak 17,
-color-fonts 14, aat-kern-cross-stream 14, variations 7, nested-mark-filtering-sets 4,
-kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collections 1.
+aat-kern-cross-stream 14, variations 6, kern-vertical 4, color-fonts 1, directwrite 1,
+kern-format1 1, harfbust 1, collections 1.
 
 ## Done
 
@@ -92,6 +100,20 @@ kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collecti
       constraints (state machines ported from the Ragel output by `scripts/port-ragel-machine.py`)
 - [x] Fallback mark positioning/spacing, zero-width marks, legacy `kern` (formats 0/2/3)
 - [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store
+- [x] gvar (`OT/Glyf.cs` `Gvar`, port of `apply_deltas_to_points`: shared/private point numbers,
+      packed deltas, intermediate regions, IUP of untouched points): varied glyf outlines, phantom
+      points (advances/origins without HVAR) and extents; `Font.DrawGlyph` (`hb_font_draw_glyph`,
+      quadratic path builder); `FontFace.WithVariations` instances (shaping, outlines, bounds,
+      advances, weight) and `FontFace.VariationAxes` for callers such as GPUI
+- [x] Color (`OT/Color/`, `Paint.cs`, `OtColor.cs`): CPAL, COLRv0 layers, the COLRv1 paint graph
+      (all 32 formats + PaintGlyph 33, variable paints, clip boxes, `hb_decycler_t` cycle detection,
+      nesting/edge limits), sbix and CBDT/CBLC PNG glyphs (formats 17/18/19, index formats 1/2/3/5,
+      strike choice) and their extents; `Font.PaintGlyph`/`TryPaintGlyph` (`hb_font_paint_glyph`)
+      over a struct `IPaintFuncs`; `hb_ot_color_*` as `OtColor`
+- [x] `Raster/ColorGlyphRasterizer.cs` (simplified hb-raster-paint + hb-paint-extents): color glyphs to
+      premultiplied BGRA — clip masks from glyph outlines and rectangles, solid fills, linear/radial/
+      sweep gradients (premultiplied interpolation, pad/repeat/reflect), images through a pluggable
+      `IPaintImageDecoder` (PNG decoding is the caller's), groups with all W3C composite modes
 - [x] `TextShaper`/`FontFace` convenience front end used by GPUI, now over the full port
       (the earlier simplified engine under `Layout/` is gone); `TextShaper.Shape(text, itemOffset,
       itemLength, ...)` shapes an item with the surrounding text as pre/post context
@@ -108,10 +130,12 @@ kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collecti
 ## Gaps / next
 
 - [ ] AAT: morx/mort, kerx, trak, ankr, feat, ltag; `kern` format 1 (state machine)
-- [ ] gvar deltas (phantom points → advances/origins under variations); avar2; CFF2 blend
+- [ ] avar2; CFF2 blend (variable CFF2 outlines); VARC
 - [ ] Feature-variation condition bug in variations.tests (wrong record chosen at default coords);
       `FeatureVariations` 1.1 `LookupVariationRecord`
-- [ ] Color: COLRv0/v1 paint, CPAL, CBDT/sbix/SVG glyph extents (color-fonts.tests)
+- [ ] Color: COLR glyph extents (hb-paint-extents for `hb_font_get_glyph_extents`), SVG glyphs,
+      the paint budget (`HB_BUDGET_GLYPH`), the `hb_paint_bounded` check for v1 glyphs without a
+      clip box, synthetic slant/bold in `Font.DrawGlyph`
 - [ ] Nested mark filtering sets, vertical kerning, dfont resource-fork collections
 - [ ] Arabic fallback `win1256` legacy font path
 - [ ] Close the differential-test gaps listed above (CFF2 outlines/extents, color glyph
@@ -137,7 +161,9 @@ kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collecti
 | hb-ot-face, hb-ot-cmap-table | `OT/OtFace.cs`, `OT/ArabicPua.Generated.cs` |
 | hb-ot-tag | `OT/OtTag.cs`, `OT/OtTagTable.Generated.cs` |
 | hb-ot-var-*, item variation store | `OT/Var.cs` |
-| hb-ot-glyf-table (accelerator) | `OT/Glyf.cs` |
+| hb-ot-glyf-table (accelerator), OT/glyf/path-builder, hb-ot-var-gvar-table | `OT/Glyf.cs` |
+| hb-paint, hb-ot-color, OT/Color/{COLR,CPAL,CBDT,sbix} | `Paint.cs`, `OtColor.cs`, `OT/Color/*.cs` |
+| hb-raster-paint, hb-paint-extents (simplified) | `Raster/ColorGlyphRasterizer.cs` |
 | hb-ot-layout, hb-ot-layout-common | `OT/Layout/OtLayout.cs`, `OT/Layout/LayoutCommon.cs` |
 | hb-ot-layout-gsubgpos (apply context, skippy iter, context lookups) | `OT/Layout/ApplyContext.cs`, `OT/Layout/WouldApply.cs` |
 | hb-ot-layout-gsub-table, hb-ot-layout-gpos-table | `OT/Layout/Gsub.cs`, `OT/Layout/Gpos.cs` |

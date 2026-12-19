@@ -206,6 +206,8 @@ internal readonly ref struct Fvar
 
     public Tag AxisTag(int a) => new(R.U32(_t, _axes + (a * _axisSize)));
 
+    public void GetAxis(int a, out float min, out float def, out float max) => Coordinates(a, out min, out def, out max);
+
     private void Coordinates(int a, out float min, out float def, out float max)
     {
         int rec = _axes + (a * _axisSize);

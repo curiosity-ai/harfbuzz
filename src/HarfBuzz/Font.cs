@@ -413,6 +413,67 @@ public sealed class Font
         }
     }
 
+    // ---- Draw (hb_font_draw_glyph).
+
+    /// <summary>
+    /// Draws the glyph outline in the font's scaled units, y up, with its variations applied to
+    /// glyf outlines (gvar) — <c>hb_font_draw_glyph_or_fail</c>. CFF outlines are drawn unvaried;
+    /// CFF2 is not supported. Returns false when the glyph has no outline.
+    /// </summary>
+    public bool DrawGlyph<TSink>(uint glyph, ref TSink sink)
+        where TSink : IGlyphOutlineSink =>
+        DrawGlyph(glyph, ref sink, new OutlineTransform(XMultF, 0, 0, YMultF, 0, 0));
+
+    /// <summary>Draws the outline with <paramref name="transform"/> applied to font-unit coordinates.</summary>
+    public bool DrawGlyph<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform)
+        where TSink : IGlyphOutlineSink
+    {
+        // Synthetic slant and emboldening are not applied here.
+        OutlineTransform t = transform;
+        if (Ot.HasGlyf)
+        {
+            return OT.Glyf.Draw(this, glyph, ref sink, t);
+        }
+        return Ot.HasCffOutlines && Ot.DrawCff(glyph, ref sink, t);
+    }
+
+    // ---- Paint (hb_font_paint_glyph).
+
+    /// <summary>
+    /// Paints a color glyph (COLRv1, COLRv0, sbix or CBDT, in HarfBuzz's order) with
+    /// <paramref name="funcs"/>; false if the glyph has no color data (<c>hb_font_paint_glyph_or_fail</c>).
+    /// SVG glyphs are not supported.
+    /// </summary>
+    /// <param name="palette">CPAL palette index; out-of-range indices use palette 0.</param>
+    /// <param name="foreground">The foreground color (unpremultiplied), for palette index 0xFFFF.</param>
+    public bool TryPaintGlyph<TPaint>(uint glyph, ref TPaint funcs, uint palette, Color foreground)
+        where TPaint : IPaintFuncs
+    {
+        // Synthetic slant.
+        if (SlantXY != 0)
+        {
+            funcs.PushTransform(1f, 0f, SlantXY, 1f, 0f, 0f);
+        }
+        bool ret = OT.Color.Colr.PaintGlyph(this, glyph, ref funcs, palette, foreground)
+            || OT.Color.Sbix.PaintGlyph(this, glyph, ref funcs)
+            || OT.Color.Cbdt.PaintGlyph(this, glyph, ref funcs);
+        if (SlantXY != 0)
+        {
+            funcs.PopTransform();
+        }
+        return ret;
+    }
+
+    /// <summary>Paints the glyph, falling back to filling its outline with the foreground (<c>hb_font_paint_glyph</c>).</summary>
+    public void PaintGlyph<TPaint>(uint glyph, ref TPaint funcs, uint palette, Color foreground)
+        where TPaint : IPaintFuncs
+    {
+        if (!TryPaintGlyph(glyph, ref funcs, palette, foreground))
+        {
+            PaintFuncsExtensions.FillGlyph(ref funcs, glyph, this, true, foreground);
+        }
+    }
+
     // ---- Extents.
 
     public bool TryGetGlyphExtents(uint glyph, out GlyphExtents extents) => TryGetGlyphExtents(glyph, out extents, synthetic: true);
@@ -430,6 +491,11 @@ public sealed class Font
     private bool OtGlyphExtents(uint glyph, out GlyphExtents e)
     {
         e = default;
+        // hb_ot_get_glyph_extents: bitmaps first. COLR (paint extents) and VARC are not ported.
+        if (OT.Color.Sbix.TryGetExtents(this, glyph, out e, scale: true) || OT.Color.Cbdt.TryGetExtents(this, glyph, out e))
+        {
+            return true;
+        }
         if (Ot.HasGlyf)
         {
             if (HasNonzeroCoords && OT.Glyf.TryGetExtentsWithVariations(this, glyph, out e))

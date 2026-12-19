@@ -6,6 +6,85 @@ internal static class Cbdt
 {
     private const int MaxStrikes = 256; // HB_CBLC_MAX_STRIKES
 
+    /// <summary><c>CBLC::sanitize</c>: every strike's index subtable array and index subtables.</summary>
+    public static bool SanitizeCblc(ReadOnlySpan<byte> cblc)
+    {
+        if (cblc.IsEmpty)
+        {
+            return true; // hb_blob_get_empty: nothing to reject
+        }
+        var c = new Sanitizer(cblc);
+        if (!c.CheckStruct(0, 8) || c.U16(0) is not (2 or 3))
+        {
+            return false;
+        }
+        // sizeTables: Array32Of<BitmapSizeTable>
+        uint count = c.U32(4);
+        if (!c.CheckArray(8, count, 48))
+        {
+            return false;
+        }
+        for (uint i = 0; i < count; i++)
+        {
+            if (!SanitizeBitmapSize(ref c, 8 + (i * 48L)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool SanitizeBitmapSize(ref Sanitizer c, long size)
+    {
+        if (!c.CheckStruct(size, 48))
+        {
+            return false;
+        }
+        // indexSubtableArrayOffset: NNOffset32To<IndexSubtableArray> (base = CBLC), numberOfIndexSubtables
+        long array = c.U32(size);
+        uint count = c.U32(size + 8);
+        if (!c.CheckArray(array, count, 8))
+        {
+            return false;
+        }
+        for (uint i = 0; i < count; i++)
+        {
+            long record = array + (i * 8L);
+            if (!c.CheckStruct(record, 8))
+            {
+                return false;
+            }
+            uint first = c.U16(record), last = c.U16(record + 2);
+            if (first > last)
+            {
+                return false;
+            }
+            // offsetToSubtable: Offset32To<IndexSubtable> (base = the array), null is fine
+            uint offset = c.U32(record + 4);
+            if (offset != 0 && !SanitizeIndexSubtable(ref c, array + offset, last - first + 1))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool SanitizeIndexSubtable(ref Sanitizer c, long sub, uint glyphCount)
+    {
+        if (!c.CheckStruct(sub, 8))
+        {
+            return false;
+        }
+        return c.U16(sub) switch
+        {
+            1 => c.CheckStruct(sub, 8) && c.CheckArray(sub + 8, glyphCount + 1L, 4),
+            2 => c.CheckStruct(sub, 20),
+            3 => c.CheckStruct(sub, 8) && c.CheckArray(sub + 8, glyphCount + 1L, 2),
+            5 => c.CheckStruct(sub, 24) && c.CheckArray(sub + 24, c.U32(sub + 20), 2),
+            _ => true,
+        };
+    }
+
     /// <summary><c>CBLC::choose_strike</c>: the offset of the BitmapSizeTable, or -1.</summary>
     private static int ChooseStrike(ReadOnlySpan<byte> cblc, Font font)
     {
@@ -177,7 +256,7 @@ internal static class Cbdt
     /// <summary><c>get_extents (scale = true)</c>: in font units scaled by the font.</summary>
     public static bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents)
     {
-        ReadOnlySpan<byte> cblc = font.Face.Table(OtTags.Cblc), cbdt = font.Face.Table(OtTags.Cbdt);
+        ReadOnlySpan<byte> cblc = font.Face.Ot.Cblc, cbdt = font.Face.Ot.Cbdt;
         extents = default;
         if (!TryFind(cblc, cbdt, font, glyph, out Image image) || !TryGetPixelExtents(cblc, cbdt, image, out GlyphExtents e))
         {
@@ -195,7 +274,7 @@ internal static class Cbdt
     /// <summary>The PNG data of a glyph (<c>reference_png</c>), empty when there is none.</summary>
     public static ReadOnlyMemory<byte> ReferencePng(Font font, uint glyph)
     {
-        ReadOnlySpan<byte> cblc = font.Face.Table(OtTags.Cblc), cbdt = font.Face.Table(OtTags.Cbdt);
+        ReadOnlySpan<byte> cblc = font.Face.Ot.Cblc, cbdt = font.Face.Ot.Cbdt;
         if (!TryFind(cblc, cbdt, font, glyph, out Image image))
         {
             return default;
@@ -222,7 +301,7 @@ internal static class Cbdt
     public static bool PaintGlyph<TPaint>(Font font, uint glyph, ref TPaint funcs)
         where TPaint : IPaintFuncs
     {
-        ReadOnlySpan<byte> cblc = font.Face.Table(OtTags.Cblc), cbdt = font.Face.Table(OtTags.Cbdt);
+        ReadOnlySpan<byte> cblc = font.Face.Ot.Cblc, cbdt = font.Face.Ot.Cbdt;
         if (R.U16(cbdt, 0) == 0)
         {
             return false;

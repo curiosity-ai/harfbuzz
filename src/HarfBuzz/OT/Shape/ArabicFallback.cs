@@ -1,6 +1,6 @@
 // Port of hb-ot-shaper-arabic-fallback.hh: synthesizes GSUB lookups from the Arabic Presentation
-// Forms in the font's cmap. (The Windows-1256 hand-coded table of hb-ot-shaper-arabic-win1256.hh
-// is not ported yet.)
+// Forms in the font's cmap, or, for fonts that look Windows-1256-encoded, uses the hand-coded lookups
+// of hb-ot-shaper-arabic-win1256.hh (ArabicWin1256.Generated.cs).
 using HarfBuzz.OT.Layout;
 
 namespace HarfBuzz.OT.Shape;
@@ -195,7 +195,58 @@ internal sealed class ArabicFallbackPlan
         {
             fallback._table = new GsubGpos(BuildTable(lookups), gsub: true);
         }
+        else
+        {
+            fallback.InitWin1256(plan, font);
+        }
         return fallback;
+    }
+
+    /// <summary><c>arabic_fallback_plan_init_win1256</c>.</summary>
+    private void InitWin1256(ShapePlan plan, Font font)
+    {
+        // Does this font look like it's Windows-1256-encoded?
+        if (!(GetGlyph(font, 0x0627u, out uint g) && g == 199 /* ALEF */ &&
+              GetGlyph(font, 0x0644u, out g) && g == 225 /* LAM */ &&
+              GetGlyph(font, 0x0649u, out g) && g == 236 /* ALEF MAKSURA */ &&
+              GetGlyph(font, 0x064Au, out g) && g == 237 /* YEH */ &&
+              GetGlyph(font, 0x0652u, out g) && g == 250 /* SUKUN */))
+        {
+            return;
+        }
+        ReadOnlySpan<byte> blob = ArabicWin1256.GsubLookups;
+        int count = R.U16(blob, 0);
+        var offsets = new List<int>();
+        for (int i = 0; i < count; i++)
+        {
+            uint mask = plan.Map.Get1Mask(R.U32(blob, 2 + (i * 6)));
+            if (mask != 0)
+            {
+                _masks.Add(mask);
+                offsets.Add(R.U16(blob, 2 + (i * 6) + 4));
+            }
+        }
+        if (offsets.Count == 0)
+        {
+            return;
+        }
+        // A GSUB table whose LookupList points into a copy of the manifest blob.
+        var w = new Writer();
+        w.U32(0x00010000);
+        w.U16(10);
+        w.U16(12);
+        w.U16(14);
+        w.U16(0);
+        w.U16(0);
+        int lookupList = w.Length;
+        int blobStart = lookupList + 2 + (offsets.Count * 2);
+        w.U16((ushort)offsets.Count);
+        foreach (int o in offsets)
+        {
+            w.U16((ushort)(blobStart + o - lookupList));
+        }
+        w.Bytes(blob.ToArray());
+        _table = new GsubGpos(w.ToArray(), gsub: true);
     }
 
     /// <summary>A minimal GSUB 1.0 table with empty script/feature lists and <paramref name="lookups"/>.</summary>

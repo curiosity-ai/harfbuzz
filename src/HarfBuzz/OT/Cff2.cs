@@ -153,10 +153,10 @@ internal sealed class Cff2
         return dataBase + OffsetAt(t, at, count) <= t.Length ? at : 0;
     }
 
-    private static uint OffsetAt(ReadOnlySpan<byte> t, int index, uint i)
+    private static uint OffsetAt(ReadOnlySpan<byte> t, int index, uint i, int countSize = 4)
     {
-        int offSize = t[index + 4];
-        int p = index + 5 + (int)(i * (uint)offSize);
+        int offSize = t[index + countSize];
+        int p = index + countSize + 1 + (int)(i * (uint)offSize);
         return offSize switch
         {
             1 => R.U8(t, p),
@@ -166,32 +166,36 @@ internal sealed class Cff2
         };
     }
 
+    /// <summary>The count of the INDEX at <paramref name="index"/> (0 for none): 32-bit in CFF2, 16-bit in CFF.</summary>
+    internal static uint IndexCount(ReadOnlySpan<byte> t, int index, int countSize = 4) =>
+        index == 0 ? 0u : countSize == 4 ? R.U32(t, index) : R.U16(t, index);
+
     /// <summary><c>CFFIndex::operator []</c>: empty when out of range.</summary>
-    internal static bool TryIndexItem(ReadOnlySpan<byte> t, int index, uint i, out int start, out int length)
+    internal static bool TryIndexItem(ReadOnlySpan<byte> t, int index, uint i, out int start, out int length, int countSize = 4)
     {
         start = length = 0;
         if (index == 0)
         {
             return false;
         }
-        uint count = R.U32(t, index);
+        uint count = IndexCount(t, index, countSize);
         if (i >= count)
         {
             return false;
         }
-        uint o0 = OffsetAt(t, index, i), o1 = OffsetAt(t, index, i + 1);
-        if (o1 < o0 || o1 > OffsetAt(t, index, count))
+        uint o0 = OffsetAt(t, index, i, countSize), o1 = OffsetAt(t, index, i + 1, countSize);
+        if (o1 < o0 || o1 > OffsetAt(t, index, count, countSize))
         {
             return false;
         }
-        long dataBase = index + 4 + (long)t[index + 4] * (count + 1);
+        long dataBase = index + countSize + (long)t[index + countSize] * (count + 1);
         start = (int)(dataBase + o0);
         length = (int)(o1 - o0);
         return true;
     }
 
-    internal static ReadOnlySpan<byte> IndexItem(ReadOnlySpan<byte> t, int index, uint i) =>
-        TryIndexItem(t, index, i, out int start, out int length) ? R.Slice(t, start, length) : default;
+    internal static ReadOnlySpan<byte> IndexItem(ReadOnlySpan<byte> t, int index, uint i, int countSize = 4) =>
+        TryIndexItem(t, index, i, out int start, out int length, countSize) ? R.Slice(t, start, length) : default;
 
     // ---- FDSelect (formats 0, 3, 4).
 
@@ -296,13 +300,13 @@ internal sealed class Cff2
 
     // ---- DICTs.
 
-    private interface IDictOps
+    internal interface IDictOps
     {
         /// <summary>Handles an operator; false to fail the DICT.</summary>
         bool Op(int op, ref DictStack s);
     }
 
-    private ref struct DictStack
+    internal ref struct DictStack
     {
         public Span<double> Values;
         public int Count;
@@ -419,7 +423,7 @@ internal sealed class Cff2
     }
 
     /// <summary><c>dict_interpreter_t::interpret</c> with <c>dict_opset_t</c> number parsing.</summary>
-    private static bool ParseDict<TOps>(ReadOnlySpan<byte> d, ref TOps ops)
+    internal static bool ParseDict<TOps>(ReadOnlySpan<byte> d, ref TOps ops)
         where TOps : struct, IDictOps
     {
         Span<double> values = stackalloc double[ArgStackSize];
@@ -577,13 +581,16 @@ internal sealed class Cff2
         return ok;
     }
 
-    private interface IPathParam
+    internal interface IPathParam
     {
         void MoveTo(ref CsEnv env, double x, double y);
 
         void Line(ref CsEnv env, double x, double y);
 
         void Curve(ref CsEnv env, double x1, double y1, double x2, double y2, double x3, double y3);
+
+        /// <summary><c>cff1_cs_opset_t::process_seac</c> (CFF only; endchar with at least four arguments).</summary>
+        void Seac(ref CsEnv env);
     }
 
     /// <summary><c>cff2_extents_param_t</c> with <c>cff2_path_procs_extents_t</c>.</summary>
@@ -591,6 +598,10 @@ internal sealed class Cff2
     {
         public double MinX = int.MaxValue, MinY = int.MaxValue, MaxX = int.MinValue, MaxY = int.MinValue;
         private bool _open;
+
+        public readonly void Seac(ref CsEnv env)
+        {
+        }
 
         private void Update(double x, double y)
         {
@@ -653,6 +664,10 @@ internal sealed class Cff2
     {
         public DrawSession<TSink> Session = new(ref sink, transform);
 
+        public readonly void Seac(ref CsEnv env)
+        {
+        }
+
         public void MoveTo(ref CsEnv env, double x, double y)
         {
             Session.MoveTo((float)x, (float)y);
@@ -676,9 +691,15 @@ internal sealed class Cff2
     }
 
     /// <summary>The argument stack, call stack and state of <c>cff2_cs_interp_env_t</c>.</summary>
-    private ref struct CsEnv
+    internal ref struct CsEnv
     {
         public ReadOnlySpan<byte> T;
+
+        // CFF (version 1): 16-bit INDEX counts, no blend/vsindex, dotsection, seac endchar, and running
+        // off the end of a charstring or subroutine is an error (cff1 fetch_op).
+        public bool Cff1;
+        public int CountSize;
+        public bool InSeac;
         public Span<double> Args;
         public int ArgCount;
         public bool Error;
@@ -803,7 +824,7 @@ internal sealed class Cff2
         }
     }
 
-    private static int Bias(uint count) => count < 1240 ? 107 : count < 33900 ? 1131 : 32768;
+    internal static int Bias(uint count) => count < 1240 ? 107 : count < 33900 ? 1131 : 32768;
 
     private bool Interpret<TParam>(uint glyph, ReadOnlySpan<int> coords, ref TParam param)
         where TParam : IPathParam, allows ref struct
@@ -833,55 +854,10 @@ internal sealed class Cff2
         TryIndexItem(t, _charStrings, glyph, out int start, out int length);
         env.Str = R.Slice(t, start, length);
         env.StrStart = start;
+        env.CountSize = 4;
         try
         {
-            int maxOps = (int)Math.Clamp(env.Budget, 0, MaxOps);
-            int startOps = maxOps;
-            bool ret = true;
-            if (maxOps == 0)
-            {
-                return false;
-            }
-            for (;;)
-            {
-                int op;
-                if (env.Offset < env.Str.Length)
-                {
-                    op = env.Str[env.Offset++];
-                    if (op == 12)
-                    {
-                        if (env.Offset >= env.Str.Length)
-                        {
-                            env.StrError = true;
-                            op = -1;
-                        }
-                        else
-                        {
-                            op = 0x100 | env.Str[env.Offset++];
-                        }
-                    }
-                }
-                else
-                {
-                    // Make up a return or endchar op.
-                    op = env.CallDepth == 0 ? 14 : 11;
-                }
-                if (op >= 0)
-                {
-                    ProcessOp(op, ref env, ref param, calls);
-                }
-                if (env.InError || --maxOps == 0)
-                {
-                    ret = false;
-                    break;
-                }
-                if (env.EndChar)
-                {
-                    break;
-                }
-            }
-            env.Budget -= startOps - maxOps;
-            return ret;
+            return RunCharstring(ref env, ref param, calls);
         }
         finally
         {
@@ -892,6 +868,69 @@ internal sealed class Cff2
             System.Buffers.ArrayPool<double>.Shared.Return(argArray);
             System.Buffers.ArrayPool<(int, int, int)>.Shared.Return(callArray);
         }
+    }
+
+    /// <summary>
+    /// <c>cs_interpreter_t::interpret</c>: runs the charstring in <paramref name="env"/> with the
+    /// operator count capped by the remaining <see cref="CsEnv.Budget"/>, which is charged afterwards.
+    /// </summary>
+    internal static bool RunCharstring<TParam>(ref CsEnv env, ref TParam param, Span<(int Start, int Length, int Offset)> calls)
+        where TParam : IPathParam, allows ref struct
+    {
+        int maxOps = (int)Math.Clamp(env.Budget, 0, MaxOps);
+        int startOps = maxOps;
+        bool ret = true;
+        if (maxOps == 0)
+        {
+            return false;
+        }
+        for (;;)
+        {
+            int op;
+            if (env.Offset < env.Str.Length && !env.StrError)
+            {
+                op = env.Str[env.Offset++];
+                if (op == 12)
+                {
+                    if (env.Offset >= env.Str.Length)
+                    {
+                        env.StrError = true;
+                        op = -1;
+                    }
+                    else
+                    {
+                        op = 0x100 | env.Str[env.Offset++];
+                    }
+                }
+            }
+            else if (env.Cff1)
+            {
+                // fetch_op: no more bytes is an error (OpCode_Invalid clears the arguments).
+                env.Error = true;
+                env.ClearArgs();
+                op = -1;
+            }
+            else
+            {
+                // Make up a return or endchar op.
+                op = env.CallDepth == 0 ? 14 : 11;
+            }
+            if (op >= 0)
+            {
+                ProcessOp(op, ref env, ref param, calls);
+            }
+            if (env.InError || --maxOps == 0)
+            {
+                ret = false;
+                break;
+            }
+            if (env.EndChar)
+            {
+                break;
+            }
+        }
+        env.Budget -= startOps - maxOps;
+        return ret;
     }
 
     private static uint RegionIndexCount(ReadOnlySpan<byte> t, int store, uint ivs)
@@ -926,7 +965,16 @@ internal sealed class Cff2
                 env.Offset = ro;
                 break;
             case 14: // endchar
+                if (env.Cff1 && env.ArgCount >= 4)
+                {
+                    param.Seac(ref env);
+                }
                 env.EndChar = true;
+                env.ClearArgs();
+                break;
+            case 0x100 when env.Cff1: // dotsection: flush_op only, the arguments stay
+                break;
+            case 15 or 16 when env.Cff1: // not CFF operators
                 env.ClearArgs();
                 break;
             case 255: // fixed 16.16
@@ -941,7 +989,7 @@ internal sealed class Cff2
             {
                 bool local = op == 10;
                 int index = local ? env.LocalSubrs : env.GlobalSubrs;
-                uint count = index == 0 ? 0 : R.U32(env.T, index);
+                uint count = IndexCount(env.T, index, env.CountSize);
                 int n = env.PopInt() + (local ? env.LocalBias : env.GlobalBias);
                 if (n < 0 || (uint)n >= count || env.CallDepth >= MaxCallLimit)
                 {
@@ -949,7 +997,7 @@ internal sealed class Cff2
                     return;
                 }
                 calls[env.CallDepth++] = (env.StrStart, env.Str.Length, env.Offset);
-                TryIndexItem(env.T, index, (uint)n, out int cs, out int cl);
+                TryIndexItem(env.T, index, (uint)n, out int cs, out int cl, env.CountSize);
                 env.StrStart = cs;
                 env.Str = R.Slice(env.T, cs, cl);
                 env.Offset = 0;
@@ -1507,6 +1555,18 @@ internal ref struct DrawSession<TSink>
         }
         System.Numerics.Vector2 p = _t.Apply(x, y);
         _sink.LineTo(p.X, p.Y);
+        _x = x;
+        _y = y;
+    }
+
+    public void QuadraticTo(float cx, float cy, float x, float y)
+    {
+        if (!_open)
+        {
+            StartPath();
+        }
+        System.Numerics.Vector2 c = _t.Apply(cx, cy), p = _t.Apply(x, y);
+        _sink.QuadraticTo(c.X, c.Y, p.X, p.Y);
         _x = x;
         _y = y;
     }

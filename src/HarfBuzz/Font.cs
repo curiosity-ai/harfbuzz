@@ -121,8 +121,40 @@ public sealed class Font
         }
     }
 
+    private Font? _unsynthetic;
+
+    /// <summary>
+    /// <c>hb_font_create_sub_font</c> with synthetic bold (0, 0, in place) and slant 0: the font COLR paints
+    /// glyph clips with. Cached until the font changes.
+    /// </summary>
+    internal Font Unsynthetic
+    {
+        get
+        {
+            Font f = _unsynthetic ?? new Font(this);
+            f.XPpem = XPpem;
+            f.YPpem = YPpem;
+            f.Ptem = Ptem;
+            _unsynthetic = f;
+            return f;
+        }
+    }
+
+    private Font(Font parent)
+    {
+        Face = parent.Face;
+        _xScale = parent._xScale;
+        _yScale = parent._yScale;
+        _coords = parent._coords;
+        _designCoords = parent._designCoords;
+        HasNonzeroCoords = parent.HasNonzeroCoords;
+        EmboldenInPlace = true;
+        Changed();
+    }
+
     private void Changed()
     {
+        _unsynthetic = null;
         float upem = Face.Upem;
         XMultF = _xScale / upem;
         YMultF = _yScale / upem;
@@ -421,14 +453,61 @@ public sealed class Font
     /// CFF2 is not supported. Returns false when the glyph has no outline.
     /// </summary>
     public bool DrawGlyph<TSink>(uint glyph, ref TSink sink)
-        where TSink : IGlyphOutlineSink =>
-        DrawGlyph(glyph, ref sink, new OutlineTransform(XMultF, 0, 0, YMultF, 0, 0));
+        where TSink : IGlyphOutlineSink
+    {
+        var t = new OutlineTransform(XMultF, 0, 0, YMultF, 0, 0);
+        bool embolden = XStrength != 0 || YStrength != 0;
+        bool slanted = SlantXY != 0;
+        if (!embolden && !slanted)
+        {
+            return DrawGlyph(glyph, ref sink, t);
+        }
+        // hb_font_t::draw_glyph_or_fail with synthetic settings: record, slant, embolden, replay.
+        OutlineRecording outline = OutlineRecording.Rent();
+        try
+        {
+            if (!DrawGlyph(glyph, ref outline, t))
+            {
+                return false;
+            }
+            // Slant before embolden; produces nicer results.
+            if (slanted)
+            {
+                TryGetGlyphHOrigin(glyph, out int xo, out int yo, synthetic: false);
+                outline.Translate(-xo, -yo);
+                outline.Slant(SlantXY);
+                outline.Translate(xo, yo);
+            }
+            if (embolden)
+            {
+                float xShift = EmboldenInPlace ? 0 : XStrength / 2f;
+                float yShift = YStrength / 2f;
+                if (_xScale < 0)
+                {
+                    xShift = -xShift;
+                }
+                if (_yScale < 0)
+                {
+                    yShift = -yShift;
+                }
+                outline.Embolden(XStrength, YStrength, xShift, yShift);
+            }
+            outline.Replay(ref sink);
+            return true;
+        }
+        finally
+        {
+            outline.Return();
+        }
+    }
 
-    /// <summary>Draws the outline with <paramref name="transform"/> applied to font-unit coordinates.</summary>
+    /// <summary>
+    /// Draws the outline with <paramref name="transform"/> applied to font-unit coordinates (the font
+    /// functions' outline: synthetic slant and emboldening are not applied).
+    /// </summary>
     public bool DrawGlyph<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform)
         where TSink : IGlyphOutlineSink
     {
-        // Synthetic slant and emboldening are not applied here.
         OutlineTransform t = transform;
         // hb_ot_draw_glyph_or_fail: VARC, glyf, CFF2, CFF.
         if (OT.Varc.Draw(this, glyph, ref sink, t))
@@ -443,7 +522,7 @@ public sealed class Font
         {
             return true;
         }
-        return Ot.HasCffOutlines && Ot.DrawCff(glyph, ref sink, t);
+        return Ot.Cff1.Draw(glyph, ref sink, t);
     }
 
     // ---- Paint (hb_font_paint_glyph).
@@ -451,7 +530,6 @@ public sealed class Font
     /// <summary>
     /// Paints a color glyph (COLRv1, COLRv0, sbix or CBDT, in HarfBuzz's order) with
     /// <paramref name="funcs"/>; false if the glyph has no color data (<c>hb_font_paint_glyph_or_fail</c>).
-    /// SVG glyphs are not supported.
     /// </summary>
     /// <param name="palette">CPAL palette index; out-of-range indices use palette 0.</param>
     /// <param name="foreground">The foreground color (unpremultiplied), for palette index 0xFFFF.</param>
@@ -464,6 +542,7 @@ public sealed class Font
             funcs.PushTransform(1f, 0f, SlantXY, 1f, 0f, 0f);
         }
         bool ret = OT.Color.Colr.PaintGlyph(this, glyph, ref funcs, palette, foreground)
+            || OT.Color.Svg.PaintGlyph(this, glyph, ref funcs)
             || OT.Color.Sbix.PaintGlyph(this, glyph, ref funcs)
             || OT.Color.Cbdt.PaintGlyph(this, glyph, ref funcs);
         if (SlantXY != 0)
@@ -489,8 +568,37 @@ public sealed class Font
 
     internal bool TryGetGlyphExtents(uint glyph, out GlyphExtents extents, bool synthetic)
     {
+        if (!synthetic)
+        {
+            return OtGlyphExtents(glyph, out extents);
+        }
+        if (!IsSynthetic && OtGlyphExtents(glyph, out extents))
+        {
+            return true;
+        }
+        // hb_font_t::get_glyph_extents: try paint (), then draw (), *then* get_extents () with the
+        // synthetic settings applied.
+        PaintExtentsContext c = PaintExtentsContext.Rent();
+        try
+        {
+            if (TryPaintGlyph(glyph, ref c, 0, default))
+            {
+                extents = c.Extents.ToGlyphExtents();
+                return true;
+            }
+        }
+        finally
+        {
+            c.Return();
+        }
+        var draw = new DrawExtentsSink();
+        if (DrawGlyph(glyph, ref draw))
+        {
+            extents = draw.Extents.ToGlyphExtents();
+            return true;
+        }
         bool ret = OtGlyphExtents(glyph, out extents);
-        if (ret && synthetic && IsSynthetic)
+        if (ret)
         {
             SyntheticGlyphExtents(ref extents);
         }
@@ -523,16 +631,8 @@ public sealed class Font
         {
             return true;
         }
-        if (Ot.HasCff && Ot.TryGetCffBounds(glyph, out GlyphBounds b, out bool empty))
+        if (Ot.Cff1.TryGetExtents(this, glyph, out e))
         {
-            if (empty)
-            {
-                e = default;
-            }
-            else
-            {
-                ScaleGlyphBounds(b.XMin, b.YMin, b.XMax, b.YMax, ref e);
-            }
             return true;
         }
         return false;

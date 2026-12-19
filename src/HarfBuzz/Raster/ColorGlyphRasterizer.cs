@@ -125,7 +125,9 @@ public sealed partial class ColorGlyphRasterizer : IDisposable
 
         public readonly void Color(bool isForeground, Color color) { }
 
-        public readonly bool Image(ReadOnlySpan<byte> data, uint width, uint height, Tag format, float slant, GlyphExtents? extents) => true;
+        // SVG documents are not rendered: refusing them lets painting fall through to sbix/CBDT, as
+        // hb_ot_paint_glyph_or_fail does when the image callback fails.
+        public readonly bool Image(ReadOnlySpan<byte> data, uint width, uint height, Tag format, float slant, GlyphExtents? extents) => format != PaintImageFormat.Svg;
 
         public readonly void LinearGradient(ColorLine colorLine, float x0, float y0, float x1, float y1, float x2, float y2) { }
 
@@ -246,7 +248,7 @@ public sealed partial class ColorGlyphRasterizer : IDisposable
 
         public bool Image(ReadOnlySpan<byte> data, uint width, uint height, Tag format, float slant, GlyphExtents? extents)
         {
-            if (width == 0 || height == 0)
+            if (width == 0 || height == 0 || format == PaintImageFormat.Svg)
             {
                 return false;
             }
@@ -650,6 +652,10 @@ public sealed partial class ColorGlyphRasterizer : IDisposable
 
         public bool Image(ReadOnlySpan<byte> data, uint w, uint h, Tag format, float slant, GlyphExtents? extents)
         {
+            if (format == PaintImageFormat.Svg)
+            {
+                return false;
+            }
             int iw, ih;
             byte[] pixels;
             if (format == PaintImageFormat.Bgra)

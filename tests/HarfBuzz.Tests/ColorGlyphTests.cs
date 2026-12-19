@@ -257,4 +257,28 @@ public class ColorGlyphTests
             ColorGlyphRasterizer.ImageDecoder = previous;
         }
     }
+
+    /// <summary>test-ot-color.c test_hb_ot_color_svg and the has_svg checks.</summary>
+    [Fact]
+    public void SvgDocuments()
+    {
+        var svg = new Face(File.ReadAllBytes(ApiFont("chromacheck-svg.ttf")));
+        Assert.True(OtColor.HasSvg(svg));
+        Assert.False(OtColor.HasSvg(new Face(File.ReadAllBytes(ApiFont("chromacheck-sbix.ttf")))));
+        Assert.True(OtColor.GlyphReferenceSvg(svg, 0).IsEmpty);
+        ReadOnlySpan<byte> doc = OtColor.GlyphReferenceSvg(svg, 1).Span;
+        Assert.Equal(146, doc.Length);
+        Assert.True(doc.StartsWith("<?xml"u8));
+        Assert.True(doc[140..].StartsWith("</svg>"u8));
+        Assert.True(OtColor.TryGetGlyphSvgDocumentIndex(svg, 1, out int index));
+        Assert.True(OtColor.TryGetSvgDocumentGlyphRange(svg, index, out uint start, out uint end));
+        Assert.True(start <= 1 && 1 <= end);
+        Assert.True(OtColor.GetSvgDocumentCount(svg) > index);
+
+        // paint_glyph hands the document to the image callback (SVG before sbix and CBDT).
+        var font = new Font(svg);
+        var recorder = new Recorder();
+        Assert.True(font.TryPaintGlyph(1, ref recorder, 0, HarfBuzz.Color.Black));
+        Assert.Contains(recorder.Calls, c => c.StartsWith("image svg  0x0", StringComparison.Ordinal));
+    }
 }

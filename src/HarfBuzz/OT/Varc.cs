@@ -192,7 +192,7 @@ internal static class Varc
                 return true;
             }
             // CFF has no variations.
-            return font.Ot.HasCffOutlines && font.Ot.DrawCff(glyph, ref sink, t);
+            return font.Ot.Cff1.Draw(glyph, ref sink, t);
         }
     }
 
@@ -244,19 +244,7 @@ internal static class Varc
             return false;
         }
 
-        private static bool CffExtents(Font font, uint glyph, out GlyphExtents e)
-        {
-            e = default;
-            if (!font.Ot.HasCff || !font.Ot.TryGetCffBounds(glyph, out GlyphBounds b, out bool empty))
-            {
-                return false;
-            }
-            if (!empty)
-            {
-                font.ScaleGlyphBounds(b.XMin, b.YMin, b.XMax, b.YMax, ref e);
-            }
-            return true;
-        }
+        private static bool CffExtents(Font font, uint glyph, out GlyphExtents e) => font.Ot.Cff1.TryGetExtents(font, glyph, out e);
     }
 
     /// <summary><c>VARC::get_path_at</c>.</summary>

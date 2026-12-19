@@ -246,12 +246,17 @@ public sealed class HintedRasterizerTests
     [InlineData("plex")]
     [InlineData("lilex")]
     [InlineData("inter")]
+    [InlineData("selawik-700")]
+    [InlineData("adobe-vf-700")]
     public void SteadyStateHintedRasterizationDoesNotAllocate(string font)
     {
         FontFace face = font switch
         {
             "plex" => TestFonts.PlexRegular,
             "lilex" => TestFonts.LilexRegular,
+            // Variation instances: gvar/cvar deltas (TrueType) and CFF2 blends.
+            "selawik-700" => Instance(".references/harfbuzz/test/shape/data/text-rendering-tests/fonts/Selawik-variable.ttf", 700),
+            "adobe-vf-700" => Instance(".references/harfbuzz/test/subset/data/fonts/AdobeVFPrototype.otf", 700),
             _ => TestFonts.InterCff,
         };
         var rasterizer = new GlyphRasterizer();
@@ -273,6 +278,13 @@ public sealed class HintedRasterizerTests
         RenderAll();
         RenderAll();
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    private static FontFace Instance(string path, float weight)
+    {
+        string file = Path.Combine(HintingOracleTests.RepositoryRoot, path);
+        Assert.SkipUnless(File.Exists(file), $"{path} is not available");
+        return FontFace.Load(File.ReadAllBytes(file)).WithVariations([new Variation(Tag.Create("wght"), weight)]);
     }
 
     [Fact]

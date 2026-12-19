@@ -61,9 +61,124 @@ public enum BidiBracketType : byte
     Close,
 }
 
-/// <summary>Lookups of the Unicode properties that bidi and script itemization need.</summary>
+/// <summary>The Unicode General_Category property, in HarfBuzz's <c>hb_unicode_general_category_t</c> order.</summary>
+public enum GeneralCategory : byte
+{
+    Control,
+    Format,
+    Unassigned,
+    PrivateUse,
+    Surrogate,
+    LowercaseLetter,
+    ModifierLetter,
+    OtherLetter,
+    TitlecaseLetter,
+    UppercaseLetter,
+    SpacingMark,
+    EnclosingMark,
+    NonSpacingMark,
+    DecimalNumber,
+    LetterNumber,
+    OtherNumber,
+    ConnectPunctuation,
+    DashPunctuation,
+    ClosePunctuation,
+    FinalPunctuation,
+    InitialPunctuation,
+    OtherPunctuation,
+    OpenPunctuation,
+    CurrencySymbol,
+    ModifierSymbol,
+    MathSymbol,
+    OtherSymbol,
+    LineSeparator,
+    ParagraphSeparator,
+    SpaceSeparator,
+}
+
+/// <summary>Lookups of Unicode character properties (UCD 18.0.0).</summary>
 public static class UnicodeProperties
 {
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte Lookup(ReadOnlySpan<ushort> index, ReadOnlySpan<byte> blocks, int shift, uint codepoint)
+    {
+        int block = index[(int)(codepoint >> shift)];
+        return blocks[(block << shift) | (int)(codepoint & ((1u << shift) - 1))];
+    }
+
+    public static GeneralCategory GetGeneralCategory(uint codepoint) =>
+        codepoint >= 0x110000 ? GeneralCategory.Unassigned : (GeneralCategory)(Lookup(UnicodeData.GcIndex, UnicodeData.GcBlocks, UnicodeData.GcShift, codepoint) & 0x1F);
+
+    /// <summary>The Canonical_Combining_Class.</summary>
+    public static byte GetCombiningClass(uint codepoint) =>
+        codepoint >= 0x110000 ? (byte)0 : Lookup(UnicodeData.CccIndex, UnicodeData.CccBlocks, UnicodeData.CccShift, codepoint);
+
+    public static bool IsExtendedPictographic(uint codepoint) =>
+        codepoint < 0x110000 && (Lookup(UnicodeData.GcIndex, UnicodeData.GcBlocks, UnicodeData.GcShift, codepoint) & 0x80) != 0;
+
+    private const uint SBase = 0xAC00, LBase = 0x1100, VBase = 0x1161, TBase = 0x11A7;
+    private const uint LCount = 19, VCount = 21, TCount = 28, NCount = VCount * TCount, SCount = LCount * NCount;
+
+    /// <summary>The canonical decomposition of <paramref name="ab"/> into one or two code points (<paramref name="b"/> is 0 for singletons).</summary>
+    public static bool Decompose(uint ab, out uint a, out uint b)
+    {
+        a = ab;
+        b = 0;
+        uint si = ab - SBase;
+        if (si < SCount)
+        {
+            if (si % TCount != 0)
+            {
+                a = SBase + (si / TCount * TCount);
+                b = TBase + (si % TCount);
+            }
+            else
+            {
+                a = LBase + (si / NCount);
+                b = VBase + (si % NCount / TCount);
+            }
+            return true;
+        }
+        int i = UnicodeData.DecompositionCodepoints.BinarySearch(ab);
+        if (i < 0)
+        {
+            return false;
+        }
+        ulong v = UnicodeData.Decompositions[i];
+        a = (uint)(v >> 21);
+        b = (uint)(v & 0x1FFFFF);
+        return true;
+    }
+
+    /// <summary>The primary composite of <paramref name="a"/> and <paramref name="b"/>.</summary>
+    public static bool Compose(uint a, uint b, out uint ab)
+    {
+        ab = 0;
+        if (a == 0 || b == 0)
+        {
+            return false;
+        }
+        uint si = a - SBase;
+        if (si < SCount && b - TBase - 1 < TCount - 1 && si % TCount == 0)
+        {
+            ab = a + (b - TBase);
+            return true;
+        }
+        uint li = a - LBase, vi = b - VBase;
+        if (li < LCount && vi < VCount)
+        {
+            ab = SBase + (((li * VCount) + vi) * TCount);
+            return true;
+        }
+        int i = UnicodeData.CompositionPairs.BinarySearch(((ulong)a << 21) | b);
+        if (i < 0)
+        {
+            return false;
+        }
+        ab = UnicodeData.Composites[i];
+        return true;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static BidiClass GetBidiClass(int codepoint)
     {

@@ -1,0 +1,487 @@
+// Port of hb-ot-var-fvar-table.hh, hb-ot-var-avar-table.hh, hb-ot-var-hvar-table.hh,
+// hb-ot-var-mvar-table.hh and the ItemVariationStore / DeltaSetIndexMap of hb-ot-layout-common.hh.
+namespace HarfBuzz.OT.Var;
+
+/// <summary>ItemVariationStore (and VarRegionList) reads over a table span.</summary>
+internal static class ItemVariationStore
+{
+    public static float GetDelta(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords) =>
+        GetDelta(t, store, varIdx >> 16, varIdx & 0xFFFF, coords);
+
+    public static float GetDelta(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords)
+    {
+        if (store <= 0 || R.U16(t, store) != 1)
+        {
+            return 0;
+        }
+        int regionList = (int)R.U32(t, store + 2);
+        int dataCount = R.U16(t, store + 6);
+        if (outer >= dataCount)
+        {
+            return 0;
+        }
+        int data = (int)R.U32(t, store + 8 + ((int)outer * 4));
+        if (data == 0)
+        {
+            return 0;
+        }
+        data += store;
+        int itemCount = R.U16(t, data);
+        int wordDeltaCount = R.U16(t, data + 2);
+        int regionIndexCount = R.U16(t, data + 4);
+        if (inner >= itemCount || regionIndexCount == 0)
+        {
+            return 0;
+        }
+        bool isLong = (wordDeltaCount & 0x8000) != 0;
+        int wordCount = wordDeltaCount & 0x7FFF;
+        int rowSize = (wordCount + regionIndexCount) * (isLong ? 2 : 1);
+        int deltas = data + 6 + (regionIndexCount * 2);
+        int row = deltas + ((int)inner * rowSize);
+        int scount = isLong ? regionIndexCount : wordCount;
+        int lcount = isLong ? wordCount : 0;
+        int rl = regionList > 0 ? store + regionList : 0;
+        float delta = 0;
+        int p = row;
+        int i = 0;
+        for (; i < lcount; i++, p += 4)
+        {
+            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
+            if (s != 0)
+            {
+                delta += s * R.I32(t, p);
+            }
+        }
+        for (; i < scount; i++, p += 2)
+        {
+            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
+            if (s != 0)
+            {
+                delta += s * R.I16(t, p);
+            }
+        }
+        for (; i < regionIndexCount; i++, p++)
+        {
+            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
+            if (s != 0)
+            {
+                delta += s * R.I8(t, p);
+            }
+        }
+        return delta;
+    }
+
+    private static float EvaluateRegion(ReadOnlySpan<byte> t, int regionList, int regionIndex, ReadOnlySpan<int> coords)
+    {
+        if (regionList <= 0)
+        {
+            return 0;
+        }
+        int axisCount = R.U16(t, regionList);
+        int regionCount = R.U16(t, regionList + 2);
+        if (regionIndex >= regionCount)
+        {
+            return 0;
+        }
+        int axes = regionList + 4 + (regionIndex * axisCount * 6);
+        float v = 1;
+        for (int a = 0; a < axisCount; a++)
+        {
+            int coord = a < coords.Length ? coords[a] : 0;
+            float f = EvaluateAxis(R.I16(t, axes + (a * 6)), R.I16(t, axes + (a * 6) + 2), R.I16(t, axes + (a * 6) + 4), coord);
+            if (f == 0)
+            {
+                return 0;
+            }
+            v *= f;
+        }
+        return v;
+    }
+
+    internal static float EvaluateAxis(int start, int peak, int end, int coord)
+    {
+        if (peak == 0 || coord == peak)
+        {
+            return 1;
+        }
+        if (coord == 0)
+        {
+            return 0;
+        }
+        if (start > peak || peak > end)
+        {
+            return 1;
+        }
+        if (start < 0 && end > 0)
+        {
+            return 1;
+        }
+        if (coord <= start || end <= coord)
+        {
+            return 0;
+        }
+        return coord < peak ? (float)(coord - start) / (peak - start) : (float)(end - coord) / (end - peak);
+    }
+}
+
+/// <summary>DeltaSetIndexMap formats 0 and 1.</summary>
+internal static class DeltaSetIndexMap
+{
+    public static uint Map(ReadOnlySpan<byte> t, int map, uint v)
+    {
+        if (map <= 0)
+        {
+            return v;
+        }
+        int format = R.U8(t, map);
+        int entryFormat = R.U8(t, map + 1);
+        uint count;
+        int data;
+        switch (format)
+        {
+            case 0:
+                count = R.U16(t, map + 2);
+                data = map + 4;
+                break;
+            case 1:
+                count = R.U32(t, map + 2);
+                data = map + 6;
+                break;
+            default:
+                return v;
+        }
+        if (count == 0)
+        {
+            return v;
+        }
+        if (v >= count)
+        {
+            v = count - 1;
+        }
+        int width = ((entryFormat >> 4) & 3) + 1;
+        int innerBits = (entryFormat & 0xF) + 1;
+        uint u = 0;
+        int p = data + (width * (int)v);
+        for (int w = 0; w < width; w++)
+        {
+            u = (u << 8) + R.U8(t, p + w);
+        }
+        uint outer = u >> innerBits;
+        uint inner = u & ((1u << innerBits) - 1);
+        return (outer << 16) | inner;
+    }
+}
+
+/// <summary>fvar axes and named instances.</summary>
+internal readonly ref struct Fvar
+{
+    private readonly ReadOnlySpan<byte> _t;
+    private readonly Face _face;
+    private readonly int _axes;
+    private readonly int _axisCount;
+    private readonly int _axisSize;
+    private readonly int _instanceCount;
+    private readonly int _instanceSize;
+
+    public Fvar(Face face)
+    {
+        _face = face;
+        _t = face.Table(OtTags.Fvar);
+        if (R.U16(_t, 0) != 1)
+        {
+            _t = default;
+        }
+        _axes = R.U16(_t, 4);
+        _axisCount = R.U16(_t, 8);
+        _axisSize = R.U16(_t, 10);
+        _instanceCount = R.U16(_t, 12);
+        _instanceSize = R.U16(_t, 14);
+        if (_axisSize < 20 || !R.Has(_t, _axes, (long)_axisCount * _axisSize))
+        {
+            _axisCount = 0;
+        }
+    }
+
+    public int AxisCount => _axisCount;
+
+    public Tag AxisTag(int a) => new(R.U32(_t, _axes + (a * _axisSize)));
+
+    private void Coordinates(int a, out float min, out float def, out float max)
+    {
+        int rec = _axes + (a * _axisSize);
+        def = R.I32(_t, rec + 8) / 65536f;
+        min = Math.Min(def, R.I32(_t, rec + 4) / 65536f);
+        max = Math.Max(def, R.I32(_t, rec + 12) / 65536f);
+    }
+
+    public float[] DefaultDesignCoords()
+    {
+        var d = new float[_axisCount];
+        for (int a = 0; a < _axisCount; a++)
+        {
+            d[a] = R.I32(_t, _axes + (a * _axisSize) + 8) / 65536f;
+        }
+        return d;
+    }
+
+    public bool TryGetNamedInstance(int index, out float[] design)
+    {
+        design = DefaultDesignCoords();
+        if ((uint)index >= (uint)_instanceCount)
+        {
+            return false;
+        }
+        int rec = _axes + (_axisCount * _axisSize) + (index * _instanceSize);
+        for (int a = 0; a < _axisCount; a++)
+        {
+            design[a] = R.I32(_t, rec + 4 + (a * 4)) / 65536f;
+        }
+        return true;
+    }
+
+    public float NormalizeAxisValue(int a, float v)
+    {
+        Coordinates(a, out float min, out float def, out float max);
+        v = Math.Clamp(v, min, max);
+        if (v == def)
+        {
+            return 0;
+        }
+        return v < def ? (v - def) / (def - min) : (v - def) / (max - def);
+    }
+
+    /// <summary>Port of <c>hb_ot_var_normalize_coords</c> (fvar, then avar v1/v2, then rounding to 2.14).</summary>
+    public int[] Normalize(ReadOnlySpan<float> design)
+    {
+        int n = _axisCount;
+        var coords = new int[n];
+        for (int a = 0; a < n; a++)
+        {
+            coords[a] = (int)HbMath.RoundF(NormalizeAxisValue(a, design[a]) * 65536.0f);
+        }
+        Avar.MapCoords16_16(_face, coords);
+        for (int a = 0; a < n; a++)
+        {
+            coords[a] = (coords[a] + 2) >> 2;
+        }
+        return coords;
+    }
+}
+
+/// <summary>avar segment maps (v1) and the avar2 variation store.</summary>
+internal static class Avar
+{
+    public static void MapCoords16_16(Face face, int[] coords)
+    {
+        ReadOnlySpan<byte> t = face.Table(OtTags.Avar);
+        int major = R.U16(t, 0);
+        if (major is not (1 or 2))
+        {
+            return;
+        }
+        int axisCount = R.U16(t, 6);
+        int count = Math.Min(coords.Length, axisCount);
+        int map = 8;
+        for (int i = 0; i < count; i++)
+        {
+            coords[i] = (int)HbMath.RoundF(MapFloat(t, map, coords[i] / 65536f) * 65536f);
+            map += 2 + (R.U16(t, map) * 4);
+        }
+        if (major < 2)
+        {
+            return;
+        }
+        for (; count < axisCount; count++)
+        {
+            map += 2 + (R.U16(t, map) * 4);
+        }
+        int varIdxMap = (int)R.U32(t, map);
+        int varStore = (int)R.U32(t, map + 4);
+        var coords214 = new int[coords.Length];
+        for (int i = 0; i < coords.Length; i++)
+        {
+            coords214[i] = (int)HbMath.RoundF(coords[i] / 4f);
+        }
+        var output = new int[coords.Length];
+        for (int i = 0; i < coords.Length; i++)
+        {
+            int v = coords[i];
+            uint varIdx = DeltaSetIndexMap.Map(t, varIdxMap, (uint)i);
+            float delta = ItemVariationStore.GetDelta(t, varStore, varIdx, coords214);
+            float d = Math.Clamp(delta * 4, -(float)(1 << 17), (float)(1 << 17));
+            v += (int)HbMath.RoundF(d);
+            output[i] = Math.Clamp(v, -(1 << 16), 1 << 16);
+        }
+        output.CopyTo(coords, 0);
+    }
+
+    private static float MapFloat(ReadOnlySpan<byte> t, int segmentMap, float value)
+    {
+        int len = R.U16(t, segmentMap);
+        Span<float> fromBuf = len <= 64 ? stackalloc float[len] : new float[len];
+        Span<float> toBuf = len <= 64 ? stackalloc float[len] : new float[len];
+        for (int k = 0; k < len; k++)
+        {
+            fromBuf[k] = R.I16(t, segmentMap + 2 + (k * 4)) / 16384f;
+            toBuf[k] = R.I16(t, segmentMap + 2 + (k * 4) + 2) / 16384f;
+        }
+        return MapFloat(fromBuf, toBuf, value);
+    }
+
+    private static float MapFloat(ReadOnlySpan<float> fromCoords, ReadOnlySpan<float> toCoords, float value)
+    {
+        int len = fromCoords.Length;
+        if (len < 2)
+        {
+            return len == 0 ? value : value - fromCoords[0] + toCoords[0];
+        }
+        int start = 0, end = len;
+        if (fromCoords[start] == -1 && toCoords[start] == -1 && fromCoords[start + 1] == -1)
+        {
+            start++;
+        }
+        if (fromCoords[end - 1] == 1 && toCoords[end - 1] == 1 && fromCoords[end - 2] == 1)
+        {
+            end--;
+        }
+        int i;
+        for (i = start; i < end; i++)
+        {
+            if (value == fromCoords[i])
+            {
+                break;
+            }
+        }
+        if (i < end)
+        {
+            int j = i;
+            for (; j + 1 < end; j++)
+            {
+                if (value != fromCoords[j + 1])
+                {
+                    break;
+                }
+            }
+            if (i == j)
+            {
+                return toCoords[i];
+            }
+            if (i + 2 == j)
+            {
+                return toCoords[i + 1];
+            }
+            if (value < 0)
+            {
+                return toCoords[j];
+            }
+            if (value > 0)
+            {
+                return toCoords[i];
+            }
+            return MathF.Abs(toCoords[i]) < MathF.Abs(toCoords[j]) ? toCoords[i] : toCoords[j];
+        }
+        for (i = start; i < end; i++)
+        {
+            if (value < fromCoords[i])
+            {
+                break;
+            }
+        }
+        if (i == start)
+        {
+            return value - fromCoords[start] + toCoords[start];
+        }
+        if (i == end)
+        {
+            return value - fromCoords[end - 1] + toCoords[end - 1];
+        }
+        float denom = fromCoords[i] - fromCoords[i - 1];
+        return toCoords[i - 1] + ((toCoords[i] - toCoords[i - 1]) * (value - fromCoords[i - 1]) / denom);
+    }
+}
+
+/// <summary>HVAR/VVAR advance and VORG deltas.</summary>
+internal static class Hvar
+{
+    public static int AdvanceWithVariations(Font font, uint glyph, int advance, bool vertical)
+    {
+        Face face = font.Face;
+        ReadOnlySpan<byte> t = face.Table(vertical ? OtTags.Vvar : OtTags.Hvar);
+        if (R.U16(t, 0) == 1)
+        {
+            int advMap = (int)R.U32(t, 8);
+            if (advMap == 0 && glyph > 0xFFFF)
+            {
+                return advance;
+            }
+            uint varIdx = DeltaSetIndexMap.Map(t, advMap, glyph);
+            float delta = ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx, font.Coords);
+            return (int)Math.Clamp(advance + HbMath.RoundF(delta), 0, int.MaxValue);
+        }
+        if (face.HasTable(new Tag(OtTags.Gvar)) && font.Ot.HasGlyf)
+        {
+            return Glyf.GetAdvanceWithVariationsUnscaled(font, glyph, vertical, advance);
+        }
+        return advance;
+    }
+
+    public static float VorgDelta(Font font, uint glyph)
+    {
+        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Vvar);
+        if (R.U16(t, 0) != 1 || t.Length < 24)
+        {
+            return 0;
+        }
+        int vorgMap = (int)R.U32(t, 20);
+        if (vorgMap == 0)
+        {
+            return 0;
+        }
+        uint varIdx = DeltaSetIndexMap.Map(t, vorgMap, glyph);
+        return ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx, font.Coords);
+    }
+}
+
+/// <summary>MVAR metric deltas.</summary>
+internal static class Mvar
+{
+    public static float GetVar(Font font, uint tag)
+    {
+        if (!font.HasNonzeroCoords)
+        {
+            return 0;
+        }
+        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Mvar);
+        if (R.U16(t, 0) != 1)
+        {
+            return 0;
+        }
+        int recordSize = R.U16(t, 6);
+        int count = R.U16(t, 8);
+        int store = R.U16(t, 10);
+        if (recordSize < 8)
+        {
+            return 0;
+        }
+        int lo = 0, hi = count - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            int rec = 12 + (mid * recordSize);
+            uint tg = R.U32(t, rec);
+            if (tg < tag)
+            {
+                lo = mid + 1;
+            }
+            else if (tg > tag)
+            {
+                hi = mid - 1;
+            }
+            else
+            {
+                return ItemVariationStore.GetDelta(t, store, R.U16(t, rec + 4), R.U16(t, rec + 6), font.Coords);
+            }
+        }
+        return 0;
+    }
+}

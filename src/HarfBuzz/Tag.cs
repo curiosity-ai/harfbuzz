@@ -27,6 +27,21 @@ public readonly record struct Tag(uint Value) : ISpanFormattable
 
     public static implicit operator Tag(string text) => Create(text);
 
+    /// <summary>Port of <c>hb_tag_from_string</c>: up to four characters, padded with spaces; non-ASCII is truncated to a byte.</summary>
+    public static Tag FromString(ReadOnlySpan<char> text)
+    {
+        if (text.IsEmpty)
+        {
+            return default;
+        }
+        uint v = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            v = v << 8 | (i < text.Length ? (byte)text[i] : (byte)' ');
+        }
+        return new Tag(v);
+    }
+
     public override string ToString() => string.Create(4, Value, static (span, v) =>
     {
         span[0] = (char)(v >> 24 & 0xFF);

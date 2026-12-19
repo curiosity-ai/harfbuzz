@@ -84,6 +84,77 @@ internal sealed class CffTable
 
     public int GlyphCount => _charStrings.Count;
 
+    private CffIndex _strings;
+    private int _charset;
+    private bool _isCid;
+
+    /// <summary>The glyph's name from the charset and String INDEX (null for CID fonts), like cff1 get_glyph_name.</summary>
+    public string? GetGlyphName(ReadOnlySpan<byte> cff, uint glyph)
+    {
+        if (_isCid || glyph >= (uint)_charStrings.Count)
+        {
+            return null;
+        }
+        int sid = GlyphToSid(cff, glyph);
+        if (sid < 0)
+        {
+            return null;
+        }
+        if (sid < OT.StaticTables.CffStandardStrings.Length)
+        {
+            return OT.StaticTables.CffStandardStrings[sid];
+        }
+        sid -= OT.StaticTables.CffStandardStrings.Length;
+        if (sid >= _strings.Count)
+        {
+            return null;
+        }
+        return System.Text.Encoding.Latin1.GetString(_strings.Get(cff, sid));
+    }
+
+    private int GlyphToSid(ReadOnlySpan<byte> cff, uint glyph)
+    {
+        if (glyph == 0)
+        {
+            return 0;
+        }
+        switch (_charset)
+        {
+            case 0: return glyph <= 228 ? (int)glyph : 0; // ISOAdobe
+            case 1 or 2: return -1; // Expert charsets: not mapped.
+            default: break;
+        }
+        if (_charset >= cff.Length)
+        {
+            return -1;
+        }
+        int format = cff[_charset];
+        int p = _charset + 1;
+        try
+        {
+            if (format == 0)
+            {
+                return U16(cff, p + (((int)glyph - 1) * 2));
+            }
+            uint g = 1;
+            while (g < (uint)_charStrings.Count)
+            {
+                int first = U16(cff, p);
+                int nLeft = format == 1 ? cff[p + 2] : U16(cff, p + 2);
+                p += format == 1 ? 3 : 4;
+                if (glyph <= g + (uint)nLeft)
+                {
+                    return first + (int)(glyph - g);
+                }
+                g += (uint)nLeft + 1;
+            }
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+        }
+        return -1;
+    }
+
     public static CffTable Parse(ReadOnlySpan<byte> cff)
     {
         if (cff.Length < 4 || cff[0] != 1)
@@ -103,6 +174,8 @@ internal sealed class CffTable
         var top = topDicts.Get(cff, 0);
         int charStringsOffset = 0, privateSize = 0, privateOffset = 0, fdArrayOffset = 0, fdSelectOffset = 0;
         int charstringType = 2;
+        int charsetOffset = 0;
+        bool isCid = false;
         Span<double> operands = stackalloc double[48];
         var dict = new DictReader(top);
         while (dict.Next(operands, out int op, out int n))
@@ -110,6 +183,8 @@ internal sealed class CffTable
             switch (op)
             {
                 case 17 when n >= 1: charStringsOffset = (int)operands[0]; break;
+                case 15 when n >= 1: charsetOffset = (int)operands[0]; break;
+                case 0x0C1E: isCid = true; break;
                 case 18 when n >= 2: privateSize = (int)operands[0]; privateOffset = (int)operands[1]; break;
                 case 0x0C06 when n >= 1: charstringType = (int)operands[0]; break;
                 case 0x0C24 when n >= 1: fdArrayOffset = (int)operands[0]; break;
@@ -148,7 +223,12 @@ internal sealed class CffTable
                 fdSubrs[i] = ReadPrivateSubrs(cff, pOffset, pSize, operands);
             }
         }
-        return new CffTable(charStrings, gsubrs, localSubrs, fdSubrs, fdSubrs.Length > 0 ? fdSelectOffset : 0);
+        return new CffTable(charStrings, gsubrs, localSubrs, fdSubrs, fdSubrs.Length > 0 ? fdSelectOffset : 0)
+        {
+            _strings = strings,
+            _charset = charsetOffset,
+            _isCid = isCid,
+        };
     }
 
     private static CffIndex ReadPrivateSubrs(ReadOnlySpan<byte> cff, int offset, int size, scoped Span<double> operands)

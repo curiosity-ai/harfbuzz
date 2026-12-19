@@ -206,7 +206,7 @@ public sealed class TextShaper : IDisposable
         for (int i = 0; i < buffer.Count; i++)
         {
             ref var info = ref buffer[i];
-            if ((info.Flags & (GlyphInfo.FlagIgnorable | GlyphInfo.FlagSubstituted)) != GlyphInfo.FlagIgnorable)
+            if ((info.Flags & (LayoutGlyphInfo.FlagIgnorable | LayoutGlyphInfo.FlagSubstituted)) != LayoutGlyphInfo.FlagIgnorable)
             {
                 continue;
             }
@@ -258,7 +258,7 @@ public sealed class TextShaper : IDisposable
         info.GlyphClass = category == UnicodeCategory.NonSpacingMark ? (byte)3 : (byte)1;
         if (IsDefaultIgnorable(cp))
         {
-            info.Flags |= GlyphInfo.FlagIgnorable;
+            info.Flags |= LayoutGlyphInfo.FlagIgnorable;
         }
         return isMark;
     }

@@ -464,7 +464,7 @@ internal sealed class OpenTypeLayout
     {
         for (int j = from + 1; j < ctx.Buffer.Count; j++)
         {
-            if (!Skip(ref ctx, lookup, j) && (ctx.Buffer[j].Flags & GlyphInfo.FlagIgnorable) == 0)
+            if (!Skip(ref ctx, lookup, j) && (ctx.Buffer[j].Flags & LayoutGlyphInfo.FlagIgnorable) == 0)
             {
                 return j;
             }
@@ -476,7 +476,7 @@ internal sealed class OpenTypeLayout
     {
         for (int j = from - 1; j >= 0; j--)
         {
-            if (!Skip(ref ctx, lookup, j) && (ctx.Buffer[j].Flags & GlyphInfo.FlagIgnorable) == 0)
+            if (!Skip(ref ctx, lookup, j) && (ctx.Buffer[j].Flags & LayoutGlyphInfo.FlagIgnorable) == 0)
             {
                 return j;
             }
@@ -489,7 +489,7 @@ internal sealed class OpenTypeLayout
         ctx.Digest.Add(glyph);
         ref var info = ref ctx.Buffer[index];
         info.Glyph = glyph;
-        info.Flags |= GlyphInfo.FlagSubstituted;
+        info.Flags |= LayoutGlyphInfo.FlagSubstituted;
         if (_glyphClassDef != 0)
         {
             info.GlyphClass = (byte)ClassDef(ctx.F, _glyphClassDef, glyph);
@@ -589,7 +589,7 @@ internal sealed class OpenTypeLayout
                         ctx.Buffer.RemoveAt(positions[k]);
                     }
                     SetGlyph(ref ctx, i, U16(f, lig));
-                    ctx.Buffer[i].Flags |= GlyphInfo.FlagLigated;
+                    ctx.Buffer[i].Flags |= LayoutGlyphInfo.FlagLigated;
                     ctx.Buffer[i].Cluster = cluster;
                     return i + 1;
                 }
@@ -871,7 +871,7 @@ internal sealed class OpenTypeLayout
 
     // ---------------------------------------------------------------- GPOS
 
-    private static void ApplyValue(ReadOnlySpan<byte> f, int at, int format, ref GlyphPos pos)
+    private static void ApplyValue(ReadOnlySpan<byte> f, int at, int format, ref LayoutGlyphPos pos)
     {
         if ((format & 1) != 0)
         {

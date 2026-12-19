@@ -186,9 +186,9 @@ HarfBuzz's sanitizer neuters), directwrite 1, harfbust 1 (sanitizer), collection
 - [ ] Mac cmap encodings (3 cmap differences)
 - [ ] Nested mark filtering sets, vertical kerning, dfont resource-fork collections
 - [ ] Arabic fallback `win1256` legacy font path
-- [ ] `AatTests.SteadyStateAatShapingDoesNotAllocate` sees 88 bytes when run alone (passes with
-      `DOTNET_TieredCompilation=0` and after more warm-up): Tier-0 code still running in the measured
-      loop, most likely a `ReadOnlySpan<T>` static-data read on the AAT path
+- [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
+      transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);
+      the test now warms up three rounds before measuring
 - [ ] Shaping speed: port the lookup accelerator caches (coverage/class-def caches, hot
       subtable), then profile the remaining 2–5× gap to native
 - [ ] Remaining per-call allocations: the shape-plan cache key builds a string when user

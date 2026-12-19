@@ -33,15 +33,17 @@ internal sealed class OtFace
     {
         Face = face;
         GlyphCount = face.GlyphCount;
-        ReadOnlySpan<byte> os2 = face.Table(OtTags.Os2);
+        _os2Valid = SanitizeOs2(face.Table(OtTags.Os2));
+        ReadOnlySpan<byte> os2 = Os2;
         Os2Version = os2.Length >= 2 ? R.U16(os2, 0) : -1;
+        // OS2::get_font_page: only version 0 has one (the Null OS/2 reads as version 0, page 0).
         Cmap = new CmapAccelerator(face, Os2Version == 0 ? (R.U16(os2, 62) & 0xFF00) : 0);
         Hmtx = new MetricsAccelerator(face, OtTags.Hmtx, OtTags.Hhea, horizontal: true);
         Vmtx = new MetricsAccelerator(face, OtTags.Vmtx, OtTags.Vhea, horizontal: false);
         _post = new PostNames(face);
 
         // glyf_accelerator_t: valid formats only; the beyond-64k GLYF/LOCA pair wins when both exist.
-        ReadOnlySpan<byte> head = face.Table(OtTags.Head);
+        ReadOnlySpan<byte> head = face.Head;
         int indexToLocFormat = R.I16(head, 50), glyphDataFormat = R.I16(head, 52);
         _longLoca = indexToLocFormat != 0;
         if (indexToLocFormat is >= 0 and <= 1 && glyphDataFormat is >= 0 and <= 1)
@@ -51,6 +53,7 @@ internal sealed class OtFace
             {
                 glyfTag = OtTags.T("GLYF");
                 locaTag = OtTags.T("LOCA");
+                GlyfExtended = true;
             }
             _glyfLength = face.Table(glyfTag).Length;
             _glyf = _glyfLength > 0 ? face.TableOffset(glyfTag) : 0;
@@ -71,11 +74,32 @@ internal sealed class OtFace
 
     public Layout.GsubGpos Gpos => _gpos ?? Interlocked.CompareExchange(ref _gpos, new Layout.GsubGpos(Face, gsub: false), null) ?? _gpos;
 
+    private readonly bool _os2Valid;
+
+    /// <summary>The OS/2 table as <c>face->table.OS2</c> holds it: empty when <c>OS2::sanitize</c> rejects it.</summary>
+    public ReadOnlySpan<byte> Os2 => _os2Valid ? Face.Table(OtTags.Os2) : default;
+
+    /// <summary><c>OS2::sanitize</c>: the version 0 fields, then the tail of each later version.</summary>
+    private static bool SanitizeOs2(ReadOnlySpan<byte> t)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        if (t.Length < 78)
+        {
+            return false;
+        }
+        int version = R.U16(t, 0);
+        int size = version >= 5 ? 100 : version >= 2 ? 96 : version >= 1 ? 86 : 78;
+        return t.Length >= size;
+    }
+
     public bool UseTypoMetrics
     {
         get
         {
-            ReadOnlySpan<byte> os2 = Face.Table(OtTags.Os2);
+            ReadOnlySpan<byte> os2 = Os2;
             return os2.Length >= 78 && (R.U16(os2, 62) & (1 << 7)) != 0;
         }
     }
@@ -90,6 +114,76 @@ internal sealed class OtFace
     private int _cblcState; // 0 unknown, 1 sane, 2 rejected
     private int _avarState;
     private int _svgState;
+
+    private int _colrState, _cpalState, _sbixState, _gvarState;
+
+    /// <summary>The gvar table as <c>gvar::accelerator_t</c> holds it: empty when <c>gvar::sanitize_shallow</c> rejects it.</summary>
+    public ReadOnlySpan<byte> Gvar
+    {
+        get
+        {
+            if (_gvarState == 0)
+            {
+                _gvarState = SanitizeGvar(Face.Table(OtTags.Gvar), (uint)GlyphCount) ? 1 : 2;
+            }
+            return _gvarState == 1 ? Face.Table(OtTags.Gvar) : default;
+        }
+    }
+
+    /// <summary>
+    /// <c>gvar::sanitize_shallow</c>: version 1, the shared tuples and an offset for each of the face's
+    /// glyphs and one past the last; the glyph variation data is checked when it is read.
+    /// </summary>
+    private static bool SanitizeGvar(ReadOnlySpan<byte> t, uint numGlyphs)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t, numGlyphs);
+        return c.CheckStruct(0, 20) && c.U16(0) == 1 &&
+            c.CheckStruct(8, 4) && c.CheckArray(c.U32(8), (long)c.U16(4) * c.U16(6), 2) &&
+            c.CheckArray(20, (long)numGlyphs + 1, (c.U16(14) & 1) != 0 ? 4 : 2);
+    }
+
+    /// <summary>The COLR table as <c>COLR::accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Colr
+    {
+        get
+        {
+            if (_colrState == 0)
+            {
+                _colrState = Color.ColorSanitize.Colr(Face.Table(OtTags.Colr)) ? 1 : 2;
+            }
+            return _colrState == 1 ? Face.Table(OtTags.Colr) : default;
+        }
+    }
+
+    /// <summary>The CPAL table as <c>face->table.CPAL</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Cpal
+    {
+        get
+        {
+            if (_cpalState == 0)
+            {
+                _cpalState = Color.ColorSanitize.Cpal(Face.Table(OtTags.Cpal)) ? 1 : 2;
+            }
+            return _cpalState == 1 ? Face.Table(OtTags.Cpal) : default;
+        }
+    }
+
+    /// <summary>The sbix table as <c>sbix::accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlyMemory<byte> Sbix
+    {
+        get
+        {
+            if (_sbixState == 0)
+            {
+                _sbixState = Color.ColorSanitize.Sbix(Face.Table(OtTags.Sbix), (uint)GlyphCount) ? 1 : 2;
+            }
+            return _sbixState == 1 ? Face.ReferenceTable(new Tag(OtTags.Sbix)) : default;
+        }
+    }
 
     /// <summary>The SVG table as <c>face->table.SVG</c> holds it: empty when the sanitizer rejects it.</summary>
     public ReadOnlySpan<byte> Svg
@@ -142,13 +236,23 @@ internal sealed class OtFace
     /// <summary>The CFF2 accelerator (<c>IsValid</c> false when the font has no usable CFF2 table).</summary>
     public Cff2 Cff2 => _cff2 ?? Interlocked.CompareExchange(ref _cff2, new Cff2(Face), null) ?? _cff2;
 
+    /// <summary>glyf_accelerator_t::extended: the beyond-64k GLYF/LOCA pair is in use.</summary>
+    public readonly bool GlyfExtended;
+
     /// <summary>glyf_accelerator_t::num_glyphs.</summary>
     public readonly int GlyfGlyphCount;
 
     public bool HasGlyf => GlyfGlyphCount != 0;
 
-    public ReadOnlySpan<byte> GlyphData(uint glyph)
+    public ReadOnlySpan<byte> GlyphData(uint glyph) => GlyphData(glyph, out _);
+
+    /// <summary>
+    /// <c>glyf_accelerator_t::glyph_for_gid</c>: the glyph's bytes; <paramref name="valid"/> is false for the
+    /// default <c>Glyph ()</c> HarfBuzz returns for an out-of-range glyph or loca entry (whose gid is -1).
+    /// </summary>
+    public ReadOnlySpan<byte> GlyphData(uint glyph, out bool valid)
     {
+        valid = false;
         if (glyph >= GlyfGlyphCount)
         {
             return default;
@@ -178,6 +282,7 @@ internal sealed class OtFace
         {
             return default;
         }
+        valid = true;
         return d.Slice(_glyf + start, end - start);
     }
 
@@ -457,6 +562,7 @@ internal sealed class CmapAccelerator
     private readonly int _subtable = -1; // offset within the cmap table
     private readonly int _subtableLength;
     private readonly int _uvs = -1;
+    private readonly int _uvsMappingSize = 5; // UVSMapping: 5 bytes in format 14, 6 (24-bit glyph) in format 15
     private readonly Mode _mode;
 
     // Unicode → nominal glyph cache (hb_cache_t<21, 16, 8>, the cmap cache hb-ot-font kept in hb_ot_font_t):
@@ -474,6 +580,10 @@ internal sealed class CmapAccelerator
     public CmapAccelerator(Face face, int fontPage)
     {
         _cmap = face.ReferenceTable(new Tag(OtTags.Cmap));
+        if (!Sanitize(_cmap.Span))
+        {
+            _cmap = ReadOnlyMemory<byte>.Empty;
+        }
         ReadOnlySpan<byte> t = _cmap.Span;
         if (t.Length == 0)
         {
@@ -511,36 +621,154 @@ internal sealed class CmapAccelerator
         {
             _subtableLength = t.Length - st;
         }
+        // find_variation_selector_subtable: a format 15 subtable wins, else the last format 14 one.
         for (int i = 0; i < n; i++)
         {
             int rec = 4 + (i * 8);
-            if (R.U16(t, rec) == 0 && R.U16(t, rec + 2) == 5)
+            if (R.U16(t, rec) != 0 || R.U16(t, rec + 2) != 5)
             {
-                int off = (int)R.U32(t, rec + 4);
-                if (R.U16(t, off) == 14)
-                {
-                    _uvs = off;
-                }
+                continue;
+            }
+            int off = (int)R.U32(t, rec + 4);
+            int format = R.U16(t, off);
+            if (format == 15)
+            {
+                _uvs = off;
+                _uvsMappingSize = 6;
                 break;
+            }
+            if (format == 14)
+            {
+                _uvs = off;
             }
         }
     }
 
+    /// <summary>
+    /// <c>cmap::find_subtable</c>: HarfBuzz's binary search of the encoding records by platform, then
+    /// encoding (0xFFFF matches any); a record with a null offset is not a subtable.
+    /// </summary>
     private static int FindSubtable(ReadOnlySpan<byte> t, int n, int platform, int encoding)
     {
-        for (int i = 0; i < n; i++)
+        int min = 0, max = n - 1;
+        while (min <= max)
         {
-            int rec = 4 + (i * 8);
-            if (R.U16(t, rec) == platform && (encoding == 0xFFFF || R.U16(t, rec + 2) == encoding))
+            int mid = (int)(((uint)min + (uint)max) / 2);
+            int rec = 4 + (mid * 8);
+            int c = platform.CompareTo(R.U16(t, rec));
+            if (c == 0 && encoding != 0xFFFF)
+            {
+                c = encoding.CompareTo(R.U16(t, rec + 2));
+            }
+            if (c < 0)
+            {
+                max = mid - 1;
+            }
+            else if (c > 0)
+            {
+                min = mid + 1;
+            }
+            else
             {
                 int off = (int)R.U32(t, rec + 4);
-                if (off > 0 && off < t.Length)
-                {
-                    return off;
-                }
+                return off != 0 ? off : -1;
             }
         }
         return -1;
+    }
+
+    /// <summary><c>cmap::sanitize</c>: version 0, every encoding record and the subtable it points to.</summary>
+    public static bool Sanitize(ReadOnlySpan<byte> t)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t);
+        if (!c.CheckStruct(0, 4) || c.U16(0) != 0)
+        {
+            return false;
+        }
+        int n = c.U16(2);
+        if (!c.CheckArray(4, n, 8))
+        {
+            return false;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            long rec = 4 + (i * 8L);
+            if (!c.CheckStruct(rec, 8))
+            {
+                return false;
+            }
+            uint off = c.U32(rec + 4);
+            if (off != 0 && !SanitizeSubtable(ref c, off))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary><c>CmapSubtable::sanitize</c>; formats 2 and 8 (and unknown ones) are not checked.</summary>
+    private static bool SanitizeSubtable(ref Sanitizer c, long p)
+    {
+        if (!c.CheckStruct(p, 2))
+        {
+            return false;
+        }
+        switch (c.U16(p))
+        {
+            case 0:
+                return c.CheckStruct(p, 6 + 256);
+            case 4:
+                return c.CheckStruct(p, 14) && c.CheckRange(p + 14, 2 + (4L * c.U16(p + 6)));
+            case 6:
+                // CmapSubtableTrimmed<HBUINT16>: ArrayOf<HBGlyphID16, HBUINT16> at 8.
+                return c.CheckStruct(p, 10) && c.CheckStruct(p + 8, 2) && c.CheckRange(p + 10, c.U16(p + 8) * 2L);
+            case 10:
+                return c.CheckStruct(p, 20) && c.CheckStruct(p + 16, 4) && c.CheckArray(p + 20, c.U32(p + 16), 2);
+            case 12 or 13:
+                return c.CheckStruct(p, 16) && c.CheckStruct(p + 12, 4) && c.CheckArray(p + 16, c.U32(p + 12), 12);
+            case 14:
+                return SanitizeUvs(ref c, p, 5);
+            case 15:
+                return SanitizeUvs(ref c, p, 6);
+            default:
+                return true;
+        }
+    }
+
+    /// <summary><c>CmapSubtableFormat14_15::sanitize</c>: the records, then each default and non-default UVS table.</summary>
+    private static bool SanitizeUvs(ref Sanitizer c, long p, int mappingSize)
+    {
+        if (!c.CheckStruct(p, 10) || !c.CheckStruct(p + 6, 4))
+        {
+            return false;
+        }
+        uint n = c.U32(p + 6);
+        if (!c.CheckArray(p + 10, n, 11))
+        {
+            return false;
+        }
+        for (uint i = 0; i < n; i++)
+        {
+            long rec = p + 10 + (i * 11L);
+            if (!c.CheckStruct(rec, 11))
+            {
+                return false;
+            }
+            uint defaultUvs = c.U32(rec + 3), nonDefaultUvs = c.U32(rec + 7);
+            if (defaultUvs != 0 && !(c.CheckStruct(p + defaultUvs, 4) && c.CheckArray(p + defaultUvs + 4, c.U32(p + defaultUvs), 4)))
+            {
+                return false;
+            }
+            if (nonDefaultUvs != 0 && !(c.CheckStruct(p + nonDefaultUvs, 4) && c.CheckArray(p + nonDefaultUvs + 4, c.U32(p + nonDefaultUvs), mappingSize)))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static bool ValidFormat(ReadOnlySpan<byte> t, int off) => R.U16(t, off) is 0 or 4 or 6 or 10 or 12 or 13 or 14;
@@ -694,11 +922,12 @@ internal sealed class CmapAccelerator
         {
             ReadOnlySpan<byte> d = R.From(t, nonDefaultUvs);
             uint count = R.U32(d, 0);
-            int l = 0, h = (int)Math.Min(count, (uint)(d.Length / 5)) - 1;
+            int size = _uvsMappingSize;
+            int l = 0, h = (int)Math.Min(count, (uint)(d.Length / size)) - 1;
             while (l <= h)
             {
                 int m = (l + h) >>> 1;
-                uint u = R.U24(d, 4 + (m * 5));
+                uint u = R.U24(d, 4 + (m * size));
                 if (unicode < u)
                 {
                     h = m - 1;
@@ -709,7 +938,7 @@ internal sealed class CmapAccelerator
                 }
                 else
                 {
-                    glyph = R.U16(d, 4 + (m * 5) + 3);
+                    glyph = size == 6 ? R.U24(d, 4 + (m * 6) + 3) : R.U16(d, 4 + (m * 5) + 3);
                     return glyph != 0 ? Variant.Found : Variant.NotFound;
                 }
             }
@@ -796,8 +1025,8 @@ internal sealed class CmapAccelerator
             return false;
         }
         int segCount = R.U16(s, 6) / 2;
-        int length = R.U16(s, 2);
-        int dataSize = Math.Min(length, s.Length);
+        // get_subtable_data_size: the bytes from the subtable to the end of cmap (the length field is not used).
+        int dataSize = s.Length;
         int endCount = 14;
         int startCount = endCount + (segCount * 2) + 2;
         int idDelta = startCount + (segCount * 2);

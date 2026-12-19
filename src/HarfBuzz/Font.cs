@@ -25,6 +25,16 @@ public sealed class Font
     {
         Face = face;
         _xScale = _yScale = face.Upem;
+        // _hb_font_init_variations: the default (or the face index's named) instance, so a variable font
+        // has one normalized coordinate per axis, as HarfBuzz's font->coords does.
+        if (new OT.Var.Fvar(face).AxisCount != 0)
+        {
+            SetVariations([]);
+            if (face.Index >> 16 != 0)
+            {
+                SetVariationNamedInstance((face.Index >> 16) - 1);
+            }
+        }
         Changed();
     }
 
@@ -473,18 +483,29 @@ public sealed class Font
     public bool DrawGlyph<TSink>(uint glyph, ref TSink sink)
         where TSink : IGlyphOutlineSink
     {
+        long budget = OT.Glyf.GlyphBudget;
+        return DrawGlyph(glyph, ref sink, ref budget);
+    }
+
+    /// <summary>
+    /// <see cref="DrawGlyph{TSink}(uint, ref TSink)"/> charging the draw session's live
+    /// <paramref name="budget"/> (HarfBuzz's <c>get_budget_remaining</c>, e.g. a paint-extents session's).
+    /// </summary>
+    internal bool DrawGlyph<TSink>(uint glyph, ref TSink sink, ref long budget)
+        where TSink : IGlyphOutlineSink
+    {
         var t = new OutlineTransform(XMultF, 0, 0, YMultF, 0, 0);
         bool embolden = XStrength != 0 || YStrength != 0;
         bool slanted = SlantXY != 0;
         if (!embolden && !slanted)
         {
-            return DrawGlyph(glyph, ref sink, t);
+            return DrawGlyph(glyph, ref sink, t, ref budget);
         }
         // hb_font_t::draw_glyph_or_fail with synthetic settings: record, slant, embolden, replay.
         OutlineRecording outline = OutlineRecording.Rent();
         try
         {
-            if (!DrawGlyph(glyph, ref outline, t))
+            if (!DrawGlyph(glyph, ref outline, t, ref budget))
             {
                 return false;
             }
@@ -526,21 +547,29 @@ public sealed class Font
     public bool DrawGlyph<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform)
         where TSink : IGlyphOutlineSink
     {
+        long budget = OT.Glyf.GlyphBudget;
+        return DrawGlyph(glyph, ref sink, transform, ref budget);
+    }
+
+    internal bool DrawGlyph<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform, ref long budget)
+        where TSink : IGlyphOutlineSink
+    {
         OutlineTransform t = transform;
-        // hb_ot_draw_glyph_or_fail: VARC, glyf, CFF2, CFF.
-        if (OT.Varc.Draw(this, glyph, ref sink, t))
+        // hb_ot_draw_glyph_or_fail: VARC, glyf, CFF2, CFF, all on the draw session's budget.
+        if (OT.Varc.Draw(this, glyph, ref sink, t, ref budget))
         {
             return true;
         }
-        if (Ot.HasGlyf && OT.Glyf.Draw(this, glyph, ref sink, t))
+        ReadOnlySpan<int> coords = HasNonzeroCoords ? Coords : default;
+        if (Ot.HasGlyf && OT.Glyf.Draw(this, glyph, ref sink, t, coords, ref budget))
         {
             return true;
         }
-        if (Ot.Cff2.IsValid && Ot.Cff2.Draw(this, glyph, ref sink, t))
+        if (Ot.Cff2.IsValid && Ot.Cff2.Draw(this, glyph, ref sink, t, coords, ref budget))
         {
             return true;
         }
-        return Ot.Cff1.Draw(glyph, ref sink, t);
+        return Ot.Cff1.Draw(glyph, ref sink, t, ref budget);
     }
 
     // ---- Paint (hb_font_paint_glyph).

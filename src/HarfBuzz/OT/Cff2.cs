@@ -541,13 +541,20 @@ internal sealed class Cff2
 
     public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents, ReadOnlySpan<int> coords)
     {
+        long budget = GlyphBudget;
+        return TryGetExtents(font, glyph, out extents, coords, ref budget);
+    }
+
+    /// <summary><c>get_extents_at</c> charging the caller's live <paramref name="budget"/> (a VARC session's).</summary>
+    public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents, ReadOnlySpan<int> coords, ref long budget)
+    {
         extents = default;
         if (!IsValid || glyph >= (uint)GlyphCount)
         {
             return false;
         }
         var param = new ExtentsParam();
-        if (!Interpret(glyph, coords, ref param))
+        if (!Interpret(glyph, coords, ref param, ref budget))
         {
             return false;
         }
@@ -571,12 +578,20 @@ internal sealed class Cff2
     public bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ReadOnlySpan<int> coords)
         where TSink : IGlyphOutlineSink
     {
+        long budget = GlyphBudget;
+        return Draw(font, glyph, ref sink, transform, coords, ref budget);
+    }
+
+    /// <summary><c>get_path_at</c> charging the draw session's live <paramref name="budget"/>.</summary>
+    public bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ReadOnlySpan<int> coords, ref long budget)
+        where TSink : IGlyphOutlineSink
+    {
         if (!IsValid || glyph >= (uint)GlyphCount)
         {
             return false;
         }
         var param = new PathParam<TSink>(ref sink, transform);
-        bool ok = Interpret(glyph, coords, ref param);
+        bool ok = Interpret(glyph, coords, ref param, ref budget);
         param.Session.ClosePath();
         return ok;
     }
@@ -826,7 +841,7 @@ internal sealed class Cff2
 
     internal static int Bias(uint count) => count < 1240 ? 107 : count < 33900 ? 1131 : 32768;
 
-    private bool Interpret<TParam>(uint glyph, ReadOnlySpan<int> coords, ref TParam param)
+    private bool Interpret<TParam>(uint glyph, ReadOnlySpan<int> coords, ref TParam param, ref long budget)
         where TParam : IPathParam, allows ref struct
     {
         ReadOnlySpan<byte> t = _table.Span;
@@ -849,7 +864,7 @@ internal sealed class Cff2
             VarStore = _varStore,
             DoBlend = !coords.IsEmpty && _varStoreSize != 0,
             Ivs = pd.Ivs,
-            Budget = GlyphBudget,
+            Budget = budget,
         };
         TryIndexItem(t, _charStrings, glyph, out int start, out int length);
         env.Str = R.Slice(t, start, length);
@@ -857,7 +872,9 @@ internal sealed class Cff2
         env.CountSize = 4;
         try
         {
-            return RunCharstring(ref env, ref param, calls);
+            bool ok = RunCharstring(ref env, ref param, calls);
+            budget = env.Budget;
+            return ok;
         }
         finally
         {

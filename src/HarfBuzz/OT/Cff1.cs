@@ -667,8 +667,14 @@ internal sealed class Cff1
     /// <summary><c>cff1::accelerator_t::get_extents</c> (scaled by the font).</summary>
     public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents)
     {
-        extents = default;
         long budget = GlyphBudget;
+        return TryGetExtents(font, glyph, out extents, ref budget);
+    }
+
+    /// <summary><c>get_extents</c> charging the caller's live <paramref name="budget"/> (a VARC session's).</summary>
+    public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents, ref long budget)
+    {
+        extents = default;
         if (!GetBounds(glyph, out Bounds b, inSeac: false, ref budget))
         {
             return false;
@@ -763,8 +769,13 @@ internal sealed class Cff1
         where TSink : IGlyphOutlineSink
     {
         long budget = GlyphBudget;
-        return GetPath(glyph, ref sink, transform, inSeac: false, 0, 0, ref budget);
+        return Draw(glyph, ref sink, transform, ref budget);
     }
+
+    /// <summary><c>get_path</c> charging the draw session's live <paramref name="budget"/>.</summary>
+    public bool Draw<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform, ref long budget)
+        where TSink : IGlyphOutlineSink =>
+        GetPath(glyph, ref sink, transform, inSeac: false, 0, 0, ref budget);
 
     // ---- DICTs.
 

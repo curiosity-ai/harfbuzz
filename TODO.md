@@ -42,20 +42,33 @@ result depend on earlier calls. Native timeouts are reported and not counted as 
 | metrics (advances, h/v origins, extents) | 880/905 | 25 |
 | outlines (`hb_font_draw_glyph`) | 902/905 | 3 |
 | shaping fuzz (seed 1) | 629/905 (1 native timeout) | 275 |
-| color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 898/905 | 7 |
+| color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 899/905 | 6 |
 | variations (`VariableGlyphs`: gvar/CFF2/VARC outlines, advances, extents at named instance 1) | 904/905 | 1 |
+| vertical kerning (`VerticalKerningMatchesNative`: 2 736 shapes, TTB/BTT/LTR × feature sets, see Gaps) | 2 659/2 736 cases | 77 |
+| sanitize (`CorruptFontsMatchNative`: 10 274 corrupted variants of 235 corpus faces, see below) | 202/235 | 33 |
 
 Every remaining difference is a 15.0 → 15.2 change (triaged with `scripts/hbref.cc`,
 `scripts/triage-native.py` and `scripts/triage-metrics-native.py`): the managed output equals 15.2.
-Color (7): CBDT format 19 images (4 fonts; 15.2 added them), linear gradients with P1 or P2 at P0 that
-15.2 no longer paints (2), and a truncated color line (`colr-short-colorline`: 15.0 reports paint, 15.2
-does not). Variations (1): an anchored composite that 15.0 places differently from 15.2. Outlines (3):
+Color (6): CBDT format 19 images (4 fonts; 15.2 added them) and linear gradients with P1 or P2 at P0 that
+15.2 no longer paints (2). Variations (1): an anchored composite that 15.0 places differently from 15.2. Outlines (3):
 that composite, `varc-deep-nesting.ttf` (15.2 stops a too-deep VARC graph by spending the budget) and
 `cff1_seac_dotsection.otf` glyph 3, whose seac components 15.2 draws and 15.0 does not. Variable glyf
 extents are compared within a unit because 15.0 rounds them where 15.2 floors and ceils. Metrics (25):
 VARC/COLR v-origins 499 vs 500, CBDT format 19, rounding of CFF2, CFF and glyf v-origins and extents
 (the 6 CFF1 differences of the old `Tables/CffTable` decoder are gone with the hb-ot-cff1 port). cmap (2):
 Simp/TradArabicTest U+063B, which 15.0 maps through the Arabic PUA tables and 15.2 does not.
+
+Sanitize: `SanitizerDifferentialTests` builds a text digest of everything a face exposes (face count,
+upem, glyph count, table tags, cmap and UVS lookups, h/v advances, extents, glyf outlines, fvar axes and
+instances, CPAL palettes, COLR layers and paint traces, PNG glyphs) for every color, variable or collection
+face of the corpus and every 12th other one, each with 6 seeded corruptions of the sfnt directory and of
+each of cmap, glyf, loca, hmtx, hhea, vmtx, head, maxp, fvar, CPAL, COLR, sbix (cut lengths, overwritten
+header fields, random u32/u8), and compares it with native HarfBuzz through raw `hb_*` bindings
+(`OracleNative.cs`). `HB_ORACLE_LIB` points those bindings at another build: with a shared library of
+`.references/harfbuzz` (15.2: `g++ -O1 -fPIC -c src/harfbuzz.cc; g++ -shared -Wl,-Bsymbolic`) every variant
+of seeds 1–7 (12 mutations) matches except a truncated VARC table (VARC is not sanitized yet, see Gaps); the
+33 fonts that differ from 15.0 all match 15.2 (COLR/VARC extents rounding, CBDT format 19, glyf fixes).
+`HB_SANITIZE_FILE=font` writes both digests of one file (`TestResults/sanitize-*.txt`).
 
 Shaping: `scripts/triage-native.py` finds **no** mismatch left where the managed output differs from
 15.2: all 360 reproducers are 15.0 → 15.2 changes (dotted-circle insertion after spaces,
@@ -229,7 +242,12 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       of GPOS, trak with STAT, deleted-glyph removal). Tables are sanitized at load like HarfBuzz
       (a failing morx/kerx reads as absent); the subtable glyph sets of the C++ accelerators are
       ported because their skips change results (`AatAccel.cs`). Font contour points are disabled,
-      as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false)
+      as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false).
+      ankr is sanitized whole (every GlyphAnchors the lookup reaches; one failing record drops the
+      table). The `hb_aat_layout_*` queries are public as `AatLayoutInfo` (has substitution /
+      positioning / tracking, `GetFeatureTypes`, `FeatureTypeGetNameId`,
+      `FeatureTypeGetSelectorInfos`); `AatDifferentialTests` compares them, and shaping with
+      corrupted ankr tables, against native on the corpus AAT fonts
 - [x] Sanitizer (`OT/Sanitizer.cs`, hb-sanitize: ops accounting, 64-bit check_struct, visit_subtables)
       for GSUB/GPOS/GDEF (`OT/Layout/LayoutSanitize.cs`, with `lazy_some_gpos`), CBLC/CBDT, avar and SVG:
       a failing table reads as empty as in 15.2, which never edits (HarfBust's GSUB, color-fonts.tests:27)
@@ -290,23 +308,49 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 
 - [ ] Hinting: the autohinter's `autohint_shaping` (GSUB) style coverage, which swash does not enable; color
       images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
-- [ ] AAT leftovers: the public `hb_aat_layout_get_feature_types` / `feature_type_get_name_id` /
-      `feature_type_get_selector_infos` API; the per-subtable class caches (speed only);
-      `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);
-      ankr lookups are bounds-checked per glyph instead of being dropped whole when one GlyphAnchors
-      record fails the sanitizer
-- [ ] Color: the paint budget is per paint call, not shared with the extents context's outline budget
-      as in C++; SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
+- [ ] AAT leftovers: the per-subtable class caches (speed only); `hb_aat_layout_select_language`
+      (the plan cache keys on the language, so it is not needed)
+- [ ] Color: SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
       sbix/CBDT are used); a nested PaintColrGlyph in a synthetic font paints through the unsynthetic
       sub-font without HarfBuzz's second slant (sub-font paint calls the parent with synthetic on);
       `colr-transform-no-inverse` glyph 7 with synthetic settings: overflowing transforms give NaN
       paint extents here and the clip box in HarfBuzz
-- [ ] Sanitizer emulation elsewhere: COLR (color lines, 1 color difference), CPAL, sbix, cmap, glyf,
-      hmtx, fvar, the whole sfnt directory (`OpenTypeFontFile::sanitize`). GSUB/GPOS/GDEF, CBLC/CBDT,
-      avar and SVG are sanitized; the beyond-64k (MediumTypes) subtable formats are accepted unchecked
-      (they are not applied either)
-- [ ] VARC leaves (CFF, CFF2) run with their own glyph budget instead of the VARC context's
-- [ ] Vertical kerning
+- [x] Sanitizer emulation for the sfnt directory (`OpenTypeFontFile::sanitize`: table records, TTC
+      directories incl. version 1.1/2 headers, dfont resources; a failure empties the blob, so no faces or
+      tables), head, maxp (any 1.x version), OS/2 (per-version tails), cmap (every subtable; format 15),
+      fvar, CPAL, sbix, COLR (v0 records, base glyph/layer/clip lists, every paint format with
+      HarfBuzz's recursion limit and PaintComposite's ops, color lines, delta-set map, variation store),
+      gvar (`sanitize_shallow`). Found by the corruption fuzz and fixed along the way: tables are found by
+      binary search from 16 directory entries on (`find_table_index`), cmap encoding records by HarfBuzz's
+      binary search, the last format 14 (or a format 15) subtable is the UVS one, format 4 ignores its
+      length field, OS/2 typo metrics need `has_data`, glyf composite records must fit whole (24-bit gids
+      only in GLYF), components are walked with HarfBuzz's decycler and glyph budget, a broken loca entry is
+      `Glyph ()` with gid -1 for its phantom metrics, header xMin/yMax count for empty glyphs, coordinates
+      accumulate in int, gvar data is clamped to the table and its glyph count is the face's, point and
+      delta runs past their count fail, a COLR base glyph record with a null paint is a (Null) paint, a null
+      Affine2x3 is zeros, stop alpha rounds half away from zero, and a variable font starts with one
+      normalized coordinate per axis (`_hb_font_init_variations`, also the face index's named instance).
+      GSUB/GPOS/GDEF, CBLC/CBDT, avar and SVG were already sanitized; the beyond-64k (MediumTypes) layout
+      subtable formats are accepted unchecked (they are not applied either)
+- [ ] Sanitizers still missing: VARC (a truncated VARC table is used as is; 15.2 drops it), HVAR/VVAR/MVAR,
+      post, name, kern/GPOS-adjacent tables already covered; gvar's own budget charges (tuples, points)
+- [x] One live budget per draw session, as `hb_draw_session_t::get_budget`: VARC records and every glyf,
+      CFF2 and CFF leaf they reach spend the VARC context's budget; `Font.DrawGlyph` threads it through
+      VARC, glyf, CFF2 and CFF; glyf charges HarfBuzz's `get_points`/`load_points` costs and gvar's (shared
+      and private point numbers, one per tuple region walk, one per point of an applied tuple), drops
+      all-zero coordinates at the top, and VARC evaluates regions through `hb_scalar_cache_t` (a cached
+      region is not charged again; children share it at the same coordinates). The COLR paint context
+      uses the paint funcs' budget when they have one (`hb_paint_extents`), so color stops, the glyph
+      clips' outline loading and their segments spend one budget. `DrawBudgetTests` compare the spent
+      budget with HarfBuzz 15.2 (draw funcs with `get_budget_remaining`) on every VARC, CFF2 and gvar test
+      font at the default and two other coordinates: all equal
+- [x] Vertical kerning, as HarfBuzz does it: only `vert` is on by default in vertical text, `vkrn` (when
+      the client asks) is the kerning feature there, GPOS applies it, and without it in GPOS the legacy
+      kern table's vertical (and cross-stream) subtables apply; kerx/kern AAT subtables follow their
+      coverage bits. Already matched HarfBuzz 15.2; now covered by `VerticalKerningTests` (built fonts with
+      GPOS kern/vkrn, kern tables with horizontal, vertical and cross-stream subtables, and the corpus fonts
+      with vertical kerning: 2 736 cases equal to 15.2, pinned 15.2 outputs; 77 differ from 15.0, which did
+      not apply the kern table in vertical text and had the cross-stream kern bugs 15.2 fixed)
 - [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
       transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);
       the test now warms up three rounds before measuring
@@ -329,6 +373,7 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 | hb-ot-tag | `OT/OtTag.cs`, `OT/OtTagTable.Generated.cs` |
 | hb-ot-var-*, item variation store | `OT/Var.cs` |
 | hb-ot-glyf-table (accelerator), OT/glyf/path-builder, hb-ot-var-gvar-table | `OT/Glyf.cs` |
+| hb-aat-layout public queries (hb-aat.h) | `AatLayoutInfo.cs` |
 | hb-paint, hb-ot-color, OT/Color/{COLR,CPAL,CBDT,sbix} | `Paint.cs`, `OtColor.cs`, `OT/Color/*.cs` |
 | hb-paint-extents, hb-paint-bounded, hb-geometry | `PaintExtents.cs` |
 | hb-ot-cff2-table, hb-cff2-interp-cs, hb-cff-interp-{common,cs-common} | `OT/Cff2.cs` |
@@ -349,7 +394,8 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 | hb-ot-shape-fallback | `OT/Shape/Fallback.cs` |
 | hb-ot-shaper-* | `OT/Shape/*Shaper*.cs`, `OT/Shape/*Machine*.cs`, `OT/Shape/*.Generated.cs` |
 | hb-ot-cff1-table, hb-cff1-interp-cs | `OT/Cff1.cs` |
-| hb-sanitize | `OT/Sanitizer.cs`, `OT/Layout/LayoutSanitize.cs` |
+| hb-sanitize | `OT/Sanitizer.cs`, `OT/Layout/LayoutSanitize.cs`, `OT/Color/ColorSanitize.cs` (COLR, CPAL, sbix) |
+| hb-open-file (OpenTypeFontFile, TTC, dfont sanitize) | `OT/OpenFile.cs`, `Face.cs` |
 | hb-outline | `SyntheticOutline.cs` |
 | OT/Color/svg | `OT/Color/Svg.cs` |
 | glyf outlines (GPUI front end), name, head/hhea/maxp/OS2 | `Tables/*.cs` |

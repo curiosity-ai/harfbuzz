@@ -476,6 +476,10 @@ internal readonly struct Trak
 /// <summary><c>AAT::ankr</c>.</summary>
 internal static class AnkrTable
 {
+    /// <summary>
+    /// <c>ankr::sanitize</c>: the header, the anchor data range, and the lookup with every value's
+    /// GlyphAnchors (an <c>NNOffset16To</c> from the anchor data). One failing record fails the table.
+    /// </summary>
     public static bool Sanitize(ReadOnlySpan<byte> t, uint numGlyphs)
     {
         if (t.IsEmpty)
@@ -483,7 +487,29 @@ internal static class AnkrTable
             return true;
         }
         var c = new AatSanitizer(t, numGlyphs, applying: false);
-        return c.CheckRange(0, 12) && R.U16(t, 0) == 0 && c.CheckRange(0, R.U32(t, 8));
+        if (!c.CheckRange(0, 12) || R.U16(t, 0) != 0 || !c.CheckRange(0, R.U32(t, 8)))
+        {
+            return false;
+        }
+        uint lookup = R.U32(t, 4);
+        if (lookup == 0)
+        {
+            return true;
+        }
+        if (lookup > int.MaxValue)
+        {
+            return false;
+        }
+        // Lookup<T>::sanitize (c, base): format 10 is refused for offset values.
+        if (!AatLookup.Sanitize(ref c, (int)lookup, 2, allowFormat10: false))
+        {
+            return false;
+        }
+        return AatLookup.ForEachValue(ref c, (int)lookup, 2, R.U32(t, 8), static (ref AatSanitizer c, int value, long anchorData) =>
+        {
+            long anchors = anchorData + R.U16(c.Data, value);
+            return c.CheckRange(anchors, 4) && c.CheckRange(anchors + 4, R.U32(c.Data, (int)anchors), 4);
+        });
     }
 
     /// <summary><c>ankr::get_anchor</c>: (x, y) of anchor <paramref name="i"/> of <paramref name="glyph"/>, or (0, 0).</summary>
@@ -491,36 +517,23 @@ internal static class AnkrTable
     {
         x = y = 0;
         uint lookupOffset = R.U32(t, 4);
-        if (t.IsEmpty || lookupOffset == 0 || lookupOffset > int.MaxValue)
+        if (t.IsEmpty || lookupOffset == 0)
         {
             return;
         }
-        var c = new AatSanitizer(t, numGlyphs, applying: false);
-        if (!AatLookup.Sanitize(ref c, (int)lookupOffset, 2))
-        {
-            return;
-        }
+        // The table passed Sanitize, so the lookup and every GlyphAnchors it reaches are in range.
         if (!AatLookup.TryGetValue(t, (int)lookupOffset, glyph, numGlyphs, 2, out uint offset))
         {
             return;
         }
-        long anchors = (long)R.U32(t, 8) + offset;
-        if (anchors + 4 > t.Length)
+        int anchors = (int)R.U32(t, 8) + (int)offset;
+        if (i >= R.U32(t, anchors))
         {
             return;
         }
-        uint count = R.U32(t, (int)anchors);
-        if (i >= count)
-        {
-            return;
-        }
-        long a = anchors + 4 + ((long)i * 4);
-        if (a + 4 > t.Length)
-        {
-            return;
-        }
-        x = R.I16(t, (int)a);
-        y = R.I16(t, (int)a + 2);
+        int a = anchors + 4 + ((int)i * 4);
+        x = R.I16(t, a);
+        y = R.I16(t, a + 2);
     }
 }
 
@@ -573,12 +586,13 @@ internal readonly struct Feat
         {
             int mid = (lo + hi) >>> 1;
             int name = 12 + (mid * 12);
-            uint f = R.U16(t, name);
-            if (type < f)
+            // FeatureName::cmp: (int) key - (int) feature.
+            int cmp = (int)type - R.U16(t, name);
+            if (cmp < 0)
             {
                 hi = mid - 1;
             }
-            else if (type > f)
+            else if (cmp > 0)
             {
                 lo = mid + 1;
             }
@@ -595,6 +609,61 @@ internal readonly struct Feat
     public bool IsExclusive(int name) => name >= 0 && (R.U16(_table.Span, name + 8) & 0x8000) != 0;
 
     public bool ExposesFeature(uint type) => FeatureHasData(GetFeature(type));
+
+    /// <summary><c>feat::get_feature_types</c>.</summary>
+    public int GetFeatureTypes(int start, Span<uint> features, out int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ReadOnlySpan<byte> t = _table.Span;
+        int total = R.U16(t, 4);
+        count = Math.Min(Math.Max(total - start, 0), features.Length);
+        for (int i = 0; i < count; i++)
+        {
+            features[i] = R.U16(t, 12 + ((start + i) * 12));
+        }
+        return total;
+    }
+
+    /// <summary><c>feat::get_feature_name_id</c>: the FeatureName's signed nameIndex, as <c>hb_ot_name_id_t</c>.</summary>
+    public uint GetFeatureNameId(uint type)
+    {
+        int name = GetFeature(type);
+        return name < 0 ? 0 : (uint)R.I16(_table.Span, name + 10);
+    }
+
+    /// <summary><c>feat::get_selector_infos</c> (<c>FeatureName::get_selector_infos</c>).</summary>
+    public int GetSelectorInfos(uint type, int start, Span<AatFeatureSelectorInfo> selectors, out int count, out uint defaultIndex)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ReadOnlySpan<byte> t = _table.Span;
+        int name = GetFeature(type);
+        if (name < 0)
+        {
+            count = 0;
+            defaultIndex = AatLayoutInfo.NoSelectorIndex;
+            return 0;
+        }
+        int total = R.U16(t, name + 2);
+        int settings = (int)R.U32(t, name + 4);
+        uint flags = R.U16(t, name + 8);
+        uint defaultSelector = AatLayoutInfo.InvalidSelector;
+        defaultIndex = AatLayoutInfo.NoSelectorIndex;
+        if ((flags & 0x8000) != 0)
+        {
+            defaultIndex = (flags & 0x4000) != 0 ? flags & 0xFF : 0;
+            // Past the end: Null (SettingName), whose bytes are all 0xFF.
+            defaultSelector = defaultIndex < (uint)total ? R.U16(t, settings + ((int)defaultIndex * 4)) : AatLayoutInfo.InvalidSelector;
+        }
+        count = Math.Min(Math.Max(total - start, 0), selectors.Length);
+        for (int i = 0; i < count; i++)
+        {
+            int s = settings + ((start + i) * 4);
+            uint setting = R.U16(t, s);
+            selectors[i] = new AatFeatureSelectorInfo(R.U16(t, s + 2), setting,
+                defaultSelector == AatLayoutInfo.InvalidSelector ? setting + 1 : defaultSelector);
+        }
+        return total;
+    }
 }
 
 /// <summary><c>AAT::ltag</c>.</summary>

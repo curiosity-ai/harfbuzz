@@ -20,20 +20,20 @@ public enum ColorPaletteFlags : uint
 /// <summary>The <c>hb_ot_color_*</c> API.</summary>
 public static class OtColor
 {
-    public static bool HasPalettes(Face face) => new Cpal(face.Table(OtTags.Cpal)).PaletteCount != 0;
+    public static bool HasPalettes(Face face) => new Cpal(face.Ot.Cpal).PaletteCount != 0;
 
-    public static int PaletteCount(Face face) => new Cpal(face.Table(OtTags.Cpal)).PaletteCount;
+    public static int PaletteCount(Face face) => new Cpal(face.Ot.Cpal).PaletteCount;
 
-    public static uint PaletteNameId(Face face, int palette) => new Cpal(face.Table(OtTags.Cpal)).PaletteNameId(palette);
+    public static uint PaletteNameId(Face face, int palette) => new Cpal(face.Ot.Cpal).PaletteNameId(palette);
 
-    public static uint PaletteColorNameId(Face face, int color) => new Cpal(face.Table(OtTags.Cpal)).ColorNameId(color);
+    public static uint PaletteColorNameId(Face face, int color) => new Cpal(face.Ot.Cpal).ColorNameId(color);
 
-    public static ColorPaletteFlags PaletteFlags(Face face, int palette) => (ColorPaletteFlags)new Cpal(face.Table(OtTags.Cpal)).PaletteFlags(palette);
+    public static ColorPaletteFlags PaletteFlags(Face face, int palette) => (ColorPaletteFlags)new Cpal(face.Ot.Cpal).PaletteFlags(palette);
 
     /// <summary>Copies the palette's colors from <paramref name="start"/> into <paramref name="colors"/>; returns the palette size.</summary>
     public static int GetPaletteColors(Face face, int palette, int start, Span<Color> colors, out int count)
     {
-        var cpal = new Cpal(face.Table(OtTags.Cpal));
+        var cpal = new Cpal(face.Ot.Cpal);
         ReadOnlySpan<byte> p = cpal.PaletteColors(palette);
         int total = p.Length / 4;
         count = Math.Clamp(total - start, 0, colors.Length);
@@ -44,15 +44,15 @@ public static class OtColor
         return total;
     }
 
-    public static bool HasLayers(Face face) => Colr.HasV0Data(face.Table(OtTags.Colr));
+    public static bool HasLayers(Face face) => Colr.HasV0Data(face.Ot.Colr);
 
     /// <summary>The glyph's COLRv0 layers from <paramref name="start"/>; returns the layer count.</summary>
     public static int GetGlyphLayers(Face face, uint glyph, int start, Span<ColorLayer> layers, out int count) =>
-        Colr.GetGlyphLayers(face.Table(OtTags.Colr), glyph, start, layers, out count);
+        Colr.GetGlyphLayers(face.Ot.Colr, glyph, start, layers, out count);
 
-    public static bool HasPaint(Face face) => Colr.HasV1Data(face.Table(OtTags.Colr));
+    public static bool HasPaint(Face face) => Colr.HasV1Data(face.Ot.Colr);
 
-    public static bool GlyphHasPaint(Face face, uint glyph) => Colr.GetBaseGlyphPaint(face.Table(OtTags.Colr), glyph) != 0;
+    public static bool GlyphHasPaint(Face face, uint glyph) => Colr.GetBaseGlyphPaint(face.Ot.Colr, glyph) >= 0;
 
     /// <summary><c>hb_ot_color_has_svg</c>.</summary>
     public static bool HasSvg(Face face) => Svg.HasData(face);
@@ -75,7 +75,7 @@ public static class OtColor
     }
 
     public static bool HasPng(Face face) =>
-        R.U16(face.Table(OtTags.Sbix), 0) != 0 || R.U16(face.Ot.Cbdt, 0) != 0;
+        R.U16(face.Ot.Sbix.Span, 0) != 0 || R.U16(face.Ot.Cbdt, 0) != 0;
 
     /// <summary>The glyph's PNG at the font's ppem (sbix first, then CBDT), or empty (<c>hb_ot_color_glyph_reference_png</c>).</summary>
     public static ReadOnlyMemory<byte> GlyphReferencePng(Font font, uint glyph)

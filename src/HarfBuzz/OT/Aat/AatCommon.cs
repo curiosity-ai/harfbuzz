@@ -363,6 +363,81 @@ internal static class AatLookup
         }
     }
 
+    /// <summary>
+    /// The value walk of <c>Lookup&lt;T&gt;::sanitize (c, base)</c> for offset values: calls
+    /// <paramref name="check"/> on every value position of a lookup that passed <see cref="Sanitize"/>,
+    /// and fails on the first value that fails.
+    /// </summary>
+    public static bool ForEachValue(ref AatSanitizer c, int lookup, int valueSize, long arg, ValueCheck check)
+    {
+        ReadOnlySpan<byte> t = c.Data;
+        switch (R.U16(t, lookup))
+        {
+            case 0:
+                for (uint g = 0; g < c.NumGlyphs; g++)
+                {
+                    if (!check(ref c, lookup + 2 + ((int)g * valueSize), arg))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            case 2:
+            case 6:
+            {
+                int header = lookup + 2;
+                int unitSize = R.U16(t, header);
+                bool segments = R.U16(t, lookup) == 2;
+                int n = BinSearchLength(t, header, segments ? 2 : 1);
+                for (int i = 0; i < n; i++)
+                {
+                    if (!check(ref c, header + 10 + (i * unitSize) + (segments ? 4 : 2), arg))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            case 4:
+            {
+                int header = lookup + 2;
+                int unitSize = R.U16(t, header);
+                int n = BinSearchLength(t, header, 2);
+                for (int i = 0; i < n; i++)
+                {
+                    int seg = header + 10 + (i * unitSize);
+                    int values = lookup + R.U16(t, seg + 4);
+                    int count = R.U16(t, seg) - R.U16(t, seg + 2) + 1;
+                    for (int k = 0; k < count; k++)
+                    {
+                        if (!check(ref c, values + (k * valueSize), arg))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            case 8:
+            {
+                int count = R.U16(t, lookup + 4);
+                for (int k = 0; k < count; k++)
+                {
+                    if (!check(ref c, lookup + 6 + (k * valueSize), arg))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            default:
+                return true;
+        }
+    }
+
+    /// <summary>The per-value sanitizer of <see cref="ForEachValue"/>.</summary>
+    public delegate bool ValueCheck(ref AatSanitizer c, int value, long arg);
+
     private static bool SanitizeBinSearch(ref AatSanitizer c, int header, int itemSize, int terminationWords)
     {
         if (!c.CheckRange(header, 10))

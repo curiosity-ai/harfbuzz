@@ -2,6 +2,7 @@
 // Paint formats 1–33, ClipList, BaseGlyphList, LayerList, variable paints via the
 // ItemVariationStore and DeltaSetIndexMap).
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using HarfBuzz.OT.Var;
 
 namespace HarfBuzz.OT.Color;
@@ -72,13 +73,17 @@ internal static class Colr
         return n;
     }
 
-    /// <summary>The offset of the v1 paint of <paramref name="glyph"/> in the table, or 0.</summary>
+    /// <summary>
+    /// <c>COLR::get_base_glyph_paint</c>: the offset of the v1 paint of <paramref name="glyph"/> in the
+    /// table, 0 for a record with a null paint offset (HarfBuzz's Null paint, which paints nothing), or
+    /// -1 when the glyph has no base glyph paint record.
+    /// </summary>
     public static int GetBaseGlyphPaint(ReadOnlySpan<byte> t, uint glyph)
     {
         int list = BaseGlyphListOffset(t);
         if (list == 0)
         {
-            return 0;
+            return -1;
         }
         long count = R.U32(t, list);
         long lo = 0, hi = count - 1;
@@ -101,7 +106,7 @@ internal static class Colr
                 return paint == 0 ? 0 : list + (int)paint;
             }
         }
-        return 0;
+        return -1;
     }
 
     /// <summary>The glyph's clip box in font units (<c>COLR::get_clip</c>).</summary>
@@ -207,8 +212,11 @@ internal static class Colr
         public int DepthLeft;
         public int EdgeCount;
 
-        /// <summary><c>hb_paint_context_t::local_budget</c> (<c>HB_BUDGET_GLYPH</c>), spent by color lines.</summary>
-        public long Budget;
+        /// <summary>
+        /// <c>hb_paint_context_t::budget</c>: the paint funcs' live budget when they have one (the extents
+        /// context's, which its glyph clips' outlines spend too), else <c>local_budget</c>.
+        /// </summary>
+        public ref long Budget;
 
         public HarfBuzz.Color GetColor(uint colorIndex, float alpha, out bool isForeground)
         {
@@ -223,7 +231,8 @@ internal static class Colr
                 isForeground = false;
             }
             // Font-supplied alpha is F2DOT14 plus deltas: clamp before scaling.
-            return color.WithAlpha((byte)MathF.Round(color.Alpha * Math.Clamp(alpha, 0f, 1f)));
+            // color_alpha: roundf (half away from zero), not banker's rounding.
+            return color.WithAlpha((byte)MathF.Round(color.Alpha * Math.Clamp(alpha, 0f, 1f), MidpointRounding.AwayFromZero));
         }
     }
 
@@ -295,7 +304,7 @@ internal static class Colr
     public static bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents)
     {
         extents = default;
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Colr);
+        ReadOnlySpan<byte> t = font.Face.Ot.Colr;
         if (!HasData(t))
         {
             return false;
@@ -328,12 +337,19 @@ internal static class Colr
     public static bool PaintGlyph<TPaint>(Font font, uint glyph, ref TPaint funcs, uint palette, HarfBuzz.Color foreground, bool clip = true)
         where TPaint : IPaintFuncs
     {
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Colr);
+        ReadOnlySpan<byte> t = font.Face.Ot.Colr;
         if (!HasData(t))
         {
             return false;
         }
-        var cpal = new Cpal(font.Face.Table(OtTags.Cpal));
+        var cpal = new Cpal(font.Face.Ot.Cpal);
+        // funcs->get_budget_remaining_ptr (data): only hb_paint_extents has one.
+        long localBudget = GlyphBudget;
+        ref long budget = ref localBudget;
+        if (typeof(TPaint) == typeof(PaintExtentsContext))
+        {
+            budget = ref Unsafe.As<TPaint, PaintExtentsContext>(ref funcs).BudgetRemaining;
+        }
         Span<uint> glyphPath = stackalloc uint[MaxNestingLevel + 2];
         Span<uint> layerPath = stackalloc uint[MaxNestingLevel + 2];
         glyphPath.Clear();
@@ -352,7 +368,7 @@ internal static class Colr
             Layers = new Decycler(layerPath),
             DepthLeft = MaxNestingLevel,
             EdgeCount = MaxGraphEdgeCount,
-            Budget = GlyphBudget,
+            Budget = ref budget,
         };
         int root = c.Glyphs.Enter();
         c.Glyphs.Visit(root, glyph);
@@ -360,7 +376,7 @@ internal static class Colr
         if (R.U16(t, 0) >= 1)
         {
             int paint = GetBaseGlyphPaint(t, glyph);
-            if (paint != 0)
+            if (paint >= 0)
             {
                 bool isBounded = true;
                 GlyphExtents extents = default;
@@ -425,6 +441,8 @@ internal static class Colr
         Dispatch(ref c, paint);
         c.DepthLeft++;
     }
+
+    private static ReadOnlySpan<byte> NullAffine => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     private static int Offset24(ReadOnlySpan<byte> t, int p, int at)
     {
@@ -492,9 +510,11 @@ internal static class Colr
             case 12 or 13:
             {
                 int a = Offset24(t, p, 4);
-                uint v = format == 13 ? R.U32(t, a + 24) : NoVariation;
-                f.PushTransform(Fixed(t, a, c.Instancer.Get(v, 0)), Fixed(t, a + 4, c.Instancer.Get(v, 1)), Fixed(t, a + 8, c.Instancer.Get(v, 2)),
-                    Fixed(t, a + 12, c.Instancer.Get(v, 3)), Fixed(t, a + 16, c.Instancer.Get(v, 4)), Fixed(t, a + 20, c.Instancer.Get(v, 5)));
+                // A null offset is the Null (Var)Affine2x3: all zeros, VarIdxBase 0 included.
+                ReadOnlySpan<byte> m = a == 0 ? NullAffine : t;
+                uint v = format == 13 ? R.U32(m, a + 24) : NoVariation;
+                f.PushTransform(Fixed(m, a, c.Instancer.Get(v, 0)), Fixed(m, a + 4, c.Instancer.Get(v, 1)), Fixed(m, a + 8, c.Instancer.Get(v, 2)),
+                    Fixed(m, a + 12, c.Instancer.Get(v, 3)), Fixed(m, a + 16, c.Instancer.Get(v, 4)), Fixed(m, a + 20, c.Instancer.Get(v, 5)));
                 Recurse(ref c, Offset24(t, p, 1));
                 c.Funcs.PopTransform();
                 break;
@@ -674,7 +694,7 @@ internal static class Colr
         {
             c.Funcs.PushClipRectangle(e.XBearing, e.YBearing + e.Height, e.XBearing + e.Width, e.YBearing);
         }
-        if (paint != 0)
+        if (paint >= 0)
         {
             Recurse(ref c, paint);
         }

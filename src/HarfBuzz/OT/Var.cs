@@ -203,7 +203,7 @@ internal readonly ref struct Fvar
     {
         _face = face;
         _t = face.Table(OtTags.Fvar);
-        if (R.U16(_t, 0) != 1)
+        if (!Sanitize(_t))
         {
             _t = default;
         }
@@ -218,7 +218,29 @@ internal readonly ref struct Fvar
         }
     }
 
+    /// <summary>
+    /// <c>fvar::sanitize</c>: version 1, 20-byte axis records, instance records that hold every axis
+    /// coordinate, and both arrays in range (a null axis offset never is).
+    /// </summary>
+    public static bool Sanitize(ReadOnlySpan<byte> t)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t);
+        if (!c.CheckStruct(0, 4) || c.U16(0) != 1 || !c.CheckStruct(0, 16))
+        {
+            return false;
+        }
+        uint firstAxis = c.U16(4), axisCount = c.U16(8), axisSize = c.U16(10), instanceCount = c.U16(12), instanceSize = c.U16(14);
+        return axisSize == 20 && instanceSize >= (axisCount * 4) + 4 && firstAxis != 0 &&
+            c.CheckArray(firstAxis, axisCount, 20) && c.CheckRange(firstAxis + (axisCount * 20L), instanceCount, instanceSize);
+    }
+
     public int AxisCount => _axisCount;
+
+    public int InstanceCount => _instanceCount;
 
     public Tag AxisTag(int a) => new(R.U32(_t, _axes + (a * _axisSize)));
 
@@ -473,7 +495,7 @@ internal static class Hvar
             float delta = ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx, font.Coords);
             return (int)Math.Clamp(advance + HbMath.RoundF(delta), 0, int.MaxValue);
         }
-        if (face.HasTable(new Tag(OtTags.Gvar)) && font.Ot.HasGlyf)
+        if (!face.Ot.Gvar.IsEmpty && font.Ot.HasGlyf)
         {
             return Glyf.GetAdvanceWithVariationsUnscaled(font, glyph, vertical, advance);
         }

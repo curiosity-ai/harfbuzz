@@ -84,6 +84,17 @@ internal static class Varc
     public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform)
         where TSink : IGlyphOutlineSink
     {
+        long budget = GlyphBudget;
+        return Draw(font, glyph, ref sink, transform, ref budget);
+    }
+
+    /// <summary>
+    /// <c>VARC::get_path</c>: the context's budget is the draw session's, shared by the VARC records and
+    /// every glyf, CFF2 and CFF leaf.
+    /// </summary>
+    public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ref long budget)
+        where TSink : IGlyphOutlineSink
+    {
         ReadOnlySpan<byte> t = font.Face.Table(OtTags.T("VARC"));
         if (!HasData(t))
         {
@@ -96,7 +107,7 @@ internal static class Varc
         {
             Font = font,
             T = t,
-            Budget = GlyphBudget,
+            Budget = budget,
             EdgesLeft = MaxGraphEdgeCount,
             DepthLeft = MaxNestingLevel,
             Decycler = new Color.Colr.Decycler(path),
@@ -108,6 +119,7 @@ internal static class Varc
         }
         finally
         {
+            budget = c.Budget;
             ArrayPool<uint>.Shared.Return(pathArray);
         }
     }
@@ -183,16 +195,17 @@ internal static class Varc
             PaintTransform l = LeafTransform(font, transform);
             // The leaf is drawn scaled by the font, then transformed (hb_transforming_pen).
             OutlineTransform t = new OutlineTransform(l.XX, l.YX, l.XY, l.YY, l.X0, l.Y0).Compose(_transform);
-            if (font.Ot.HasGlyf && Glyf.Draw(font, glyph, ref sink, t, coords))
+            // Every leaf charges the context's budget (the draw session's).
+            if (font.Ot.HasGlyf && Glyf.Draw(font, glyph, ref sink, t, coords, ref c.Budget))
             {
                 return true;
             }
-            if (font.Ot.Cff2.IsValid && font.Ot.Cff2.Draw(font, glyph, ref sink, t, coords))
+            if (font.Ot.Cff2.IsValid && font.Ot.Cff2.Draw(font, glyph, ref sink, t, coords, ref c.Budget))
             {
                 return true;
             }
             // CFF has no variations.
-            return font.Ot.Cff1.Draw(glyph, ref sink, t);
+            return font.Ot.Cff1.Draw(glyph, ref sink, t, ref c.Budget);
         }
     }
 
@@ -208,9 +221,9 @@ internal static class Varc
                 return true;
             }
             Font font = c.Font;
-            if (!GlyfExtentsAt(font, glyph, coords, out GlyphExtents e) &&
-                !(font.Ot.Cff2.IsValid && font.Ot.Cff2.TryGetExtents(font, glyph, out e, coords)) &&
-                !CffExtents(font, glyph, out e))
+            if (!GlyfExtentsAt(font, glyph, coords, out GlyphExtents e, ref c.Budget) &&
+                !(font.Ot.Cff2.IsValid && font.Ot.Cff2.TryGetExtents(font, glyph, out e, coords, ref c.Budget)) &&
+                !font.Ot.Cff1.TryGetExtents(font, glyph, out e, ref c.Budget))
             {
                 return false;
             }
@@ -223,7 +236,7 @@ internal static class Varc
         }
 
         /// <summary><c>glyf::get_extents_at</c>: from the points with coordinates, else the glyph header.</summary>
-        private static bool GlyfExtentsAt(Font font, uint glyph, ReadOnlySpan<int> coords, out GlyphExtents e)
+        private static bool GlyfExtentsAt(Font font, uint glyph, ReadOnlySpan<int> coords, out GlyphExtents e, ref long budget)
         {
             e = default;
             OtFace ot = font.Ot;
@@ -233,7 +246,7 @@ internal static class Varc
             }
             if (!coords.IsEmpty)
             {
-                return Glyf.TryGetExtentsWithVariations(font, glyph, out e, coords);
+                return Glyf.TryGetExtentsWithVariations(font, glyph, out e, coords, ref budget);
             }
             if (ot.TryGetGlyfExtents(glyph, out int xb, out int yb, out int w, out int h))
             {
@@ -243,12 +256,23 @@ internal static class Varc
             }
             return false;
         }
-
-        private static bool CffExtents(Font font, uint glyph, out GlyphExtents e) => font.Ot.Cff1.TryGetExtents(font, glyph, out e);
     }
 
     /// <summary><c>VARC::get_path_at</c>.</summary>
     private static bool GetPathAt<TLeaf, TSink>(scoped ref Context c, ref TLeaf leaf, ref TSink sink, uint glyph, scoped ReadOnlySpan<int> coords, scoped in PaintTransform transform, uint parentGlyph)
+        where TLeaf : struct, ILeaf
+        where TSink : IGlyphOutlineSink =>
+        GetPathAt(ref c, ref leaf, ref sink, glyph, coords, transform, parentGlyph, default, hasParentCache: false);
+
+    private const int StaticCacheLength = 128; // hb_scalar_cache_t::STATIC_LENGTH
+
+    /// <summary>
+    /// <c>VARC::get_path_at</c>. A covered glyph evaluates its regions through a scalar cache: its
+    /// parent's when the coordinates are the same, else a fresh one (<c>varStore.create_cache</c>);
+    /// cached regions are not charged again.
+    /// </summary>
+    private static bool GetPathAt<TLeaf, TSink>(scoped ref Context c, ref TLeaf leaf, ref TSink sink, uint glyph, scoped ReadOnlySpan<int> coords,
+        scoped in PaintTransform transform, uint parentGlyph, scoped Span<float> parentCache, bool hasParentCache)
         where TLeaf : struct, ILeaf
         where TSink : IGlyphOutlineSink
     {
@@ -275,13 +299,38 @@ internal static class Varc
         {
             int records = Cff2.IndexOrNull(t, R.U32(t, 20));
             ReadOnlySpan<byte> record = records != 0 ? Cff2.IndexItem(t, records, (uint)idx) : default;
+            float[]? rented = null;
+            Span<float> cache = parentCache;
+            if (!hasParentCache)
+            {
+                int regionCount = RegionCount(t);
+                cache = regionCount <= StaticCacheLength ? stackalloc float[StaticCacheLength] : (rented = ArrayPool<float>.Shared.Rent(regionCount));
+                cache = cache[..regionCount];
+                cache.Fill(float.NaN);
+            }
             while (!record.IsEmpty)
             {
-                record = ComponentGetPathAt(ref c, ref leaf, ref sink, glyph, coords, transform, record);
+                record = ComponentGetPathAt(ref c, ref leaf, ref sink, glyph, coords, transform, record, cache);
+            }
+            if (rented is not null)
+            {
+                ArrayPool<float>.Shared.Return(rented);
             }
         }
         c.Decycler.Leave();
         return true;
+    }
+
+    /// <summary>The region count of the VARC variation store (<c>MultiItemVariationStore::create_cache</c>).</summary>
+    private static int RegionCount(ReadOnlySpan<byte> t)
+    {
+        uint store = R.U32(t, 8);
+        if (store == 0 || R.U16(t, (int)store) != 1)
+        {
+            return 0;
+        }
+        uint regions = R.U32(t, (int)store + 2);
+        return regions == 0 ? 0 : (int)Math.Min(R.U32(t, (int)(store + regions)), 1u << 20);
     }
 
     /// <summary>A decoded VarComponent record (<c>VarComponent::record_t</c>).</summary>
@@ -543,7 +592,7 @@ internal static class Varc
 
     /// <summary><c>VarComponent::get_path_at</c>: handles one component; returns the rest of the record.</summary>
     private static ReadOnlySpan<byte> ComponentGetPathAt<TLeaf, TSink>(scoped ref Context c, scoped ref TLeaf leaf, scoped ref TSink sink, uint parentGlyph, scoped ReadOnlySpan<int> coords,
-        scoped in PaintTransform totalTransform, ReadOnlySpan<byte> record)
+        scoped in PaintTransform totalTransform, ReadOnlySpan<byte> record, scoped Span<float> cache)
         where TLeaf : struct, ILeaf
         where TSink : IGlyphOutlineSink
     {
@@ -592,7 +641,7 @@ internal static class Varc
                     // ConditionList::operator[] out of range is the Null Condition, true.
                     condition = 0;
                 }
-                var deltas = new MultiStoreDeltas(t, store, coords, ref c.Budget);
+                var deltas = new MultiStoreDeltas(t, store, coords, cache, ref c.Budget);
                 show = Conditions.Evaluate(t, condition, coords, ref deltas, 0);
                 if (c.Budget < 0)
                 {
@@ -601,7 +650,7 @@ internal static class Varc
             }
             if ((flags & ComponentFlags.AxisValuesHaveVariation) != 0 && show)
             {
-                MultiItemVariationStore.AddDeltas(t, store, component.AxisValuesVarIdx, coords, axisValues, ref c.Budget);
+                MultiItemVariationStore.AddDeltas(t, store, component.AxisValuesVarIdx, coords, axisValues, cache, ref c.Budget);
                 if (c.Budget < 0)
                 {
                     return default;
@@ -658,7 +707,7 @@ internal static class Varc
                             values[n++] = transform[i];
                         }
                     }
-                    MultiItemVariationStore.AddDeltas(t, store, component.TransformVarIdx, coords, values[..n], ref c.Budget);
+                    MultiItemVariationStore.AddDeltas(t, store, component.TransformVarIdx, coords, values[..n], cache, ref c.Budget);
                     if (c.Budget < 0)
                     {
                         return default;
@@ -688,7 +737,9 @@ internal static class Varc
                 transform[6] *= MathF.PI;
                 PaintTransform total = totalTransform.Multiply(Decomposed(transform));
                 c.DepthLeft--;
-                GetPathAt(ref c, ref leaf, ref sink, component.Gid, componentCoords, total, parentGlyph);
+                // The child shares the scalar cache only at the same coordinates.
+                bool sameCoords = componentCoords == coords;
+                GetPathAt(ref c, ref leaf, ref sink, component.Gid, componentCoords, total, parentGlyph, sameCoords ? cache : default, sameCoords);
                 c.DepthLeft++;
             }
             return rest;
@@ -736,11 +787,12 @@ internal static class Varc
         x == 0 && y == 0 ? t : t with { X0 = t.X0 + (t.XX * x) + (t.XY * y), Y0 = t.Y0 + (t.YX * x) + (t.YY * y) };
 
     /// <summary><c>MultiItemVarStoreInstancer</c> as a condition delta source.</summary>
-    private ref struct MultiStoreDeltas(ReadOnlySpan<byte> t, int store, ReadOnlySpan<int> coords, ref long budget) : IConditionDeltas
+    private ref struct MultiStoreDeltas(ReadOnlySpan<byte> t, int store, ReadOnlySpan<int> coords, Span<float> cache, ref long budget) : IConditionDeltas
     {
         private readonly ReadOnlySpan<byte> _t = t;
         private readonly int _store = store;
         private readonly ReadOnlySpan<int> _coords = coords;
+        private readonly Span<float> _cache = cache;
         private ref long _budget = ref budget;
 
         public double ConditionDelta(uint varIdx)
@@ -749,7 +801,7 @@ internal static class Varc
             Span<double> v = [0];
             if (varIdx != NoVariation)
             {
-                MultiItemVariationStore.AddDeltas(_t, _store, varIdx, _coords, v, ref _budget);
+                MultiItemVariationStore.AddDeltas(_t, _store, varIdx, _coords, v, _cache, ref _budget);
             }
             return v[0];
         }
@@ -769,7 +821,14 @@ internal static class MultiItemVariationStore
     /// <c>MultiItemVariationStore::get_delta</c>: adds the deltas of <paramref name="varIdx"/> at
     /// <paramref name="coords"/> to <paramref name="output"/>, charging <paramref name="budget"/>.
     /// </summary>
-    public static void AddDeltas(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords, Span<double> output, ref long budget)
+    public static void AddDeltas(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords, Span<double> output, ref long budget) =>
+        AddDeltas(t, store, varIdx, coords, output, default, ref budget);
+
+    /// <summary>
+    /// <see cref="AddDeltas(ReadOnlySpan{byte}, int, uint, ReadOnlySpan{int}, Span{double}, ref long)"/> through a
+    /// scalar cache (<c>hb_scalar_cache_t</c>: one entry per region, NaN when not evaluated yet).
+    /// </summary>
+    public static void AddDeltas(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords, Span<double> output, Span<float> cache, ref long budget)
     {
         if (store <= 0 || R.U16(t, store) != 1)
         {
@@ -807,7 +866,7 @@ internal static class MultiItemVariationStore
         int skip = 0;
         for (int r = 0; r < regionCount; r++)
         {
-            float scalar = EvaluateRegion(t, regions, R.U16(t, data + 3 + (r * 2)), coords, ref budget);
+            float scalar = EvaluateRegion(t, regions, R.U16(t, data + 3 + (r * 2)), coords, cache, ref budget);
             // Skip lazily: helps with the tail end.
             if (scalar == 0f)
             {
@@ -826,11 +885,25 @@ internal static class MultiItemVariationStore
     }
 
     /// <summary><c>SparseVarRegionList::evaluate</c>.</summary>
-    private static float EvaluateRegion(ReadOnlySpan<byte> t, int list, int regionIndex, ReadOnlySpan<int> coords, ref long budget)
+    private static float EvaluateRegion(ReadOnlySpan<byte> t, int list, int regionIndex, ReadOnlySpan<int> coords, Span<float> cache, ref long budget)
     {
         if (list == 0 || (uint)regionIndex >= R.U32(t, list))
         {
             return 0;
+        }
+        if (!cache.IsEmpty)
+        {
+            if ((uint)regionIndex >= (uint)cache.Length)
+            {
+                return 0; // hb_scalar_cache_t::get past its length reads a cached zero
+            }
+            if (!float.IsNaN(cache[regionIndex]))
+            {
+                return cache[regionIndex];
+            }
+            float evaluated = EvaluateRegion(t, list, regionIndex, coords, default, ref budget);
+            cache[regionIndex] = evaluated;
+            return evaluated;
         }
         uint o = R.U32(t, list + 4 + (regionIndex * 4));
         int region = list + (int)o;

@@ -360,7 +360,7 @@ internal static class Sbix
     private static bool TryGetGlyph(Font font, uint glyph, out int dataOffset, out int dataLength, out int xOffset, out int yOffset, out int strikePpem)
     {
         dataOffset = dataLength = xOffset = yOffset = strikePpem = 0;
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Sbix);
+        ReadOnlySpan<byte> t = font.Face.Ot.Sbix.Span;
         if (R.U16(t, 0) == 0)
         {
             return false;
@@ -410,7 +410,7 @@ internal static class Sbix
 
     public static ReadOnlyMemory<byte> ReferencePng(Font font, uint glyph) =>
         TryGetGlyph(font, glyph, out int offset, out int length, out _, out _, out _)
-            ? font.Face.ReferenceTable(new Tag(OtTags.Sbix)).Slice(offset, length)
+            ? font.Face.Ot.Sbix.Slice(offset, length)
             : default;
 
     /// <summary><c>get_png_extents</c>.</summary>
@@ -422,7 +422,7 @@ internal static class Sbix
             // An empty blob reads as a zero PNG header; HarfBuzz returns strike_ppem (0 here).
             return false;
         }
-        ReadOnlySpan<byte> png = R.Slice(font.Face.Table(OtTags.Sbix), offset, length);
+        ReadOnlySpan<byte> png = R.Slice(font.Face.Ot.Sbix.Span, offset, length);
         uint width = R.U32(png, 16), height = R.U32(png, 20);
         if (height >= 65536 || width >= 65536)
         {
@@ -446,7 +446,7 @@ internal static class Sbix
     public static bool PaintGlyph<TPaint>(Font font, uint glyph, ref TPaint funcs)
         where TPaint : IPaintFuncs
     {
-        if (R.U16(font.Face.Table(OtTags.Sbix), 0) == 0)
+        if (R.U16(font.Face.Ot.Sbix.Span, 0) == 0)
         {
             return false;
         }

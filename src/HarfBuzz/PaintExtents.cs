@@ -275,9 +275,11 @@ internal struct PaintExtentsContext : IPaintFuncs
     {
         var sink = new ExtentsSink { Extents = HbExtents.Void, BudgetRemaining = BudgetRemaining };
         // Skip the outline extraction when the work budget is spent; an empty clip clips everything out.
+        // The outline's loading (glyf points, CFF operators, VARC records) spends the same budget as
+        // its segments (hb_paint_extents_get_budget_remaining).
         if (BudgetRemaining >= 0)
         {
-            font.DrawGlyph(glyph, ref sink);
+            font.DrawGlyph(glyph, ref sink, ref sink.BudgetRemaining);
         }
         BudgetRemaining = sink.BudgetRemaining;
         PushClip(sink.Extents);

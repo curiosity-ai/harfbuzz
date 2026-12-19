@@ -27,14 +27,26 @@ internal static class Glyf
     /// <summary><see cref="LoadPoints(Font, uint, List{ContourPoint}, bool)"/> at <paramref name="coords"/> (<c>get_points</c> with coords).</summary>
     public static bool LoadPoints(Font font, uint gid, List<ContourPoint> all, ReadOnlySpan<int> coords, bool phantomOnly = false)
     {
+        long budget = GlyphBudget;
+        return LoadPoints(font, gid, all, coords, phantomOnly, ref budget);
+    }
+
+    /// <summary><c>load_points</c> charging the caller's live <paramref name="budget"/> (a VARC or paint session's).</summary>
+    public static bool LoadPoints(Font font, uint gid, List<ContourPoint> all, ReadOnlySpan<int> coords, bool phantomOnly, ref long budget)
+    {
         all.Clear();
         OtFace ot = font.Ot;
         if (!ot.HasGlyf || gid >= ot.GlyfGlyphCount)
         {
             return false;
         }
-        int edges = 0;
-        if (!GetPoints(font, ot, gid, all, coords, phantomOnly, 0, ref edges, out float shift))
+        Span<uint> path = stackalloc uint[MaxNesting + 2];
+        path.Clear();
+        var lc = new LoadContext { Budget = budget, Decycler = new Color.Colr.Decycler(path) };
+        bool ok = GetPoints(font, ot, gid, all, coords, phantomOnly, 0, ref lc, out float shift);
+        // load_points: the loaded points are charged once more.
+        budget = ok ? lc.Budget - all.Count : lc.Budget;
+        if (!ok || budget < 0)
         {
             return false;
         }
@@ -50,44 +62,84 @@ internal static class Glyf
         return true;
     }
 
+    internal const long GlyphBudget = 1L << 24; // HB_BUDGET_GLYPH
+    private const int MaxGraphEdgeCount = 16384; // HB_MAX_GRAPH_EDGE_COUNT
+
+    /// <summary>The state one <c>load_points</c> shares down the component graph: edges, budget, decycler.</summary>
+    private ref struct LoadContext
+    {
+        public int Edges;
+        public long Budget;
+        public Color.Colr.Decycler Decycler;
+    }
+
+    /// <summary>
+    /// <c>Glyph::get_points</c>. The budget charges follow HarfBuzz's except for gvar's own (point numbers
+    /// and tuples), which this port does not count.
+    /// </summary>
     private static bool GetPoints(Font font, OtFace ot, uint gid, List<ContourPoint> all, ReadOnlySpan<int> coords,
-        bool phantomOnly, int depth, ref int edges, out float shift)
+        bool phantomOnly, int depth, ref LoadContext lc, out float shift)
     {
         shift = 0;
-        if (depth > MaxNesting || ++edges > 16384)
+        if (depth > MaxNesting || lc.Edges > MaxGraphEdgeCount)
         {
             return false;
         }
-        ReadOnlySpan<byte> g = ot.GlyphData(gid);
-        int numContours = g.Length >= 10 ? R.I16(g, 0) : 0;
+        lc.Edges++;
+        if ((lc.Budget -= 16) < 0)
+        {
+            return false;
+        }
+        if (depth == 0)
+        {
+            // The coords are the same for the whole component tree: resolved once at the top,
+            // dropping all-zero ones (after charging the walk over them).
+            if ((lc.Budget -= coords.Length) < 0)
+            {
+                return false;
+            }
+            if (!coords.ContainsAnyExcept(0))
+            {
+                coords = default;
+            }
+        }
+        ReadOnlySpan<byte> g = ot.GlyphData(gid, out bool valid);
+        // A glyph shorter than its header reads as the Null GlyphHeader; the default Glyph () has gid -1.
+        bool hasHeader = g.Length >= 10;
+        int numContours = hasHeader ? R.I16(g, 0) : 0;
         int type = numContours > 0 ? 1 : numContours <= -1 ? 2 : 0; // 0 empty, 1 simple, 2 composite
-        int xMin = R.I16(g, 2), yMax = R.I16(g, 8);
+        int xMin = hasHeader ? R.I16(g, 2) : 0, yMax = hasHeader ? R.I16(g, 8) : 0;
+        uint metricsGid = valid ? gid : uint.MaxValue;
         int oldLength = all.Count;
         var comp = type == 2 ? new List<ContourPoint>() : null;
         if (type == 1)
         {
-            if (!ReadSimple(g, numContours, all, phantomOnly))
+            if (!ReadSimple(g, numContours, all, phantomOnly, ref lc.Budget))
             {
                 return false;
             }
         }
         else if (type == 2)
         {
-            foreach (var item in Components(g))
+            foreach (var item in Components(g, ot.GlyfExtended))
             {
+                if ((lc.Budget -= 16) < 0)
+                {
+                    return false;
+                }
                 comp!.Add(new ContourPoint { X = item.Trans.X, Y = item.Trans.Y });
             }
         }
 
         // Phantom points.
         int lsb = 0;
-        ot.Hmtx.TryGetLeadingBearing(gid, ref lsb);
-        int hDelta = (type == 0 ? 0 : xMin) - lsb;
+        ot.Hmtx.TryGetLeadingBearing(metricsGid, ref lsb);
+        int hDelta = xMin - lsb;
         int tsb = 0;
-        ot.Vmtx.TryGetLeadingBearing(gid, ref tsb);
-        int vOrig = (type == 0 ? 0 : yMax) + tsb;
-        int hAdv = ot.Hmtx.GetAdvance(gid);
-        int vAdv = ot.Vmtx.GetAdvance(gid);
+        ot.Vmtx.TryGetLeadingBearing(metricsGid, ref tsb);
+        int vOrig = yMax + tsb;
+        int hAdv = ot.Hmtx.GetAdvance(metricsGid);
+        int vAdv = ot.Vmtx.GetAdvance(metricsGid);
         var target = type == 2 ? comp! : all;
         int phantomBase = target.Count;
         target.Add(new ContourPoint { X = hDelta });
@@ -98,7 +150,7 @@ internal static class Glyf
         if (!coords.IsEmpty)
         {
             int baseIndex = type == 2 ? 0 : oldLength;
-            if (!Gvar.ApplyDeltasToPoints(font, gid, coords, target, baseIndex, phantomOnly && type == 1))
+            if (!Gvar.ApplyDeltasToPoints(font, metricsGid, coords, target, baseIndex, phantomOnly && type == 1, ref lc.Budget))
             {
                 return false;
             }
@@ -114,21 +166,53 @@ internal static class Glyf
                 int startPoint = all.Count;
                 int compIndex = 0;
                 ContourPoint[] phantoms = [comp![phantomBase], comp[phantomBase + 1], comp[phantomBase + 2], comp[phantomBase + 3]];
-                foreach (var item in Components(g))
+                List<Component> components = Components(g, ot.GlyfExtended);
+                int node = lc.Decycler.Enter();
+                // With phantoms only, the last USE_MY_METRICS component the decycler lets through is
+                // the only one worth descending into.
+                int metricsItem = -1;
+                if (phantomOnly)
                 {
-                    int oldCount = all.Count;
-                    if (!GetPoints(font, ot, item.Glyph, all, coords, phantomOnly, depth + 1, ref edges, out _))
+                    for (int k = 0; k < components.Count; k++)
                     {
+                        if ((components[k].Flags & UseMyMetrics) != 0 && lc.Decycler.Visit(node, components[k].Glyph))
+                        {
+                            metricsItem = k;
+                        }
+                    }
+                }
+                for (int k = 0; k < components.Count; k++, compIndex++)
+                {
+                    Component item = components[k];
+                    if (!lc.Decycler.Visit(node, item.Glyph))
+                    {
+                        continue;
+                    }
+                    bool copyMetrics = (item.Flags & UseMyMetrics) != 0 && (!phantomOnly || k == metricsItem);
+                    if (phantomOnly && !copyMetrics)
+                    {
+                        continue;
+                    }
+                    int oldCount = all.Count;
+                    if (!GetPoints(font, ot, item.Glyph, all, coords, phantomOnly, depth + 1, ref lc, out _))
+                    {
+                        lc.Decycler.Leave();
                         return false;
                     }
                     int compStart = oldCount;
                     int compLen = all.Count - oldCount;
-                    if ((item.Flags & UseMyMetrics) != 0)
+                    if (copyMetrics)
                     {
                         for (int i = 0; i < PhantomCount; i++)
                         {
                             phantoms[i] = all[all.Count - PhantomCount + i];
                         }
+                    }
+                    // Each composite level transforms the whole subtree below it.
+                    if ((lc.Budget -= compLen) < 0)
+                    {
+                        lc.Decycler.Leave();
+                        return false;
                     }
                     if (!phantomOnly)
                     {
@@ -171,10 +255,11 @@ internal static class Glyf
                     all.RemoveRange(phantomOnly ? oldCount : all.Count - PhantomCount, phantomOnly ? all.Count - oldCount : PhantomCount);
                     if (all.Count > MaxPoints)
                     {
+                        lc.Decycler.Leave();
                         return false;
                     }
-                    compIndex++;
                 }
+                lc.Decycler.Leave();
                 all.AddRange(phantoms);
                 shift = phantoms[PhantomLeft].X;
                 break;
@@ -186,7 +271,7 @@ internal static class Glyf
         return true;
     }
 
-    private static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly)
+    private static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly, ref long budget)
     {
         if (!R.Has(g, 10, (numContours * 2) + 2))
         {
@@ -194,6 +279,11 @@ internal static class Glyf
         }
         int numPoints = R.U16(g, 10 + ((numContours - 1) * 2)) + 1;
         if (numPoints < numContours)
+        {
+            return false;
+        }
+        // Charged before reading, so glyphs that fail later still pay for the work.
+        if ((budget -= numPoints) < 0)
         {
             return false;
         }
@@ -244,7 +334,7 @@ internal static class Glyf
                 }
             }
         }
-        float v = 0;
+        int v = 0; // read_points accumulates in int, as HarfBuzz does (floats lose precision past 2^24)
         for (int i = 0; i < numPoints; i++)
         {
             byte f = flags[i];
@@ -305,7 +395,11 @@ internal static class Glyf
         public (float X, float Y) Trans => TransXY;
     }
 
-    internal static List<Component> Components(ReadOnlySpan<byte> g)
+    /// <summary>
+    /// <c>composite_iter_t</c>: the component records; iteration stops at the first record that does not
+    /// fit in the glyph (<c>CompositeGlyphRecord::get_size</c>). 24-bit glyph ids only in GLYF.
+    /// </summary>
+    internal static List<Component> Components(ReadOnlySpan<byte> g, bool extended)
     {
         var list = new List<Component>();
         int p = 10;
@@ -316,7 +410,13 @@ internal static class Glyf
                 break;
             }
             int flags = R.U16(g, p);
-            bool gid24 = (flags & GidIs24Bit) != 0;
+            bool gid24 = extended && (flags & GidIs24Bit) != 0;
+            int size = 4 + (gid24 ? 1 : 0) + ((flags & ArgsAreWords) != 0 ? 4 : 2) +
+                ((flags & WeHaveAScale) != 0 ? 2 : (flags & WeHaveAnXAndYScale) != 0 ? 4 : (flags & WeHaveATwoByTwo) != 0 ? 8 : 0);
+            if (!R.Has(g, p, size))
+            {
+                break;
+            }
             uint glyph = gid24 ? R.U24(g, p + 2) : R.U16(g, p + 2);
             p += gid24 ? 5 : 4;
             int a1, a2;
@@ -392,8 +492,16 @@ internal static class Glyf
     public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ReadOnlySpan<int> coords)
         where TSink : IGlyphOutlineSink
     {
+        long budget = GlyphBudget;
+        return Draw(font, glyph, ref sink, transform, coords, ref budget);
+    }
+
+    /// <summary><c>get_path_at</c> charging the draw session's live <paramref name="budget"/>.</summary>
+    public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ReadOnlySpan<int> coords, ref long budget)
+        where TSink : IGlyphOutlineSink
+    {
         var pts = Scratch;
-        if (!LoadPoints(font, glyph, pts, coords))
+        if (!LoadPoints(font, glyph, pts, coords, phantomOnly: false, ref budget))
         {
             return false;
         }
@@ -582,9 +690,16 @@ internal static class Glyf
     /// <summary>Extents from the points at <paramref name="coords"/> (<c>get_extents_at</c> with coords).</summary>
     public static bool TryGetExtentsWithVariations(Font font, uint glyph, out GlyphExtents extents, ReadOnlySpan<int> coords)
     {
+        long budget = GlyphBudget;
+        return TryGetExtentsWithVariations(font, glyph, out extents, coords, ref budget);
+    }
+
+    /// <summary><c>get_extents_at</c> with points, charging the caller's live <paramref name="budget"/>.</summary>
+    public static bool TryGetExtentsWithVariations(Font font, uint glyph, out GlyphExtents extents, ReadOnlySpan<int> coords, ref long budget)
+    {
         extents = default;
         var pts = Scratch;
-        if (glyph >= font.Ot.GlyfGlyphCount || !LoadPoints(font, glyph, pts, coords))
+        if (glyph >= font.Ot.GlyfGlyphCount || !LoadPoints(font, glyph, pts, coords, phantomOnly: false, ref budget))
         {
             return false;
         }
@@ -630,27 +745,29 @@ internal static class Gvar
     }
 
     /// <summary>The GlyphVariationData bytes of a glyph (<c>get_glyph_var_data_bytes</c>).</summary>
+    /// <summary><c>gvar::get_offset</c>.</summary>
+    private static long GvarOffset(ReadOnlySpan<byte> t, int glyphCount, uint i) =>
+        i > (uint)glyphCount ? 0 : (R.U16(t, 14) & 1) != 0 ? R.U32(t, 20 + (int)(i * 4)) : R.U16(t, 20 + (int)(i * 2)) * 2L;
+
+    /// <summary>
+    /// <c>gvar::get_glyph_var_data_bytes</c>: the bytes between the glyph's offsets, clamped to the table
+    /// (the sanitizer checked only the offset array); empty below <c>GlyphVariationData::min_size</c>.
+    /// </summary>
     private static ReadOnlySpan<byte> GlyphData(ReadOnlySpan<byte> t, uint glyph, int glyphCount)
     {
-        bool longOffsets = (R.U16(t, 14) & 1) != 0;
-        int arrayOffset = (int)R.U32(t, 16);
-        long start, end;
-        if (longOffsets)
-        {
-            start = R.U32(t, 20 + (int)(glyph * 4));
-            end = R.U32(t, 24 + (int)(glyph * 4));
-        }
-        else
-        {
-            start = R.U16(t, 20 + (int)(glyph * 2)) * 2L;
-            end = R.U16(t, 22 + (int)(glyph * 2)) * 2L;
-        }
-        _ = glyphCount;
-        if (end <= start || arrayOffset + end > t.Length)
+        long start = GvarOffset(t, glyphCount, glyph), end = GvarOffset(t, glyphCount, glyph + 1);
+        if (end < start)
         {
             return default;
         }
-        return t.Slice(arrayOffset + (int)start, (int)(end - start));
+        long arrayOffset = R.U32(t, 16);
+        ReadOnlySpan<byte> array = arrayOffset >= t.Length ? default : t[(int)arrayOffset..];
+        if (start >= array.Length)
+        {
+            return default;
+        }
+        ReadOnlySpan<byte> data = array.Slice((int)start, (int)Math.Min(end - start, array.Length - start));
+        return data.Length >= 4 ? data : default;
     }
 
     /// <summary><c>TupleVariationHeader::calculate_scalar</c>.</summary>
@@ -701,6 +818,37 @@ internal static class Gvar
     }
 
     /// <summary>Packed point numbers; an empty list means all points.</summary>
+    /// <summary><c>tuple_iterator_t::is_valid</c> for tuple <paramref name="k"/>: its header (with its tuples) fits.</summary>
+    private static bool TupleHeaderFits(ReadOnlySpan<byte> data, int h, int k, int tuples, int axisCount)
+    {
+        if (k >= tuples || !R.Has(data, h, 4))
+        {
+            return false;
+        }
+        int index = R.U16(data, h + 2);
+        int headerLength = 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((index & IntermediateRegion) != 0 ? axisCount * 4 : 0);
+        return R.Has(data, h, headerLength);
+    }
+
+    /// <summary>The point count a packed point number list declares (what <c>decompile_points</c> resizes to).</summary>
+    private static int DeclaredPointCount(ReadOnlySpan<byte> d, ref int p)
+    {
+        if (p >= d.Length)
+        {
+            return 0;
+        }
+        int count = d[p++];
+        if ((count & 0x80) != 0)
+        {
+            if (p >= d.Length)
+            {
+                return 0;
+            }
+            count = ((count & 0x7F) << 8) | d[p++];
+        }
+        return count;
+    }
+
     private static bool DecompilePoints(ReadOnlySpan<byte> d, ref int p, List<int> points)
     {
         points.Clear();
@@ -726,6 +874,10 @@ internal static class Gvar
             }
             int control = d[p++];
             int run = (control & 0x7F) + 1;
+            if (points.Count + run > count)
+            {
+                return false; // decompile_points: a run past the point count fails.
+            }
             bool words = (control & 0x80) != 0;
             for (int j = 0; j < run && points.Count < count; j++)
             {
@@ -753,6 +905,11 @@ internal static class Gvar
             }
             int control = d[p++];
             int run = (control & 0x3F) + 1;
+            // TupleValues::decompile: a run past the expected count fails the glyph.
+            if (i + run > deltas.Length)
+            {
+                return false;
+            }
             int size = (control & 0xC0) switch
             {
                 0x80 => 0,
@@ -805,17 +962,21 @@ internal static class Gvar
 
     public static bool ApplyDeltasToPoints(Font font, uint gid, ReadOnlySpan<int> coords, List<ContourPoint> pointList, int first, bool phantomOnly)
     {
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Gvar);
-        if (R.U32(t, 0) != 0x00010000)
-        {
-            return true;
-        }
-        int axisCount = R.U16(t, 4);
-        int glyphCount = R.U16(t, 12);
+        long budget = Glyf.GlyphBudget;
+        return ApplyDeltasToPoints(font, gid, coords, pointList, first, phantomOnly, ref budget);
+    }
+
+    /// <summary><c>apply_deltas_to_points</c> charging <paramref name="budget"/> as HarfBuzz does.</summary>
+    public static bool ApplyDeltasToPoints(Font font, uint gid, ReadOnlySpan<int> coords, List<ContourPoint> pointList, int first, bool phantomOnly, ref long budget)
+    {
+        // gvar::accelerator_t: glyphCount is the face's glyph count, or 0 when the sanitizer rejected gvar.
+        ReadOnlySpan<byte> t = font.Face.Ot.Gvar;
+        int glyphCount = t.IsEmpty ? 0 : font.Face.GlyphCount;
         if (gid >= glyphCount)
         {
             return true;
         }
+        int axisCount = R.U16(t, 4);
         ReadOnlySpan<byte> data = GlyphData(t, gid, glyphCount);
         if (data.Length < 4)
         {
@@ -827,30 +988,34 @@ internal static class Gvar
         ReadOnlySpan<byte> sharedTuples = R.From(t, (int)R.U32(t, 8));
 
         int tupleCount = R.U16(data, 0);
+        if (tupleCount == 0)
+        {
+            return true; // GlyphVariationData::has_data
+        }
         int dataOffset = R.U16(data, 2);
         int serialized = dataOffset;
         List<int> sharedIndices = scratch.SharedIndices;
         sharedIndices.Clear();
-        if ((tupleCount & SharedPointNumbers) != 0 && !DecompilePoints(data, ref serialized, sharedIndices))
+        // get_tuple_iterator: the shared point numbers (charged as decoded, even when they fail), then
+        // the first tuple header must fit.
+        bool hasTuples = (tupleCount & SharedPointNumbers) == 0 || DecompilePoints(data, ref serialized, sharedIndices);
+        int sharedCharge = sharedIndices.Count;
+        if (!hasTuples)
         {
-            return true;
+            int q = dataOffset;
+            sharedCharge = DeclaredPointCount(data, ref q);
         }
         int tuples = tupleCount & CountMask;
-        if (tuples == 0)
+        int h = 4;
+        if ((budget -= sharedCharge) < 0)
+        {
+            return false;
+        }
+        if (!hasTuples || !TupleHeaderFits(data, h, 0, tuples, axisCount))
         {
             return true;
         }
-
-        // Pass over the headers once: any private points?
-        bool anyPrivate = false;
-        int h = 4;
-        for (int k = 0; k < tuples; k++)
-        {
-            int index = R.U16(data, h + 2);
-            anyPrivate |= (index & PrivatePointNumbers) != 0;
-            h += 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((index & IntermediateRegion) != 0 ? axisCount * 4 : 0);
-        }
-        _ = anyPrivate;
+        int sharedTupleCount = R.U16(t, 6);
 
         if (scratch.Deltas.Length < count)
         {
@@ -863,19 +1028,17 @@ internal static class Gvar
         bool haveOrig = false;
         bool flush = false;
 
-        h = 4;
-        for (int k = 0; k < tuples; k++)
+        // do { ... } while (iterator.move_to_next ()): a header that does not fit ends the tuples.
+        for (int k = 0; TupleHeaderFits(data, h, k, tuples, axisCount); k++)
         {
             int size = R.U16(data, h);
             int index = R.U16(data, h + 2);
             int headerLength = 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((index & IntermediateRegion) != 0 ? axisCount * 4 : 0);
-            if (!R.Has(data, h, headerLength))
-            {
-                return false;
-            }
+            // A shared tuple index past the shared tuples has a zero scalar.
+            bool sharedPeakMissing = (index & EmbeddedPeakTuple) == 0 && (index & TupleIndexMask) >= sharedTupleCount;
             ReadOnlySpan<byte> peak = (index & EmbeddedPeakTuple) != 0
                 ? data.Slice(h + 4, axisCount * 2)
-                : R.Slice(sharedTuples, (index & TupleIndexMask) * axisCount * 2, axisCount * 2);
+                : sharedPeakMissing ? default : R.Slice(sharedTuples, (index & TupleIndexMask) * axisCount * 2, axisCount * 2);
             ReadOnlySpan<byte> start = default, end = default;
             bool intermediate = (index & IntermediateRegion) != 0;
             if (intermediate)
@@ -887,14 +1050,19 @@ internal static class Gvar
             int tupleData = serialized;
             serialized += size;
             h += headerLength;
-            if (peak.Length < axisCount * 2)
+            // Evaluating a tuple's region walks the axes, whether or not the tuple applies.
+            if ((budget -= 1 + axisCount) < 0)
             {
                 return false;
             }
-            float scalar = Scalar(peak, start, end, intermediate, coords, axisCount);
+            float scalar = sharedPeakMissing ? 0f : Scalar(peak, start, end, intermediate, coords, axisCount);
             if (scalar == 0f)
             {
                 continue;
+            }
+            if ((budget -= phantomOnly && count >= 4 ? 4 : count) < 0)
+            {
+                return false;
             }
             if (!R.Has(data, tupleData, size))
             {
@@ -908,6 +1076,10 @@ internal static class Gvar
                 return false;
             }
             List<int> indices = hasPrivate ? scratch.PrivateIndices : sharedIndices;
+            if ((budget -= indices.Count) < 0)
+            {
+                return false;
+            }
             bool applyToAll = indices.Count == 0;
             int numDeltas = applyToAll ? count : indices.Count;
             int startDeltas = applyToAll && phantomOnly && numDeltas >= 4 ? numDeltas - 4 : 0;

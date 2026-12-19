@@ -189,6 +189,7 @@ internal sealed class SkippyIter
         return false;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private void ChargeSkipped(int count)
     {
         Buffer b = _c.Buffer;
@@ -557,6 +558,7 @@ internal sealed partial class ApplyContext
         return true;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public bool CheckGlyphProperty(in GlyphInfo info, uint matchProps)
     {
         uint glyphProps = info.GlyphProps;

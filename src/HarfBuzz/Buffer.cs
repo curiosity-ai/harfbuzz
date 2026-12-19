@@ -1247,6 +1247,7 @@ public sealed class Buffer
         SetGlyphFlags((uint)GlyphFlags.SafeToInsertTatweel, start, end, interior: true, fromOutBuffer: false);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void UnsafeToConcat(int start = 0, int end = -1)
     {
         if ((Flags & BufferFlags.ProduceUnsafeToConcat) == 0)
@@ -1269,6 +1270,7 @@ public sealed class Buffer
         SetGlyphFlagsInInfos(OutInfo, start, end, cluster, (uint)(GlyphFlags.UnsafeToBreak | GlyphFlags.UnsafeToConcat));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void UnsafeToConcatFromOutBuffer(int start = 0, int end = -1)
     {
         if ((Flags & BufferFlags.ProduceUnsafeToConcat) == 0)
@@ -1421,8 +1423,10 @@ public sealed class Buffer
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int SaturateAdd(int a, int b) => (int)Math.Clamp((long)a + b, int.MinValue, int.MaxValue);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int SaturateSub(int a, int b) => (int)Math.Clamp((long)a - b, int.MinValue, int.MaxValue);
 
     /// <summary>Appends <paramref name="source"/>[start, end) (<c>hb_buffer_append</c>).</summary>

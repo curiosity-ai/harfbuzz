@@ -520,6 +520,13 @@ internal sealed class LookupInfo
     public SetDigest Digest;
 
     /// <summary>
+    /// Glyphs that can be the second glyph a subtable matches (<c>digest_second</c>, from each subtable's
+    /// <c>collect_second_glyphs</c>; full for single-glyph subtables). A lookup whose second glyphs are not in
+    /// the buffer cannot apply, only set unsafe-to-concat flags, so it is skipped unless those are produced.
+    /// </summary>
+    public SetDigest DigestSecond;
+
+    /// <summary>
     /// Per-subtable <see cref="MappingCache"/> blocks (the accelerator's <c>external_cache</c>, created for the
     /// first 8 subtables like HarfBuzz), null for subtables without one. Shared by every thread shaping with the face.
     /// </summary>
@@ -928,8 +935,267 @@ internal sealed class GsubGpos
             }
             info.SubtableDigests[i] = SubtableDigest(t, subs[i], types[i]);
             info.Digest.Union(info.SubtableDigests[i]);
+            // A subtable whose first glyphs are empty never applies and adds no second glyphs.
+            if (info.SubtableDigests[i].MayIntersect(SetDigest.Full))
+            {
+                SetDigest second = SecondDigest(t, subs[i], types[i]);
+                info.DigestSecond.Union(second);
+            }
         }
         return info;
+    }
+
+    // ---- Second glyphs (collect_second_glyphs). These mirror how this port's apply code reads each
+    // subtable, so the digest covers every glyph that its second match can be; anything unusual is full.
+
+    private static int Off(ReadOnlySpan<byte> t, int baseOffset, int at)
+    {
+        int o = R.U16(t, baseOffset + at);
+        return o == 0 ? 0 : baseOffset + o;
+    }
+
+    private SetDigest SecondDigest(ReadOnlySpan<byte> t, int sub, int type)
+    {
+        int format = R.U16(t, sub);
+        var d = default(SetDigest);
+        bool ok = (IsGsub, type) switch
+        {
+            (true, 4) => format == 1 && LigatureSeconds(t, sub, ref d),
+            (true, 5) or (false, 7) => ContextSeconds(t, sub, format, ref d),
+            (true, 6) or (false, 8) => ChainContextSeconds(t, sub, format, ref d),
+            (false, 2) => format == 1 && PairSetSeconds(t, sub, ref d),
+            (false, 3) => format == 1 && CoverageSeconds(t, Off(t, sub, 2), ref d), // CursivePos: entry/exit glyphs
+            (false, 4 or 5 or 6) => format == 1 && CoverageSeconds(t, Off(t, sub, 4), ref d), // base, ligature, mark2 coverage
+            _ => false,
+        };
+        return ok ? d : SetDigest.Full;
+    }
+
+    private static bool CoverageSeconds(ReadOnlySpan<byte> t, int coverage, ref SetDigest d)
+    {
+        Coverage.CollectDigest(t, coverage, ref d);
+        return true;
+    }
+
+    /// <summary>LigatureSubstFormat1: each ligature's first component (a one-glyph ligature matches anything).</summary>
+    private static bool LigatureSeconds(ReadOnlySpan<byte> t, int sub, ref SetDigest d)
+    {
+        int count = R.U16(t, sub + 4);
+        for (int i = 0; i < count; i++)
+        {
+            int set = Off(t, sub, 6 + (i * 2));
+            if (set == 0)
+            {
+                continue;
+            }
+            int numLigs = R.U16(t, set);
+            for (int j = 0; j < numLigs; j++)
+            {
+                int lig = Off(t, set, 2 + (j * 2));
+                if (lig == 0)
+                {
+                    continue; // LigatureApply rejects a null ligature
+                }
+                int compCount = R.U16(t, lig + 2);
+                if (compCount == 1)
+                {
+                    return false;
+                }
+                if (compCount > 1)
+                {
+                    d.Add(R.U16(t, lig + 4));
+                }
+            }
+        }
+        return true;
+    }
+
+    /// <summary>PairPosFormat1: the second glyphs of every pair set.</summary>
+    private static bool PairSetSeconds(ReadOnlySpan<byte> t, int sub, ref SetDigest d)
+    {
+        int len1 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 4) & 0xFFu);
+        int len2 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 6) & 0xFFu);
+        int recordSize = 2 + ((len1 + len2) * 2);
+        int count = R.U16(t, sub + 8);
+        for (int i = 0; i < count; i++)
+        {
+            int set = Off(t, sub, 10 + (i * 2));
+            if (set == 0)
+            {
+                continue;
+            }
+            int n = R.U16(t, set);
+            for (int j = 0; j < n; j++)
+            {
+                d.Add(R.U16(t, set + 2 + (j * recordSize)));
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Context formats 1–3: the second input glyph, glyph class or coverage.</summary>
+    private static bool ContextSeconds(ReadOnlySpan<byte> t, int sub, int format, ref SetDigest d)
+    {
+        switch (format)
+        {
+            case 1 or 2:
+            {
+                HashSet<uint>? classes = format == 2 ? [] : null;
+                int count = R.U16(t, sub + (format == 1 ? 4 : 6));
+                int sets = sub + (format == 1 ? 6 : 8);
+                for (int i = 0; i < count; i++)
+                {
+                    int rs = Off(t, sub, sets - sub + (i * 2));
+                    if (rs == 0)
+                    {
+                        continue;
+                    }
+                    int numRules = R.U16(t, rs);
+                    for (int j = 0; j < numRules; j++)
+                    {
+                        int rule = Off(t, rs, 2 + (j * 2));
+                        if (rule == 0 || R.U16(t, rule) <= 1)
+                        {
+                            return false; // a null rule reads the table header; a one-glyph rule matches anything
+                        }
+                        if (!AddSecond(R.U16(t, rule + 4), classes, ref d))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return classes is null || CollectClasses(t, Off(t, sub, 4), classes, ref d);
+            }
+            case 3:
+                return R.U16(t, sub + 2) > 1 && CoverageSeconds(t, CoverageAt(sub, R.U16(t, sub + 8)), ref d);
+            default:
+                return true; // never applies
+        }
+    }
+
+    /// <summary>ChainContext formats 1–3: the second input, else the first lookahead.</summary>
+    private static bool ChainContextSeconds(ReadOnlySpan<byte> t, int sub, int format, ref SetDigest d)
+    {
+        switch (format)
+        {
+            case 1 or 2:
+            {
+                HashSet<uint>? inputClasses = format == 2 ? [] : null;
+                HashSet<uint>? lookaheadClasses = format == 2 ? [] : null;
+                int count = R.U16(t, sub + (format == 1 ? 4 : 10));
+                int sets = format == 1 ? 6 : 12;
+                for (int i = 0; i < count; i++)
+                {
+                    int rs = Off(t, sub, sets + (i * 2));
+                    if (rs == 0)
+                    {
+                        continue;
+                    }
+                    int numRules = R.U16(t, rs);
+                    for (int j = 0; j < numRules; j++)
+                    {
+                        int rule = Off(t, rs, 2 + (j * 2));
+                        if (rule == 0)
+                        {
+                            return false;
+                        }
+                        int inputAt = rule + 2 + (R.U16(t, rule) * 2);
+                        int inputCount = R.U16(t, inputAt);
+                        if (inputCount == 0)
+                        {
+                            return false;
+                        }
+                        int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * 2);
+                        bool added = inputCount > 1
+                            ? AddSecond(R.U16(t, inputAt + 2), inputClasses, ref d)
+                            : R.U16(t, lookaheadAt) > 0 && AddSecond(R.U16(t, lookaheadAt + 2), lookaheadClasses, ref d);
+                        if (!added)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return inputClasses is null ||
+                    (CollectClasses(t, Off(t, sub, 6), inputClasses, ref d) && CollectClasses(t, Off(t, sub, 8), lookaheadClasses!, ref d));
+            }
+            case 3:
+            {
+                int inputAt = sub + 4 + (R.U16(t, sub + 2) * 2);
+                int inputCount = R.U16(t, inputAt);
+                int lookaheadAt = inputAt + 2 + (inputCount * 2);
+                if (inputCount == 0)
+                {
+                    return false;
+                }
+                if (inputCount > 1)
+                {
+                    return CoverageSeconds(t, CoverageAt(sub, R.U16(t, inputAt + 4)), ref d);
+                }
+                return R.U16(t, lookaheadAt) > 0 && CoverageSeconds(t, CoverageAt(sub, R.U16(t, lookaheadAt + 2)), ref d);
+            }
+            default:
+                return true; // never applies
+        }
+    }
+
+    // MatchKind.Coverage resolves its value against the subtable (0 is a null coverage).
+    private static int CoverageAt(int sub, int offset) => offset == 0 ? 0 : sub + offset;
+
+    private static bool AddSecond(uint value, HashSet<uint>? classes, ref SetDigest d)
+    {
+        if (classes is null)
+        {
+            d.Add(value);
+            return true;
+        }
+        // Class 0 is every glyph the class definition does not list.
+        if (value == 0)
+        {
+            return false;
+        }
+        classes.Add(value);
+        return true;
+    }
+
+    /// <summary><c>ClassDef::collect_classes</c>: the glyphs whose class is in <paramref name="classes"/>.</summary>
+    private static bool CollectClasses(ReadOnlySpan<byte> t, int classDef, HashSet<uint> classes, ref SetDigest d)
+    {
+        if (classes.Count == 0 || classDef <= 0)
+        {
+            return true;
+        }
+        switch (R.U16(t, classDef))
+        {
+            case 1:
+            {
+                uint start = R.U16(t, classDef + 2);
+                int count = R.U16(t, classDef + 4);
+                for (int i = 0; i < count; i++)
+                {
+                    if (classes.Contains(R.U16(t, classDef + 6 + (i * 2))))
+                    {
+                        d.Add(start + (uint)i);
+                    }
+                }
+                return true;
+            }
+            case 2:
+            {
+                int count = R.U16(t, classDef + 2);
+                for (int i = 0; i < count; i++)
+                {
+                    int rec = classDef + 4 + (i * 6);
+                    uint s = R.U16(t, rec), e = R.U16(t, rec + 2);
+                    if (s <= e && classes.Contains(R.U16(t, rec + 4)))
+                    {
+                        d.AddRange(s, e);
+                    }
+                }
+                return true;
+            }
+            default:
+                return true;
+        }
     }
 
     /// <summary><c>external_cache_create</c>: mapping caches for the subtables that HarfBuzz caches.</summary>

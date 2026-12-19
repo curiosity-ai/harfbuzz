@@ -355,8 +355,10 @@ internal static class OtLayout
                         continue;
                     }
                 }
-                // Only try applying the lookup if some glyph may be covered (hb_ot_map_t::apply).
-                if (!l.Digest.MayIntersect(buffer.Digest))
+                // Only try applying the lookup if some glyph may be covered and, unless unsafe-to-concat
+                // flags are wanted, some glyph may be its second glyph (hb_ot_map_t::apply).
+                if (!l.Digest.MayIntersect(buffer.Digest) ||
+                    ((buffer.Flags & BufferFlags.ProduceUnsafeToConcat) == 0 && !l.DigestSecond.MayIntersect(buffer.Digest)))
                 {
                     if (featureName is not null)
                     {

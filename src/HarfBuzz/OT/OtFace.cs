@@ -89,6 +89,20 @@ internal sealed class OtFace
 
     private int _cblcState; // 0 unknown, 1 sane, 2 rejected
     private int _avarState;
+    private int _svgState;
+
+    /// <summary>The SVG table as <c>face->table.SVG</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Svg
+    {
+        get
+        {
+            if (_svgState == 0)
+            {
+                _svgState = Color.Svg.Sanitize(Face.Table(OtTags.T("SVG "))) ? 1 : 2;
+            }
+            return _svgState == 1 ? Face.Table(OtTags.T("SVG ")) : default;
+        }
+    }
 
     /// <summary>The avar table as <c>face->table.avar</c> holds it: empty when the sanitizer rejects it.</summary>
     public ReadOnlySpan<byte> Avar

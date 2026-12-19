@@ -530,7 +530,6 @@ public sealed class Font
     /// <summary>
     /// Paints a color glyph (COLRv1, COLRv0, sbix or CBDT, in HarfBuzz's order) with
     /// <paramref name="funcs"/>; false if the glyph has no color data (<c>hb_font_paint_glyph_or_fail</c>).
-    /// SVG glyphs are not supported.
     /// </summary>
     /// <param name="palette">CPAL palette index; out-of-range indices use palette 0.</param>
     /// <param name="foreground">The foreground color (unpremultiplied), for palette index 0xFFFF.</param>
@@ -543,6 +542,7 @@ public sealed class Font
             funcs.PushTransform(1f, 0f, SlantXY, 1f, 0f, 0f);
         }
         bool ret = OT.Color.Colr.PaintGlyph(this, glyph, ref funcs, palette, foreground)
+            || OT.Color.Svg.PaintGlyph(this, glyph, ref funcs)
             || OT.Color.Sbix.PaintGlyph(this, glyph, ref funcs)
             || OT.Color.Cbdt.PaintGlyph(this, glyph, ref funcs);
         if (SlantXY != 0)

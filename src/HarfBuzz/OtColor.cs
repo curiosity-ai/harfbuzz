@@ -54,6 +54,26 @@ public static class OtColor
 
     public static bool GlyphHasPaint(Face face, uint glyph) => Colr.GetBaseGlyphPaint(face.Table(OtTags.Colr), glyph) != 0;
 
+    /// <summary><c>hb_ot_color_has_svg</c>.</summary>
+    public static bool HasSvg(Face face) => Svg.HasData(face);
+
+    /// <summary><c>hb_ot_color_get_svg_document_count</c>.</summary>
+    public static int GetSvgDocumentCount(Face face) => Svg.DocumentCount(face);
+
+    /// <summary><c>hb_ot_color_glyph_get_svg_document_index</c>.</summary>
+    public static bool TryGetGlyphSvgDocumentIndex(Face face, uint glyph, out int index) => Svg.TryGetDocumentIndex(face, glyph, out index);
+
+    /// <summary><c>hb_ot_color_get_svg_document_glyph_range</c>.</summary>
+    public static bool TryGetSvgDocumentGlyphRange(Face face, int index, out uint startGlyph, out uint endGlyph) =>
+        Svg.TryGetDocumentGlyphRange(face, index, out startGlyph, out endGlyph);
+
+    /// <summary>The glyph's SVG document as stored (possibly gzip-compressed), or empty (<c>hb_ot_color_glyph_reference_svg</c>).</summary>
+    public static ReadOnlyMemory<byte> GlyphReferenceSvg(Face face, uint glyph)
+    {
+        ArgumentNullException.ThrowIfNull(face);
+        return Svg.ReferenceBlob(face, glyph);
+    }
+
     public static bool HasPng(Face face) =>
         R.U16(face.Table(OtTags.Sbix), 0) != 0 || R.U16(face.Ot.Cbdt, 0) != 0;
 

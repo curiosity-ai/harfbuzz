@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Globalization;
 using Hbs = HarfBuzzSharp;
 
-string repo = FindRepo();
+string repo = Environment.GetEnvironmentVariable("HB_BENCH_REPO") ?? FindRepo();
+// HB_BENCH_MANAGED_ONLY=1 skips native shaping (for before/after comparisons of the port).
+bool managedOnly = Environment.GetEnvironmentVariable("HB_BENCH_MANAGED_ONLY") == "1";
 string bundled = Path.Combine(repo, "tests", "HarfBuzz.Tests", "Fonts");
 Workload[] workloads =
 [
@@ -54,15 +56,16 @@ foreach (Workload w in workloads)
     }
 
     double m = Measure(Managed);
-    double n = Measure(Native);
+    double n = managedOnly ? double.NaN : Measure(Native);
     Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{w.Name,-18} {w.Text.Length,5} {m,11:F2} {n,10:F2} {m / n,6:F2}"));
 }
 
-// Median of 15 rounds of ~50 ms each, after warm-up; microseconds per call.
+// Median of 15 rounds of ~50 ms each, after warm-up (long enough for tiered PGO to settle);
+// microseconds per call.
 static double Measure(Action action)
 {
     var sw = Stopwatch.StartNew();
-    while (sw.ElapsedMilliseconds < 300)
+    while (sw.ElapsedMilliseconds < 1000)
     {
         action();
     }

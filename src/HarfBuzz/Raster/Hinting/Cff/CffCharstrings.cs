@@ -1,4 +1,4 @@
-// Port of read-fonts 0.37 tables/postscript/charstring.rs and stack.rs: the Type 2 charstring
+// Port of read-fonts 0.37 tables/postscript/charstring.rs and stack.rs: the Type 2 (and CFF2) charstring
 // evaluator in 16.16 fixed point, emitting commands to a sink (skrifa's CommandSink).
 namespace HarfBuzz.Raster.Hinting.Cff;
 
@@ -41,6 +41,7 @@ internal sealed class CffCharstringEvaluator
     private CffIndex _globalSubrs, _subrs, _charstrings;
     private bool _hasSubrs;
     private int _seacCharset;
+    private CffBlendState? _blend;
     private ICffSink _sink = null!;
 
     private static readonly PointMode[] S_DxDy_DxDy_DxDy_DxDy_DxDy_DxDy = [PointMode.DxDy, PointMode.DxDy, PointMode.DxDy, PointMode.DxDy, PointMode.DxDy, PointMode.DxDy];
@@ -64,15 +65,21 @@ internal sealed class CffCharstringEvaluator
         MaybeDxDy,
     }
 
+    /// <summary>Evaluates a charstring without implied seac or blend support.</summary>
+    public void Evaluate(ReadOnlySpan<byte> table, CffIndex globalSubrs, CffIndex subrs, bool hasSubrs, ReadOnlySpan<byte> charstring, ICffSink sink) =>
+        Evaluate(table, CffIndex.Empty, globalSubrs, subrs, hasSubrs, -1, null, charstring, sink);
+
     /// <summary>
     /// Evaluates a glyph's charstring (read-fonts' <c>evaluate</c>); throws <see cref="CffException"/> on errors.
     /// <paramref name="seacCharset"/> is the Top DICT's charset offset for implied seac, or &lt; 0 when there is none
-    /// (CID-keyed fonts, CFF2).
+    /// (CID-keyed fonts, CFF2). <paramref name="blend"/> serves <c>vsindex</c> and <c>blend</c> (CFF2 with a variation
+    /// store); without it those operators fail.
     /// </summary>
-    public void Evaluate(ReadOnlySpan<byte> table, CffIndex charstrings, CffIndex globalSubrs, CffIndex subrs, bool hasSubrs, int seacCharset, ReadOnlySpan<byte> charstring, ICffSink sink)
+    public void Evaluate(ReadOnlySpan<byte> table, CffIndex charstrings, CffIndex globalSubrs, CffIndex subrs, bool hasSubrs, int seacCharset, CffBlendState? blend, ReadOnlySpan<byte> charstring, ICffSink sink)
     {
         _charstrings = charstrings;
         _seacCharset = seacCharset;
+        _blend = blend;
         Array.Clear(_values);
         Array.Clear(_isFixed);
         _top = 0;
@@ -234,9 +241,20 @@ internal sealed class CffCharstringEvaluator
                 EmitCurves(S_DxDy_DxDy_DxDy_DxDy_DxDy_DLargerCoordDist, false);
                 ResetStack();
                 break;
-            case 15 or 16:
-                // vsindex / blend need a CFF2 blend state.
-                throw Error;
+            case 15: // vsindex
+                if (_blend is null)
+                {
+                    throw Error;
+                }
+                _blend.SetStoreIndex((ushort)PopI32());
+                break;
+            case 16: // blend
+                if (_blend is null)
+                {
+                    throw Error;
+                }
+                _blend.ApplyBlend(_values, _isFixed, ref _top);
+                break;
             case 11: // return
                 return false;
             case 14: // endchar

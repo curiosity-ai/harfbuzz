@@ -1,6 +1,6 @@
-// Port of skrifa 0.40 outline/cff/mod.rs for CFF (version 1) tables: Outlines, Subfont, the private
-// and font DICTs, the font matrix and scale, and the sink chain swash's hinted drawing goes through
-// (HintingSink, HintedTransformingSink, NopFilteringSink, PenSink). CFF2 is not supported.
+// Port of skrifa 0.40 outline/cff/mod.rs for CFF and CFF2 tables: Outlines, Subfont, the private
+// and font DICTs (blended at the variation coordinates for CFF2), the font matrix and scale, and the sink
+// chain swash's hinted drawing goes through (HintingSink, HintedTransformingSink, NopFilteringSink, PenSink).
 using static HarfBuzz.BigEndian;
 
 namespace HarfBuzz.Raster.Hinting.Cff;
@@ -14,6 +14,8 @@ internal sealed class CffSubfont
     public CffIndex Subrs;
     public bool HasMatrix;
     public FixedMatrix Matrix;
+    /// <summary>The Private DICT's <c>vsindex</c> (CFF2): the store index charstrings start with.</summary>
+    public int StoreIndex;
     public readonly CffHintState HintState = new();
 }
 
@@ -30,48 +32,95 @@ internal sealed class CffOutlines
     private readonly FixedMatrix _topMatrix;
     private readonly int _topUpem;
     public readonly int UnitsPerEm;
+    public readonly bool IsCff2;
+
+    /// <summary>The offset of the CFF2 item variation store in the table, or -1.</summary>
+    public readonly int VarStore = -1;
+
+    private readonly CffBlendState _dictBlend = new();
 
     /// <summary>The Top DICT's charset offset for implied seac, or -1 (no charset entry, or a CID-keyed font).</summary>
     private readonly int _seacCharset = -1;
 
-    private CffOutlines(ReadOnlyMemory<byte> table, int upem)
+    private CffOutlines(ReadOnlyMemory<byte> table, int upem, bool isCff2)
     {
         Table = table;
         UnitsPerEm = upem;
+        IsCff2 = isCff2;
         var t = table.Span;
-        if (t.Length < 4)
+        CffDictValues top;
+        if (isCff2)
         {
-            throw CffIndex.Error;
+            // Cff2Header: version, header size, Top DICT length; the Top DICT follows the header, then the global subrs.
+            if (t.Length < 5)
+            {
+                throw CffIndex.Error;
+            }
+            int topStart = Math.Max(t[2], (byte)5);
+            int topLength = U16(t, 3);
+            if (topStart + topLength > t.Length)
+            {
+                throw CffIndex.Error;
+            }
+            _globalSubrs = CffIndex.Read2(t, topStart + topLength);
+            top = new CffDictValues { CharstringsOffset = -1, FdArrayOffset = -1, FdSelectOffset = -1, Hints = CffHintParams.Default() };
+            CffDictParser.Parse(t.Slice(topStart, topLength), ref top);
         }
-        int hdrSize = t[2];
-        if (hdrSize < 4)
+        else
         {
-            throw CffIndex.Error;
+            if (t.Length < 4)
+            {
+                throw CffIndex.Error;
+            }
+            int hdrSize = t[2];
+            if (hdrSize < 4)
+            {
+                throw CffIndex.Error;
+            }
+            var names = CffIndex.Read(t, hdrSize);
+            int p = hdrSize + names.SizeInBytes(t);
+            var topDicts = CffIndex.Read(t, p);
+            p += topDicts.SizeInBytes(t);
+            var strings = CffIndex.Read(t, p);
+            p += strings.SizeInBytes(t);
+            _globalSubrs = CffIndex.Read(t, p);
+            var (start, length) = topDicts.Get(t, 0);
+            top = new CffDictValues { CharstringsOffset = -1, FdArrayOffset = -1, FdSelectOffset = -1, Hints = CffHintParams.Default() };
+            CffDictParser.Parse(t.Slice(start, length), ref top);
         }
-        var names = CffIndex.Read(t, hdrSize);
-        int p = hdrSize + names.SizeInBytes(t);
-        var topDicts = CffIndex.Read(t, p);
-        p += topDicts.SizeInBytes(t);
-        var strings = CffIndex.Read(t, p);
-        p += strings.SizeInBytes(t);
-        _globalSubrs = CffIndex.Read(t, p);
-        var (start, length) = topDicts.Get(t, 0);
-        var top = new CffDictValues { CharstringsOffset = -1, FdArrayOffset = -1, FdSelectOffset = -1, Hints = CffHintParams.Default() };
-        CffDictParser.Parse(t.Slice(start, length), ref top);
-        _charstrings = top.CharstringsOffset >= 0 ? CffIndex.New(t, Math.Min(top.CharstringsOffset, t.Length)) : CffIndex.Empty;
+        _charstrings = top.CharstringsOffset >= 0 ? NewIndex(t, Math.Min(top.CharstringsOffset, t.Length)) : CffIndex.Empty;
         if (top.CharstringsOffset > t.Length)
         {
             throw CffIndex.Error;
         }
-        _fontDicts = top.FdArrayOffset >= 0 ? CffIndex.New(t, top.FdArrayOffset <= t.Length ? top.FdArrayOffset : throw CffIndex.Error) : CffIndex.Empty;
+        _fontDicts = top.FdArrayOffset >= 0 ? NewIndex(t, top.FdArrayOffset <= t.Length ? top.FdArrayOffset : throw CffIndex.Error) : CffIndex.Empty;
+        if (isCff2 && top.HasVarStore)
+        {
+            // The ItemVariationStore is preceded by a 16-bit length.
+            long store = (long)top.VarStoreOffset + 2;
+            if (top.VarStoreOffset < 0 || store > t.Length || !CffBlendState.IsValidStore(t, (int)store))
+            {
+                throw CffIndex.Error;
+            }
+            VarStore = (int)store;
+        }
         if (top.FdSelectOffset >= 0)
         {
             if (top.FdSelectOffset >= t.Length)
             {
                 throw CffIndex.Error;
             }
-            int format = t[top.FdSelectOffset];
-            if (format is not (0 or 3))
+            // FdSelect::read: format 0 (one byte per glyph), 3 or 4 (ranges and a sentinel, which must fit).
+            int at = top.FdSelectOffset;
+            int format = t[at];
+            long size = format switch
+            {
+                0 => 1,
+                3 => at + 3 <= t.Length ? 3 + U16(t, at + 1) * 3L + 2 : long.MaxValue,
+                4 => at + 5 <= t.Length ? 5 + U32(t, at + 1) * 6L + 4 : long.MaxValue,
+                _ => long.MaxValue,
+            };
+            if (size > t.Length - at)
             {
                 throw CffIndex.Error;
             }
@@ -82,7 +131,7 @@ internal sealed class CffOutlines
             _topPrivateStart = top.PrivateStart;
             _topPrivateEnd = top.PrivateEnd;
         }
-        if (top.HasCharset && !top.HasRos && top.CharstringsOffset >= 0)
+        if (!isCff2 && top.HasCharset && !top.HasRos && top.CharstringsOffset >= 0)
         {
             // read-fonts' Cff::charset; a negative offset fails like an out-of-bounds one.
             _seacCharset = top.CharsetOffset >= 0 ? top.CharsetOffset : int.MaxValue;
@@ -94,18 +143,29 @@ internal sealed class CffOutlines
         }
     }
 
+    private CffIndex NewIndex(ReadOnlySpan<byte> t, int start) => IsCff2 ? CffIndex.New2(t, start) : CffIndex.New(t, start);
+
+    /// <summary>skrifa's <c>cff::Outlines::new</c>: CFF2 when it can be read, else CFF.</summary>
     public static CffOutlines? TryCreate(FontFace face)
     {
         var tables = new SfntTables(face);
-        var cff = tables.Get("CFF ");
         var head = tables.Get("head").Span;
-        if (cff.IsEmpty || head.Length < 54 || tables.Get("hmtx").IsEmpty)
+        if (head.Length < 54 || tables.Get("hmtx").IsEmpty)
+        {
+            return null;
+        }
+        return TryCreate(tables.Get("CFF2"), U16(head, 18), true) ?? TryCreate(tables.Get("CFF "), U16(head, 18), false);
+    }
+
+    private static CffOutlines? TryCreate(ReadOnlyMemory<byte> table, int upem, bool isCff2)
+    {
+        if (table.IsEmpty)
         {
             return null;
         }
         try
         {
-            return new CffOutlines(cff, U16(head, 18));
+            return new CffOutlines(table, upem, isCff2);
         }
         catch (Exception e) when (e is CffException or IndexOutOfRangeException or ArgumentOutOfRangeException)
         {
@@ -129,6 +189,10 @@ internal sealed class CffOutlines
         {
             int i = at + 1 + glyph;
             return i < t.Length ? t[i] : 0;
+        }
+        if (t[at] == 4)
+        {
+            return SubfontIndex4(t, at, glyph);
         }
         // Format 3: ranges of (first glyph, fd), binary searched by first glyph.
         if (at + 3 > t.Length)
@@ -162,9 +226,51 @@ internal sealed class CffOutlines
         return ix < count ? t[ranges + ix * 3 + 2] : 0;
     }
 
-    /// <summary>skrifa's <c>Outlines::subfont</c>; throws <see cref="CffException"/> when the DICTs are malformed.</summary>
-    public void SetupSubfont(CffSubfont subfont, int index, float? size)
+    /// <summary>FdSelect format 4: 32-bit ranges of (first glyph, 16-bit fd).</summary>
+    private static int SubfontIndex4(ReadOnlySpan<byte> t, int at, int glyph)
     {
+        long count = U32(t, at + 1);
+        int ranges = at + 5;
+        count = Math.Min(count, (t.Length - ranges) / 6);
+        long lo = 0, hi = count;
+        long found = -1;
+        while (lo < hi)
+        {
+            long mid = (lo + hi) >>> 1;
+            uint first = U32(t, ranges + (int)mid * 6);
+            if (first == (uint)glyph)
+            {
+                found = mid;
+                break;
+            }
+            if (first < (uint)glyph)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+        long ix = found >= 0 ? found : Math.Max(lo - 1, 0);
+        return ix < count ? U16(t, ranges + (int)ix * 6 + 4) : 0;
+    }
+
+    /// <summary>skrifa's <c>Outlines::subfont</c>; throws <see cref="CffException"/> when the DICTs are malformed.</summary>
+    public void SetupSubfont(CffSubfont subfont, int index, float? size) => SetupSubfont(subfont, index, size, []);
+
+    /// <summary>
+    /// skrifa's <c>Outlines::subfont</c> at normalized variation <paramref name="coords"/> (CFF2 Private DICTs blend);
+    /// throws <see cref="CffException"/> when the DICTs are malformed.
+    /// </summary>
+    public void SetupSubfont(CffSubfont subfont, int index, float? size, short[] coords)
+    {
+        CffBlendState? blend = null;
+        if (VarStore >= 0)
+        {
+            _dictBlend.Reset(Table, VarStore, coords, 0);
+            blend = _dictBlend;
+        }
         var t = Table.Span;
         int privateStart, privateEnd;
         bool hasFdMatrix = false;
@@ -195,7 +301,7 @@ internal sealed class CffOutlines
             throw CffIndex.Error;
         }
         var priv = new CffDictValues { Hints = CffHintParams.Default() };
-        CffDictParser.Parse(t.Slice(privateStart, privateEnd - privateStart), ref priv);
+        CffDictParser.Parse(t.Slice(privateStart, privateEnd - privateStart), ref priv, blend);
         int upem = UnitsPerEm;
         bool hasScale = false;
         int scale = 0;
@@ -241,6 +347,7 @@ internal sealed class CffOutlines
         subfont.Scale = scale;
         subfont.HasMatrix = hasMatrix;
         subfont.Matrix = matrix;
+        subfont.StoreIndex = priv.StoreIndex;
         subfont.HasSubrs = priv.HasSubrs;
         if (priv.HasSubrs)
         {
@@ -249,7 +356,7 @@ internal sealed class CffOutlines
             {
                 throw CffIndex.Error;
             }
-            subfont.Subrs = subrsOffset <= t.Length ? CffIndex.New(t, (int)subrsOffset) : throw CffIndex.Error;
+            subfont.Subrs = subrsOffset <= t.Length ? NewIndex(t, (int)subrsOffset) : throw CffIndex.Error;
         }
         int hintScale = (int)(Math.Min((long)(hasScale ? scale : 0x10000) + 32, int.MaxValue) / 64);
         subfont.HintState.Setup(priv.Hints, hintScale);
@@ -288,15 +395,29 @@ internal sealed class CffGlyphDrawer
     private readonly ScalingSink _scaling = new();
     private readonly NopFilteringSink _filter = new();
     private readonly PenSink _pen = new();
+    private readonly CffBlendState _blend = new();
 
     /// <summary>skrifa's <c>cff::Outlines::draw</c>. Returns false when the charstring cannot be evaluated.</summary>
-    public bool Draw(CffOutlines outlines, CffSubfont subfont, int glyph, bool hint, HintedOutline output)
+    public bool Draw(CffOutlines outlines, CffSubfont subfont, int glyph, bool hint, HintedOutline output) =>
+        Draw(outlines, subfont, glyph, [], hint, output);
+
+    /// <summary>
+    /// skrifa's <c>cff::Outlines::draw</c> at normalized variation <paramref name="coords"/> (CFF2 blends). Returns
+    /// false when the charstring cannot be evaluated.
+    /// </summary>
+    public bool Draw(CffOutlines outlines, CffSubfont subfont, int glyph, short[] coords, bool hint, HintedOutline output)
     {
         output.Clear();
         var table = outlines.Table.Span;
         try
         {
             var (start, length) = outlines.Charstring(glyph);
+            CffBlendState? blend = null;
+            if (outlines.VarStore >= 0)
+            {
+                _blend.Reset(outlines.Table, outlines.VarStore, coords, subfont.StoreIndex);
+                blend = _blend;
+            }
             _pen.Output = output;
             _filter.Reset(_pen);
             bool applyHinting = hint && subfont.HasScale;
@@ -325,7 +446,7 @@ internal sealed class CffGlyphDrawer
                 _scaling.Reset(_filter, default, false, subfont.HasScale, subfont.Scale);
                 head = _scaling;
             }
-            _evaluator.Evaluate(table, outlines.Charstrings, outlines.GlobalSubrs, subfont.Subrs, subfont.HasSubrs, outlines.SeacCharset, table.Slice(start, length), head);
+            _evaluator.Evaluate(table, outlines.Charstrings, outlines.GlobalSubrs, subfont.Subrs, subfont.HasSubrs, outlines.SeacCharset, blend, table.Slice(start, length), head);
             if (applyHinting)
             {
                 _hinting.Finish();

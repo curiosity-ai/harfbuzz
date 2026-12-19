@@ -61,3 +61,16 @@ gen roboto-var-wdth $t/subset/data/fonts/Roboto-Variable.ttf 0 "$latin" "9 13 19
 gen comfortaa-var $t/subset/data/fonts/Comfortaa-Regular-new.ttf 0 "$latin" "10 13 19.5" --var wght=567.5
 gen cvar-gvar-one $tr/TestCVARGVAROne.ttf 0 gids:0-4 "12 20 33" --var wght=150,wdth=80,opsz=40
 gen cvar-gvar-two $tr/TestCVARGVARTwo.ttf 0 gids:0-4 "12 20 33" --var wght=60,opsz=72
+
+# CFF2 (blend and vsindex in charstrings and Private DICTs), at the default location and at instances;
+# cff2-large-store has 60 axes, of which swash normalizes the first 32.
+af=$t/api/fonts
+gen cff2-adobe-vf-default $t/subset/data/fonts/AdobeVFPrototype.otf 0 "$latin" "8 13 19.5 26"
+gen cff2-adobe-vf $t/subset/data/fonts/AdobeVFPrototype.otf 0 "$latin" "8 13 19.5 26" --var wght=700,CNTR=50
+gen cff2-adobe-vsindex $af/AdobeVFPrototype_vsindex.otf 0 gids:0-3 "11 19.5" --var wght=300,CNTR=100
+gen cff2-testvf $af/TestCFF2VF.otf 0 gids:0-4 "12 20" --var wght=750
+gen cff2-large-store $af/cff2-large-store.otf 0 gids:0-200 "13" --var wght=1,X010=0.7,X040=0.5
+gen cff2-private-blends $af/cff2_long_private_blends.otf 0 gids:0-2 "13 26" --var wght=800
+gen cff2-blend-groups $af/cff2-private-blend-groups.otf 0 gids:0-1 "13 26" --var wght=0.6
+gen cff2-rounding $af/cff2-rounding.otf 0 gids:0-24 "11 17" --var wght=555,slnt=-6
+gen cff2-noto-cjk-vf $t/shape/data/in-house/fonts/NotoSansCJK-VF.abc.otf 0 gids:0-3 "13 26" --var wght=500

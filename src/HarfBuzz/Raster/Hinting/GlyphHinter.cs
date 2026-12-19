@@ -51,7 +51,7 @@ public sealed class GlyphHinter
     {
         public readonly TtOutlines? Glyf = face.OutlineFormat == OutlineFormat.TrueType ? TtOutlines.TryCreate(face) : null;
 
-        public readonly CffOutlines? Cff = face.OutlineFormat == OutlineFormat.Cff && face.Variations.IsEmpty ? CffOutlines.TryCreate(face) : null;
+        public readonly CffOutlines? Cff = face.OutlineFormat == OutlineFormat.Cff ? CffOutlines.TryCreate(face) : null;
 
         /// <summary>
         /// The normalized coordinates of the face's variation settings as swash computes them, empty at the
@@ -133,24 +133,24 @@ public sealed class GlyphHinter
             int subfontIndex = cff.SubfontIndex(glyph.Value);
             if (entry.Enabled)
             {
-                return subfontIndex < entry.Subfonts.Count && _cffDrawer.Draw(cff, entry.Subfonts[subfontIndex], glyph.Value, true, output);
+                return subfontIndex < entry.Subfonts.Count && _cffDrawer.Draw(cff, entry.Subfonts[subfontIndex], glyph.Value, data.Coords, true, output);
             }
             // Unhinted, as skrifa's draw_unhinted: a subfont for this glyph only.
             try
             {
-                cff.SetupSubfont(_scratchSubfont, subfontIndex, ppem);
+                cff.SetupSubfont(_scratchSubfont, subfontIndex, ppem, data.Coords);
             }
             catch (Exception e) when (e is CffException or IndexOutOfRangeException or ArgumentOutOfRangeException)
             {
                 return false;
             }
-            return _cffDrawer.Draw(cff, _scratchSubfont, glyph.Value, false, output);
+            return _cffDrawer.Draw(cff, _scratchSubfont, glyph.Value, data.Coords, false, output);
         }
         return false;
     }
 
     /// <summary>skrifa's <c>HintingInstance::reconfigure</c> for CFF: one subfont per font DICT; any failure disables hinting.</summary>
-    private static bool ConfigureCff(Entry entry, CffOutlines cff, float? ppem)
+    private static bool ConfigureCff(Entry entry, CffOutlines cff, float? ppem, short[] coords)
     {
         int count = cff.SubfontCount;
         while (entry.Subfonts.Count < count)
@@ -161,7 +161,7 @@ public sealed class GlyphHinter
         {
             for (int i = 0; i < count; i++)
             {
-                cff.SetupSubfont(entry.Subfonts[i], i, ppem);
+                cff.SetupSubfont(entry.Subfonts[i], i, ppem, coords);
             }
         }
         catch (Exception e) when (e is CffException or IndexOutOfRangeException or ArgumentOutOfRangeException)
@@ -216,7 +216,7 @@ public sealed class GlyphHinter
             entry.Size = size;
             // skrifa: an instance whose fpgm or prep fails is not created, and one whose prep disables
             // hinting draws unhinted; swash then draws unhinted either way.
-            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size, coords) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null);
+            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size, coords) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null, coords);
         }
         return entry;
     }

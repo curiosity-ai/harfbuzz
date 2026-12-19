@@ -16,15 +16,44 @@ internal readonly struct CffIndex
     private readonly int _end;        // end of the table data the INDEX was read from
     public readonly int Count;
     private readonly int _offSize;
+    private readonly int _headerSize; // 3 (CFF: 16-bit count) or 5 (CFF2: 32-bit count)
     public readonly bool IsEmpty;
 
-    private CffIndex(int start, int end, int count, int offSize, bool isEmpty)
+    private CffIndex(int start, int end, int count, int offSize, bool isEmpty, int headerSize = 3)
     {
         _start = start;
         _end = end;
         Count = count;
         _offSize = offSize;
         IsEmpty = isEmpty;
+        _headerSize = headerSize;
+    }
+
+    /// <summary>read-fonts' <c>Index2::read</c> (CFF2): a 32-bit count, the offset size and the offsets must fit.</summary>
+    public static CffIndex Read2(ReadOnlySpan<byte> table, int start)
+    {
+        if (start < 0 || start + 5 > table.Length)
+        {
+            throw Error;
+        }
+        uint count = U32(table, start);
+        int offSize = table[start + 4];
+        long offsetsEnd = start + 5 + ((long)count + 1) * offSize;
+        if (offsetsEnd > table.Length || count > int.MaxValue - 1)
+        {
+            throw Error;
+        }
+        return new CffIndex(start, table.Length, (int)count, offSize, false, 5);
+    }
+
+    /// <summary>read-fonts' <c>Index::new</c> for CFF2: four zero bytes at the end of the data are an empty INDEX.</summary>
+    public static CffIndex New2(ReadOnlySpan<byte> table, int start)
+    {
+        if (start >= 0 && start <= table.Length && table.Length - start == 4 && U32(table, start) == 0)
+        {
+            return new CffIndex(start, table.Length, 0, 0, true, 5);
+        }
+        return Read2(table, start);
     }
 
     /// <summary>read-fonts' <c>Index1::read</c>: needs the count and offset size, and the offsets to fit.</summary>
@@ -56,7 +85,7 @@ internal readonly struct CffIndex
 
     public static CffIndex Empty => new(0, 0, 0, 0, true);
 
-    private int DataStart => _start + 3 + (Count + 1) * _offSize;
+    private int DataStart => _start + _headerSize + (Count + 1) * _offSize;
 
     /// <summary>The INDEX's size in bytes (2 for an empty one).</summary>
     public int SizeInBytes(ReadOnlySpan<byte> table) => Count == 0 ? 2 : 3 + (Count + 1) * _offSize + GetOffset(table, Count);
@@ -67,7 +96,7 @@ internal readonly struct CffIndex
         {
             throw Error;
         }
-        int at = _start + 3 + index * _offSize;
+        int at = _start + _headerSize + index * _offSize;
         int value = _offSize switch
         {
             1 => at + 1 <= table.Length ? table[at] : throw Error,
@@ -115,6 +144,9 @@ internal struct CffDictValues
     public bool HasCharset;
     public int CharsetOffset;
     public bool HasRos;
+    public int StoreIndex;
+    public bool HasVarStore;
+    public int VarStoreOffset;
 }
 
 internal struct FixedMatrix
@@ -181,7 +213,13 @@ internal ref struct CffDictParser
     }
 
     /// <summary>Parses a DICT into <paramref name="values"/>; throws on malformed data like read-fonts' entries iterator.</summary>
-    public static void Parse(ReadOnlySpan<byte> dict, ref CffDictValues values)
+    public static void Parse(ReadOnlySpan<byte> dict, ref CffDictValues values) => Parse(dict, ref values, null);
+
+    /// <summary>
+    /// Parses a DICT, applying <c>blend</c> and <c>vsindex</c> with <paramref name="blend"/> (a CFF2 Private DICT with
+    /// a variation store); without a blend state those operators fail.
+    /// </summary>
+    public static void Parse(ReadOnlySpan<byte> dict, ref CffDictValues values, CffBlendState? blend)
     {
         Span<int> stack = stackalloc int[MaxStack];
         Span<bool> isFixed = stackalloc bool[MaxStack];
@@ -229,7 +267,19 @@ internal ref struct CffDictParser
             if (op is 23 or 22)
             {
                 // Blend / VariationStoreIndex need a blend state (CFF2 only).
-                throw CffIndex.Error;
+                if (blend is null)
+                {
+                    throw CffIndex.Error;
+                }
+                if (op == 22)
+                {
+                    blend.SetStoreIndex((ushort)GetI32(stack, isFixed, 0));
+                }
+                else
+                {
+                    blend.ApplyBlend(stack, isFixed, ref top);
+                    continue;
+                }
             }
             if (op == 1209 && haveBcd)
             {
@@ -333,6 +383,13 @@ internal ref struct CffDictParser
                 values.HasSubrs = true;
                 values.SubrsOffset = GetI32(stack, isFixed, Pop(ref top));
                 break;
+            case 22:
+                values.StoreIndex = (ushort)GetI32(stack, isFixed, Pop(ref top));
+                break;
+            case 24:
+                values.HasVarStore = true;
+                values.VarStoreOffset = GetI32(stack, isFixed, Pop(ref top));
+                break;
             case 15:
                 values.HasCharset = true;
                 values.CharsetOffset = GetI32(stack, isFixed, Pop(ref top));
@@ -370,7 +427,7 @@ internal ref struct CffDictParser
                 // Entries the scaler ignores; read-fonts still checks their integer operands.
                 switch (op)
                 {
-                    case 0 or 1 or 2 or 3 or 4 or 16 or 24 or 13 or 1200 or 1201 or 1205 or 1206 or 1220 or 1221 or 1222
+                    case 0 or 1 or 2 or 3 or 4 or 16 or 13 or 1200 or 1201 or 1205 or 1206 or 1220 or 1221 or 1222
                         or 1233 or 1234 or 1235 or 1238 or 1214 or 1219:
                         GetI32(stack, isFixed, Pop(ref top));
                         break;

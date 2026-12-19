@@ -44,6 +44,7 @@ result depend on earlier calls. Native timeouts are reported and not counted as 
 | shaping fuzz (seed 1) | 629/905 (1 native timeout) | 275 |
 | color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 899/905 | 6 |
 | variations (`VariableGlyphs`: gvar/CFF2/VARC outlines, advances, extents at named instance 1) | 904/905 | 1 |
+| vertical kerning (`VerticalKerningMatchesNative`: 2 736 shapes, TTB/BTT/LTR × feature sets, see Gaps) | 2 659/2 736 cases | 77 |
 | sanitize (`CorruptFontsMatchNative`: 10 274 corrupted variants of 235 corpus faces, see below) | 202/235 | 33 |
 
 Every remaining difference is a 15.0 → 15.2 change (triaged with `scripts/hbref.cc`,
@@ -310,7 +311,13 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       clips' outline loading and their segments spend one budget. `DrawBudgetTests` compare the spent
       budget with HarfBuzz 15.2 (draw funcs with `get_budget_remaining`) on every VARC, CFF2 and gvar test
       font at the default and two other coordinates: all equal
-- [ ] Vertical kerning
+- [x] Vertical kerning, as HarfBuzz does it: only `vert` is on by default in vertical text, `vkrn` (when
+      the client asks) is the kerning feature there, GPOS applies it, and without it in GPOS the legacy
+      kern table's vertical (and cross-stream) subtables apply; kerx/kern AAT subtables follow their
+      coverage bits. Already matched HarfBuzz 15.2; now covered by `VerticalKerningTests` (built fonts with
+      GPOS kern/vkrn, kern tables with horizontal, vertical and cross-stream subtables, and the corpus fonts
+      with vertical kerning: 2 736 cases equal to 15.2, pinned 15.2 outputs; 77 differ from 15.0, which did
+      not apply the kern table in vertical text and had the cross-stream kern bugs 15.2 fixed)
 - [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
       transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);
       the test now warms up three rounds before measuring

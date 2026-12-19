@@ -202,6 +202,136 @@ internal static unsafe partial class OracleNative
     [LibraryImport(Lib)]
     public static partial int hb_color_line_get_extend(nint colorLine);
 
+    [LibraryImport(Lib)]
+    public static partial nint hb_buffer_create();
+
+    [LibraryImport(Lib)]
+    public static partial void hb_buffer_destroy(nint buffer);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_buffer_add_codepoints(nint buffer, uint* text, int length, uint offset, int itemLength);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_buffer_set_direction(nint buffer, int direction);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_buffer_set_flags(nint buffer, uint flags);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_buffer_guess_segment_properties(nint buffer);
+
+    [LibraryImport(Lib)]
+    public static partial NativeGlyphInfo* hb_buffer_get_glyph_infos(nint buffer, uint* length);
+
+    [LibraryImport(Lib)]
+    public static partial NativeGlyphPosition* hb_buffer_get_glyph_positions(nint buffer, uint* length);
+
+    /// <summary><c>hb_glyph_info_t</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativeGlyphInfo
+    {
+        public uint Codepoint;
+        public uint Mask;
+        public uint Cluster;
+        public uint Var1;
+        public uint Var2;
+    }
+
+    /// <summary><c>hb_glyph_position_t</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativeGlyphPosition
+    {
+        public int XAdvance;
+        public int YAdvance;
+        public int XOffset;
+        public int YOffset;
+        public uint Var;
+    }
+
+    [LibraryImport(Lib)]
+    public static partial int hb_feature_from_string(byte* str, int length, NativeFeature* feature);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_shape(nint font, nint buffer, NativeFeature* features, uint count);
+
+    /// <summary><c>hb_feature_t</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativeFeature
+    {
+        public uint Tag;
+        public uint Value;
+        public uint Start;
+        public uint End;
+    }
+
+    /// <summary>Shapes <paramref name="codepoints"/> with <c>hb_shape</c> into hb-shape-like text.</summary>
+    public static string Shape(byte[] data, uint[] codepoints, Direction direction, string[] features)
+    {
+        nint blob;
+        fixed (byte* p = data)
+        {
+            // SAFETY: mode 0 (HB_MEMORY_MODE_DUPLICATE) copies the bytes before the call returns.
+            blob = hb_blob_create(p, (uint)data.Length, 0, 0, 0);
+        }
+        nint face = hb_face_create(blob, 0);
+        nint font = hb_font_create(face);
+        nint buffer = hb_buffer_create();
+        try
+        {
+            fixed (uint* c = codepoints)
+            {
+                // SAFETY: the array is pinned for the call.
+                hb_buffer_add_codepoints(buffer, c, codepoints.Length, 0, codepoints.Length);
+            }
+            hb_buffer_set_direction(buffer, direction switch
+            {
+                Direction.LeftToRight => 4,
+                Direction.RightToLeft => 5,
+                Direction.TopToBottom => 6,
+                Direction.BottomToTop => 7,
+                Direction.Invalid => 0,
+            });
+            hb_buffer_set_flags(buffer, (uint)ManagedFont.ShapeFlags);
+            hb_buffer_guess_segment_properties(buffer);
+            var parsed = new NativeFeature[features.Length];
+            for (int i = 0; i < features.Length; i++)
+            {
+                byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(features[i]);
+                fixed (byte* u = utf8)
+                fixed (NativeFeature* f = &parsed[i])
+                {
+                    // SAFETY: both are pinned for the call.
+                    hb_feature_from_string(u, utf8.Length, f);
+                }
+            }
+            fixed (NativeFeature* f = parsed)
+            {
+                // SAFETY: the features are pinned for the call.
+                hb_shape(font, buffer, f, (uint)parsed.Length);
+            }
+            uint n;
+            var info = hb_buffer_get_glyph_infos(buffer, &n);
+            var pos = hb_buffer_get_glyph_positions(buffer, &n);
+            var parts = new List<string>();
+            for (int i = 0; i < n; i++)
+            {
+                // SAFETY: HarfBuzz returns n infos and n positions.
+                parts.Add(Format(info[i].Codepoint, info[i].Cluster, pos[i].XAdvance, pos[i].YAdvance, pos[i].XOffset, pos[i].YOffset, info[i].Mask & (uint)GlyphFlags.Defined));
+            }
+            return "[" + string.Join('|', parts) + "]";
+        }
+        finally
+        {
+            hb_buffer_destroy(buffer);
+            hb_font_destroy(font);
+            hb_face_destroy(face);
+            hb_blob_destroy(blob);
+        }
+    }
+
+    public static string Format(uint glyph, uint cluster, int xAdvance, int yAdvance, int xOffset, int yOffset, uint flags) =>
+        $"{glyph}={cluster}@{xOffset},{yOffset}+{xAdvance},{yAdvance}#{flags:X}";
+
     /// <summary><c>hb_ot_var_axis_info_t</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct AxisInfo

@@ -32,8 +32,32 @@ public static class ShapeTestFiles
         }
     }
 
-    public static IEnumerable<string> SuiteFiles(string suite) =>
-        Directory.EnumerateFiles(Path.Combine(ReferenceRoot, suite, "tests"), "*.tests").Order(StringComparer.Ordinal);
+    /// <summary>The files a suite's meson.build enables (lists named <c>disabled_*</c> are left out).</summary>
+    public static IEnumerable<string> SuiteFiles(string suite)
+    {
+        string dir = Path.Combine(ReferenceRoot, suite);
+        string meson = File.ReadAllText(Path.Combine(dir, "meson.build"));
+        var enabled = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(meson, @"(\w+)\s*=\s*\[(.*?)\]", System.Text.RegularExpressions.RegexOptions.Singleline))
+        {
+            if (m.Groups[1].Value.StartsWith("disabled", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            foreach (System.Text.RegularExpressions.Match f in System.Text.RegularExpressions.Regex.Matches(m.Groups[2].Value, @"'([^']+\.tests)'"))
+            {
+                enabled.Add(f.Groups[1].Value);
+            }
+        }
+        foreach (string name in enabled)
+        {
+            string file = Path.Combine(dir, "tests", name);
+            if (File.Exists(file))
+            {
+                yield return file;
+            }
+        }
+    }
 
     /// <summary>Parses a file; disabled (#) lines and unsupported backends are skipped and counted.</summary>
     public static List<ShapeTestCase> Parse(string file, ref int skipped)

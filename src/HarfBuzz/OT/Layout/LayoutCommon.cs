@@ -365,9 +365,14 @@ internal sealed class GsubGpos
     private readonly LookupInfo?[] _lookups;
 
     public GsubGpos(Face face, bool gsub)
+        : this(face.ReferenceTable(new Tag(gsub ? OtTags.Gsub : OtTags.Gpos)), gsub)
+    {
+    }
+
+    /// <summary>A GSUB/GPOS table over raw bytes (also used for synthesized fallback lookups).</summary>
+    public GsubGpos(ReadOnlyMemory<byte> table, bool gsub)
     {
         IsGsub = gsub;
-        ReadOnlyMemory<byte> table = face.ReferenceTable(new Tag(gsub ? OtTags.Gsub : OtTags.Gpos));
         ReadOnlySpan<byte> t = table.Span;
         if (R.U16(t, 0) != 1 || t.Length < 10)
         {

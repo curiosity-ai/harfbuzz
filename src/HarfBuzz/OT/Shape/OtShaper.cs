@@ -161,13 +161,13 @@ internal static class Shapers
 {
     public static readonly OtShaper Default = new DefaultShaper();
     public static readonly OtShaper Dumber = new DumberShaper();
-    public static OtShaper Arabic { get; set; } = Default;
+    public static readonly OtShaper Arabic = new ArabicShaper();
     public static OtShaper Thai { get; set; } = Default;
     public static OtShaper Hangul { get; set; } = Default;
     public static OtShaper Hebrew { get; set; } = Default;
-    public static OtShaper Indic { get; set; } = Default;
+    public static readonly OtShaper Indic = new IndicShaper();
     public static OtShaper Khmer { get; set; } = Default;
     public static OtShaper Myanmar { get; set; } = Default;
     public static OtShaper MyanmarZawgyi { get; set; } = Default;
-    public static OtShaper Use { get; set; } = Default;
+    public static readonly OtShaper Use = new UseShaper();
 }

@@ -400,6 +400,8 @@ internal sealed class CmapAccelerator
     {
         Normal,
         Symbol,
+        SymbolSimpArabic,
+        SymbolTradArabic,
         MacRoman,
         Ascii,
     }
@@ -423,7 +425,14 @@ internal sealed class CmapAccelerator
         Mode mode = Mode.Normal;
         if ((st = FindSubtable(t, n, 3, 0)) >= 0)
         {
-            mode = Mode.Symbol;
+            // OS2::get_font_page: only symbol fonts look at the font page.
+            mode = fontPage switch
+            {
+                0 => Mode.Symbol,
+                0xB200 => Mode.SymbolSimpArabic,
+                0xB300 => Mode.SymbolTradArabic,
+                _ => Mode.Normal,
+            };
         }
         else if ((st = FindSubtable(t, n, 3, 10)) >= 0 || (st = FindSubtable(t, n, 0, 6)) >= 0 || (st = FindSubtable(t, n, 0, 4)) >= 0
             || (st = FindSubtable(t, n, 3, 1)) >= 0 || (st = FindSubtable(t, n, 0, 3)) >= 0 || (st = FindSubtable(t, n, 0, 2)) >= 0 || (st = FindSubtable(t, n, 0, 1)) >= 0 || (st = FindSubtable(t, n, 0, 0)) >= 0)
@@ -437,8 +446,6 @@ internal sealed class CmapAccelerator
         {
             mode = Mode.Ascii;
         }
-        // Arabic PUA font pages (FONT_PAGE_SIMP/TRAD_ARABIC) are not mapped yet; they use the plain symbol path.
-        _ = fontPage;
         _subtable = st;
         _mode = mode;
         if (st >= 0)
@@ -499,6 +506,15 @@ internal sealed class CmapAccelerator
                     return true;
                 }
                 return unicode <= 0xFF && Lookup(t, 0xF000 + unicode, out glyph);
+            case Mode.SymbolSimpArabic or Mode.SymbolTradArabic:
+            {
+                if (Lookup(t, unicode, out glyph))
+                {
+                    return true;
+                }
+                uint c = _mode == Mode.SymbolSimpArabic ? ArabicPua.SimpMap(unicode) : ArabicPua.TradMap(unicode);
+                return c != 0 && Lookup(t, c, out glyph);
+            }
             case Mode.Ascii:
                 return unicode < 0x80 && Lookup(t, unicode, out glyph);
             case Mode.MacRoman:

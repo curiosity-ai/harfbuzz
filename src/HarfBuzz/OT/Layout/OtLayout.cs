@@ -313,6 +313,9 @@ internal static class OtLayout
         return ret;
     }
 
+    /// <summary><c>hb_ot_layout_substitute_lookup</c>.</summary>
+    public static void SubstituteLookup(ApplyContext c, LookupInfo l) => ApplyString(c, l, alwaysInplace: false);
+
     /// <summary><c>hb_ot_map_t::apply</c> for GSUB (0) or GPOS (1).</summary>
     public static void Apply(Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer)
     {

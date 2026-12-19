@@ -13,7 +13,69 @@ public enum ShaperKind : byte
     Fallback,
 }
 
-internal readonly record struct ShapePlanKey(Direction Direction, Script Script, Language Language, string Features, uint Var0, uint Var1);
+internal readonly record struct ShapePlanKey(Direction Direction, Script Script, Language Language, PlanFeatures Features, uint Var0, uint Var1);
+
+/// <summary>
+/// The user features of a shape-plan key, with start/end normalized like <c>hb_shape_plan_key_t::init</c>.
+/// Lookups use a reusable per-thread instance, so finding a cached plan does not allocate; the cache
+/// stores a copy.
+/// </summary>
+internal sealed class PlanFeatures : IEquatable<PlanFeatures>
+{
+    public static readonly PlanFeatures None = new([], 0, 0);
+
+    [ThreadStatic]
+    private static PlanFeatures? t_probe;
+
+    private readonly record struct Item(uint Tag, uint Value, bool Start, bool End);
+
+    private Item[] _items;
+    private int _count;
+    private int _hash;
+
+    private PlanFeatures(Item[] items, int count, int hash)
+    {
+        _items = items;
+        _count = count;
+        _hash = hash;
+    }
+
+    /// <summary>This thread's probe holding <paramref name="features"/>; valid until the next call on the thread.</summary>
+    public static PlanFeatures Probe(ReadOnlySpan<Feature> features)
+    {
+        if (features.IsEmpty)
+        {
+            return None;
+        }
+        PlanFeatures p = t_probe ??= new PlanFeatures(new Item[8], 0, 0);
+        if (p._items.Length < features.Length)
+        {
+            p._items = new Item[Math.Max(features.Length, p._items.Length * 2)];
+        }
+        var hash = default(HashCode);
+        for (int i = 0; i < features.Length; i++)
+        {
+            Feature f = features[i];
+            var item = new Item(f.Tag.Value, f.Value, f.Start != Feature.GlobalStart, f.End != Feature.GlobalEnd);
+            p._items[i] = item;
+            hash.Add(item);
+        }
+        p._count = features.Length;
+        p._hash = hash.ToHashCode();
+        return p;
+    }
+
+    /// <summary>A copy to store in the cache (the probe is reused).</summary>
+    public PlanFeatures Copy() => _count == 0 ? None : new PlanFeatures(_items.AsSpan(0, _count).ToArray(), _count, _hash);
+
+    public bool Equals(PlanFeatures? other) =>
+        other is not null && other._count == _count && other._hash == _hash &&
+        _items.AsSpan(0, _count).SequenceEqual(other._items.AsSpan(0, other._count));
+
+    public override bool Equals(object? obj) => Equals(obj as PlanFeatures);
+
+    public override int GetHashCode() => _hash;
+}
 
 /// <summary>Entry points of <c>hb_shape</c> / <c>hb_shape_full</c>.</summary>
 public static class Shaper
@@ -75,34 +137,17 @@ public static class Shaper
         return ret;
     }
 
-    private static string FeatureKey(ReadOnlySpan<Feature> features)
-    {
-        if (features.IsEmpty)
-        {
-            return "";
-        }
-        var sb = new System.Text.StringBuilder();
-        foreach (Feature f in features)
-        {
-            // Start/end are normalized like hb_shape_plan_key_t::init does.
-            uint start = f.Start == Feature.GlobalStart ? 0u : 1u;
-            uint end = f.End == Feature.GlobalEnd ? 0u : 2u;
-            sb.Append(f.Tag.Value).Append(':').Append(f.Value).Append(':').Append(start).Append(':').Append(end).Append(';');
-        }
-        return sb.ToString();
-    }
-
     private static bool ShapeOt(Font font, Buffer buffer, ReadOnlySpan<Feature> features)
     {
         Face face = font.Face;
         ReadOnlySpan<int> coords = font.HasNonzeroCoords ? font.Coords : default;
         uint var0 = face.Ot.Gsub.FindVariationsIndex(coords, face.Ot.Gdef);
         uint var1 = face.Ot.Gpos.FindVariationsIndex(coords, face.Ot.Gdef);
-        var key = new ShapePlanKey(buffer.Direction, buffer.Script, buffer.Language, FeatureKey(features), var0, var1);
+        var key = new ShapePlanKey(buffer.Direction, buffer.Script, buffer.Language, PlanFeatures.Probe(features), var0, var1);
         if (!face.ShapePlans.TryGetValue(key, out ShapePlan? plan))
         {
             plan = ShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1]);
-            face.ShapePlans.TryAdd(key, plan);
+            face.ShapePlans.TryAdd(key with { Features = key.Features.Copy() }, plan);
         }
         OtShape.Shape(plan, font, buffer, features);
         return true;

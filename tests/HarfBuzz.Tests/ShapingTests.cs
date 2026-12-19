@@ -200,4 +200,33 @@ public sealed class ShapingTests
         }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
+
+    [Fact]
+    public void SteadyStateShapingWithUserFeaturesDoesNotAllocate()
+    {
+        var debuggable = (System.Diagnostics.DebuggableAttribute?)Attribute.GetCustomAttribute(
+            typeof(Shaper).Assembly, typeof(System.Diagnostics.DebuggableAttribute));
+        if (debuggable?.IsJITOptimizerDisabled == true)
+        {
+            Assert.Skip("Allocation-free shaping is only guaranteed for optimized builds; run with -c Release.");
+        }
+        var font = new Font(new Face(File.ReadAllBytes(TestFonts.PathOf("lilex/Lilex-Regular.ttf"))));
+        var buffer = new Buffer();
+        Feature[] features = [Feature.Parse("-liga"), Feature.Parse("ss01"), Feature.Parse("calt[2:5]")];
+        void Shape()
+        {
+            buffer.ClearContents();
+            buffer.AddUtf16("fn main() { let x => y != z; }");
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer, features);
+        }
+        Shape();
+        Shape();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 3; i++)
+        {
+            Shape();
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
 }

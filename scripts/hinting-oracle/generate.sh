@@ -74,3 +74,9 @@ gen cff2-private-blends $af/cff2_long_private_blends.otf 0 gids:0-2 "13 26" --va
 gen cff2-blend-groups $af/cff2-private-blend-groups.otf 0 gids:0-1 "13 26" --var wght=0.6
 gen cff2-rounding $af/cff2-rounding.otf 0 gids:0-24 "11 17" --var wght=555,slnt=-6
 gen cff2-noto-cjk-vf $t/shape/data/in-house/fonts/NotoSansCJK-VF.abc.otf 0 gids:0-3 "13 26" --var wght=500
+
+# COLRv0 glyphs as GPUI draws emoji (Render with Source::ColorOutline(0) and hint(true)): hinted layers,
+# swash's image placement and blit. Fonts with TrueType instructions (the interpreter path).
+gen colr-twemoji $af/TwemojiMozilla.subset.ttf 0 gids:0-6 "13 19.5 32" --color --color-image 0,0
+gen colr-chromacheck $af/chromacheck-colr.ttf 0 gids:0-1 "16 26" --color --color-image 0,0
+gen colr-bungee $t/subset/data/fonts/BungeeColor-Regular.ttf 0 "$latin" "13 19.5" --color --color-image 0,0

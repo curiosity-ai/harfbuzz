@@ -18,7 +18,7 @@ public interface IPaintImageDecoder
 /// to <c>pixelSize</c> pixels per em and shifted by a subpixel offset, as in
 /// <see cref="GlyphRasterizer"/>. Not thread-safe; use <see cref="Shared"/> for a per-thread instance.
 /// </summary>
-public sealed class ColorGlyphRasterizer : IDisposable
+public sealed partial class ColorGlyphRasterizer : IDisposable
 {
     [ThreadStatic]
     private static ColorGlyphRasterizer? t_shared;

@@ -42,6 +42,7 @@ public sealed class HintingOracleTests
         FontFace? face = null, baseFace = null;
         float size = 0;
         var hinter = new GlyphHinter();
+        using var colorRasterizer = new HarfBuzz.Raster.ColorGlyphRasterizer();
         var actual = new StringBuilder();
         int glyphs = 0, mismatches = 0;
         var report = new StringBuilder();
@@ -75,6 +76,48 @@ public sealed class HintingOracleTests
                 case "size":
                     size = float.Parse(fields[1], CultureInfo.InvariantCulture);
                     break;
+                case "c":
+                    {
+                        // COLRv0 layers as swash's scale_color_outline gives them with hint(true): every point must match.
+                        Assert.NotNull(face);
+                        glyphs++;
+                        actual.Clear();
+                        actual.Append("c ").Append(fields[1]);
+                        var layers = HarfBuzz.Raster.ColorGlyphRasterizer.V0Layers(face, new GlyphId(ushort.Parse(fields[1], CultureInfo.InvariantCulture)));
+                        bool ok = layers is not null;
+                        foreach (var (layerGlyph, colorIndex) in layers ?? [])
+                        {
+                            actual.Append(" l ").Append(colorIndex);
+                            if (!hinter.TryGetOutline(face, new GlyphId(layerGlyph), size, out HintedOutline layerOutline))
+                            {
+                                ok = false;
+                                break;
+                            }
+                            Format(layerOutline, actual);
+                        }
+                        if (!ok)
+                        {
+                            actual.Clear().Append("c ").Append(fields[1]).Append(" none");
+                        }
+                        if (!SameOutline(line, actual.ToString()) && mismatches++ < 5)
+                        {
+                            report.Append($"size {size} color glyph {fields[1]}:\n  swash: {Truncate(line)}\n  ours:  {Truncate(actual.ToString())}\n");
+                        }
+                    }
+                    break;
+                case "ci":
+                    {
+                        // The color image swash's Source::ColorOutline renders with hint(true): the placement must match;
+                        // pixels within the difference between our coverage rasterizer and zeno's.
+                        Assert.NotNull(face);
+                        glyphs++;
+                        string ours = ColorImage(colorRasterizer, face, ushort.Parse(fields[1], CultureInfo.InvariantCulture), size);
+                        if (!SameImage(line, ours) && mismatches++ < 5)
+                        {
+                            report.Append($"size {size} color glyph {fields[1]}:\n  swash: {Truncate(line)}\n  ours:  {Truncate(ours)}\n");
+                        }
+                    }
+                    break;
                 case "g":
                     Assert.NotNull(face);
                     glyphs++;
@@ -97,7 +140,72 @@ public sealed class HintingOracleTests
             }
         }
         Assert.True(glyphs > 0);
-        Assert.True(mismatches == 0, $"{mismatches} of {glyphs} outlines differ from swash:\n{report}");
+        Assert.True(mismatches == 0, $"{mismatches} of {glyphs} outlines or images differ from swash:\n{report}");
+    }
+
+    /// <summary>Formats our hinted color image like the oracle's <c>ci</c> lines (swash's gray 128 foreground, RGBA).</summary>
+    private static string ColorImage(HarfBuzz.Raster.ColorGlyphRasterizer rasterizer, FontFace face, ushort glyph, float size)
+    {
+        var id = new GlyphId(glyph);
+        var bounds = rasterizer.GetRasterBounds(face, id, size, System.Numerics.Vector2.Zero, GlyphHinting.Smooth);
+        var sb = new StringBuilder("ci ").Append(glyph);
+        if (bounds.IsEmpty)
+        {
+            return sb.Append(" none").ToString();
+        }
+        byte[] bgra = new byte[bounds.Width * bounds.Height * 4];
+        if (!rasterizer.Rasterize(face, id, size, System.Numerics.Vector2.Zero, GlyphHinting.Smooth, bounds, bgra, bounds.Width * 4, 0, Color.FromRgba(128, 128, 128, 255)))
+        {
+            return sb.Append(" none").ToString();
+        }
+        sb.Append(CultureInfo.InvariantCulture, $" {bounds.X} {-bounds.Y} {bounds.Width} {bounds.Height} ");
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"{bgra[i + 2]:x2}{bgra[i + 1]:x2}{bgra[i]:x2}{bgra[i + 3]:x2}");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Maximum per-channel difference between our coverage masks and zeno's (antialiasing, not hinting).</summary>
+    private const int CoverageTolerance = 16;
+
+    private static bool SameImage(string expected, string actual)
+    {
+        if (expected == actual)
+        {
+            return true;
+        }
+        // swash's empty image (layers without points) draws nothing in GPUI, as empty bounds do.
+        if (actual.EndsWith(" none", StringComparison.Ordinal) && expected.EndsWith(" 0 0 0 0 ", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        string[] e = expected.Split(' '), a = actual.Split(' ');
+        if (e.Length != a.Length || e.Length < 3)
+        {
+            return false;
+        }
+        for (int i = 0; i < e.Length - 1; i++)
+        {
+            if (e[i] != a[i])
+            {
+                return false;
+            }
+        }
+        string eh = e[^1], ah = a[^1];
+        if (eh.Length != ah.Length)
+        {
+            return false;
+        }
+        for (int i = 0; i < eh.Length; i += 2)
+        {
+            int x = Convert.ToInt32(eh.Substring(i, 2), 16), y = Convert.ToInt32(ah.Substring(i, 2), 16);
+            if (Math.Abs(x - y) > CoverageTolerance)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Variation ParseVariation(string setting)

@@ -1,8 +1,9 @@
 // Prints swash's hinted outlines (as GPUI's render_glyph_image gets them) and, optionally, Alpha masks.
 // usage: hint-oracle <font> <face-index> <ppem> <gids: a,b,c or a-b, or text:abc> [--coords c1,c2,...] [--var tag=v,...]
-//        [--mask ox,oy] [--unhinted] [--color]
+//        [--mask ox,oy] [--unhinted] [--color] [--color-image ox,oy]
 // --var normalizes design-space values like GPUI (font.variations().normalized_coords); --color prints COLRv0
-// layers as swash's Source::ColorOutline scales them (`c <gid>` then `l <color index or -1>` and the verbs per layer).
+// layers as swash's Source::ColorOutline scales them (`c <gid>` then `l <color index or -1>` and the verbs per layer);
+// --color-image renders Source::ColorOutline(0) as GPUI's emoji path does (`ci <gid> left top width height <RGBA hex>`).
 use swash::scale::{outline::Outline, Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Format, Vector, Verb};
 use swash::{FontRef, Setting, Tag};
@@ -30,6 +31,7 @@ fn main() {
     let mut mask: Option<(f32, f32)> = None;
     let mut hint = true;
     let mut color = false;
+    let mut color_image: Option<(f32, f32)> = None;
     let mut i = 5;
     while i < args.len() {
         match args[i].as_str() {
@@ -37,6 +39,7 @@ fn main() {
             "--mask" => { let (x, y) = args[i + 1].split_once(',').unwrap(); mask = Some((x.parse().unwrap(), y.parse().unwrap())); i += 2; }
             "--unhinted" => { hint = false; i += 1; }
             "--color" => { color = true; i += 1; }
+            "--color-image" => { let (x, y) = args[i + 1].split_once(',').unwrap(); color_image = Some((x.parse().unwrap(), y.parse().unwrap())); i += 2; }
             "--var" => {
                 let settings: Vec<Setting<f32>> = args[i + 1].split(',').map(|kv| {
                     let (k, v) = kv.split_once('=').unwrap();
@@ -72,15 +75,29 @@ fn main() {
         if color {
             if !scaler.scale_color_outline_into(gid, &mut outline) {
                 println!("c {gid} none");
-                continue;
+            } else {
+                let mut s = format!("c {gid}");
+                for li in 0..outline.len() {
+                    let layer = outline.get(li).unwrap();
+                    s.push_str(&format!(" l {}", layer.color_index().map(|c| c as i32).unwrap_or(-1)));
+                    path(&mut s, layer.verbs(), layer.points());
+                }
+                println!("{s}");
             }
-            let mut s = format!("c {gid}");
-            for li in 0..outline.len() {
-                let layer = outline.get(li).unwrap();
-                s.push_str(&format!(" l {}", layer.color_index().map(|c| c as i32).unwrap_or(-1)));
-                path(&mut s, layer.verbs(), layer.points());
+            if color_image.is_none() { continue; }
+        }
+        if let Some((ox, oy)) = color_image {
+            let image = Render::new(&[Source::ColorOutline(0)])
+                .offset(Vector::new(ox, oy))
+                .render(&mut scaler, gid);
+            match image {
+                Some(image) => {
+                    let p = image.placement;
+                    let hex: String = image.data.iter().map(|b| format!("{b:02x}")).collect();
+                    println!("ci {gid} {} {} {} {} {hex}", p.left, p.top, p.width, p.height);
+                }
+                None => println!("ci {gid} none"),
             }
-            println!("{s}");
             continue;
         }
         if !scaler.scale_outline_into(gid, &mut outline) {

@@ -93,7 +93,9 @@ kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collecti
 - [x] Fallback mark positioning/spacing, zero-width marks, legacy `kern` (formats 0/2/3)
 - [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store
 - [x] `TextShaper`/`FontFace` convenience front end used by GPUI, now over the full port
-      (the earlier simplified engine under `Layout/` is gone)
+      (the earlier simplified engine under `Layout/` is gone); `TextShaper.Shape(text, itemOffset,
+      itemLength, ...)` shapes an item with the surrounding text as pre/post context
+      (`hb_buffer_add_utf16`), so Arabic joining survives font changes inside a word
 - [x] Differential tests against HarfBuzzSharp (cmap, metrics, outlines, seeded shaping fuzz
       with minimal reproducers) and managed-vs-native benchmarks
 - [x] `Buffer.MessageFunc` (`hb_buffer_set_message_func`) lookup tracing, used with

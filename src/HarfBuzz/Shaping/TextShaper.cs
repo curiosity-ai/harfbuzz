@@ -44,12 +44,22 @@ public sealed class TextShaper : IDisposable
 
     /// <summary>Shapes one run with an explicit direction, script and language (any may be left invalid to guess).</summary>
     public ReadOnlySpan<ShapedGlyph> Shape(ReadOnlySpan<char> text, FontFace face, float fontSize, Direction direction, Script script,
-        Language language, ReadOnlySpan<FontFeature> features = default)
+        Language language, ReadOnlySpan<FontFeature> features = default) =>
+        Shape(text, 0, text.Length, face, fontSize, direction, script, language, features);
+
+    /// <summary>
+    /// Shapes the item [<paramref name="itemOffset"/>, <paramref name="itemOffset"/> + <paramref name="itemLength"/>)
+    /// of <paramref name="text"/>; the text around it is the pre/post context (as with
+    /// <c>hb_buffer_add_utf16</c>), so Arabic joining and other contextual shaping see across item
+    /// boundaries such as font changes. Clusters are UTF-16 indices into <paramref name="text"/>.
+    /// </summary>
+    public ReadOnlySpan<ShapedGlyph> Shape(ReadOnlySpan<char> text, int itemOffset, int itemLength, FontFace face, float fontSize, Direction direction,
+        Script script, Language language, ReadOnlySpan<FontFeature> features = default)
     {
         ArgumentNullException.ThrowIfNull(face);
         Buffer buffer = _buffer;
         buffer.ClearContents();
-        buffer.AddUtf16(text);
+        buffer.AddUtf16(text, itemOffset, itemLength);
         buffer.Direction = direction;
         buffer.Script = script;
         buffer.Language = language;

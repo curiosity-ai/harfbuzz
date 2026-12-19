@@ -115,6 +115,24 @@ public sealed class ShapingTests
     }
 
     [Fact]
+    public void ItemContextKeepsArabicJoiningAcrossItems()
+    {
+        var arabic = TestFonts.TryLoadSystem("/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf");
+        Assert.SkipWhen(arabic is null, "Noto Sans Arabic is not installed.");
+        const string word = "\u0633\u0644\u0627\u0645";
+        var whole = TextShaper.Shared.Shape(word, arabic, 20, Direction.RightToLeft, Script.Arabic, Language.Invalid).ToArray();
+        // Seen alone, with the rest of the word as post-context: still the initial form.
+        var first = TextShaper.Shared.Shape(word, 0, 1, arabic, 20, Direction.RightToLeft, Script.Arabic, Language.Invalid).ToArray();
+        Assert.Equal(whole[^1].Glyph, Assert.Single(first).Glyph);
+        Assert.NotEqual(TextShaper.Shared.Shape(word.AsSpan(0, 1), arabic, 20, Direction.RightToLeft, Script.Arabic, Language.Invalid)[0].Glyph,
+            first[0].Glyph);
+        // The rest, with seen as pre-context: lam-alef joins to the right; clusters index the whole text.
+        var rest = TextShaper.Shared.Shape(word, 1, 3, arabic, 20, Direction.RightToLeft, Script.Arabic, Language.Invalid).ToArray();
+        Assert.Equal(whole[..^1].Select(g => g.Glyph), rest.Select(g => g.Glyph));
+        Assert.Equal(whole[..^1].Select(g => g.Cluster), rest.Select(g => g.Cluster));
+    }
+
+    [Fact]
     public void SystemFontWithEmojiAndMarks()
     {
         var dejavu = TestFonts.TryLoadSystem("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");

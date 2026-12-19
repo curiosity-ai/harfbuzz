@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="HarfBuzz.Tests" />
+    <InternalsVisibleTo Include="HbShape" />
     <None Include="../../COPYING" Pack="true" PackagePath="/" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>

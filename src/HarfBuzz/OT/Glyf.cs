@@ -25,7 +25,7 @@ internal static class Glyf
     {
         all.Clear();
         OtFace ot = font.Ot;
-        if (!ot.HasGlyf || gid >= ot.GlyphCount)
+        if (!ot.HasGlyf || gid >= ot.GlyfGlyphCount)
         {
             return false;
         }

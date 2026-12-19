@@ -464,7 +464,7 @@ internal sealed partial class ApplyContext
 
     public uint RandomNumber()
     {
-        Buffer.RandomState = (uint)((ulong)Buffer.RandomState * 48271 % 2147483647);
+        Buffer.RandomState = unchecked(Buffer.RandomState * 48271u) % 2147483647u;
         return Buffer.RandomState;
     }
 

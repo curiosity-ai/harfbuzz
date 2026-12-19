@@ -25,7 +25,7 @@ internal sealed class OtFace
     public readonly MetricsAccelerator Hmtx;
     public readonly MetricsAccelerator Vmtx;
     public readonly int GlyphCount;
-    private readonly int _glyf = -1, _glyfLength, _loca = -1, _locaLength;
+    private readonly int _glyf, _glyfLength, _loca, _locaLength;
     private readonly bool _longLoca;
     private readonly CffTable? _cff;
     private readonly int _cffOffset = -1, _cffLength;
@@ -42,14 +42,23 @@ internal sealed class OtFace
         Vmtx = new MetricsAccelerator(face, OtTags.Vmtx, OtTags.Vhea, horizontal: false);
         _post = new PostNames(face);
 
+        // glyf_accelerator_t: valid formats only; the beyond-64k GLYF/LOCA pair wins when both exist.
         ReadOnlySpan<byte> head = face.Table(OtTags.Head);
-        _longLoca = R.I16(head, 50) != 0;
-        if (face.Table(OtTags.Glyf).Length > 0 && face.Table(OtTags.Loca).Length > 0)
+        int indexToLocFormat = R.I16(head, 50), glyphDataFormat = R.I16(head, 52);
+        _longLoca = indexToLocFormat != 0;
+        if (indexToLocFormat is >= 0 and <= 1 && glyphDataFormat is >= 0 and <= 1)
         {
-            _glyf = face.TableOffset(OtTags.Glyf);
-            _glyfLength = face.Table(OtTags.Glyf).Length;
-            _loca = face.TableOffset(OtTags.Loca);
-            _locaLength = face.Table(OtTags.Loca).Length;
+            uint glyfTag = OtTags.Glyf, locaTag = OtTags.Loca;
+            if (face.Table(OtTags.T("GLYF")).Length > 0 && face.Table(OtTags.T("LOCA")).Length > 0)
+            {
+                glyfTag = OtTags.T("GLYF");
+                locaTag = OtTags.T("LOCA");
+            }
+            _glyfLength = face.Table(glyfTag).Length;
+            _glyf = _glyfLength > 0 ? face.TableOffset(glyfTag) : 0;
+            _locaLength = face.Table(locaTag).Length;
+            _loca = _locaLength > 0 ? face.TableOffset(locaTag) : 0;
+            GlyfGlyphCount = Math.Min(Math.Max(1, _locaLength / (_longLoca ? 4 : 2)) - 1, face.GlyphCount);
         }
         ReadOnlySpan<byte> cff = face.Table(OtTags.Cff);
         if (cff.Length > 0)
@@ -87,11 +96,14 @@ internal sealed class OtFace
         }
     }
 
-    public bool HasGlyf => _glyf >= 0;
+    /// <summary>glyf_accelerator_t::num_glyphs.</summary>
+    public readonly int GlyfGlyphCount;
+
+    public bool HasGlyf => GlyfGlyphCount != 0;
 
     public ReadOnlySpan<byte> GlyphData(uint glyph)
     {
-        if (_glyf < 0 || glyph >= GlyphCount)
+        if (glyph >= GlyfGlyphCount)
         {
             return default;
         }
@@ -127,7 +139,7 @@ internal sealed class OtFace
     public bool TryGetGlyfExtents(uint glyph, out int xBearing, out int yBearing, out int width, out int height)
     {
         xBearing = yBearing = width = height = 0;
-        if (_glyf < 0 || glyph >= GlyphCount)
+        if (glyph >= GlyfGlyphCount)
         {
             return false;
         }

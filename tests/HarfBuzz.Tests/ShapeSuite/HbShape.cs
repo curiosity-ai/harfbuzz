@@ -281,7 +281,7 @@ public static class HbShape
         bool glyphNames = true, positions = true, advances = true, clusters = true, extents = false, flags = false, singlePar = false;
         int clusterLevel = 0, faceIndex = 0, namedInstance = -1;
         uint invisible = 0, notFound = 0, notFoundVs = uint.MaxValue;
-        double sizeX = -1, sizeY = -1, ptem = 0, slant = 0, boldX = 0, boldY = 0;
+        double sizeX = double.NaN, sizeY = double.NaN, ptem = 0, slant = 0, boldX = 0, boldY = 0;
         int ppemX = 0, ppemY = 0;
         uint[]? before = null, after = null;
         for (int i = 0; i < args.Count; i++)
@@ -338,7 +338,7 @@ public static class HbShape
                     string v = V();
                     if (v == "upem")
                     {
-                        sizeX = sizeY = -1;
+                        sizeX = sizeY = double.NaN;
                     }
                     else
                     {
@@ -367,8 +367,8 @@ public static class HbShape
         var face = new Face(LoadFont(fontPath), faceIndex);
         var font = new Font(face);
         int upem = face.Upem;
-        int scaleX = sizeX < 0 ? upem : (int)sizeX;
-        int scaleY = sizeY < 0 ? upem : (int)sizeY;
+        int scaleX = double.IsNaN(sizeX) ? upem : (int)sizeX;
+        int scaleY = double.IsNaN(sizeY) ? upem : (int)sizeY;
         font.XPpem = (uint)ppemX;
         font.YPpem = (uint)ppemY;
         font.Ptem = (float)ptem;

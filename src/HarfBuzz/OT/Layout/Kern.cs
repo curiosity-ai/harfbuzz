@@ -126,12 +126,15 @@ internal static class Kern
                 int rightTable = st.Offset + R.U16(t, d + 4);
                 int l = ClassOf(t, leftTable, left);
                 int r = ClassOf(t, rightTable, right);
-                int v = st.Offset + l + r;
-                if (v < st.Offset || v + 2 > st.Offset + st.Length)
+                // Types::byteOffsetToIndex: (offset - arrayOffset) / 2, unsigned; out-of-range reads fail sanitize.
+                int arrayOffset = R.U16(t, d + 6);
+                uint index = unchecked((uint)(l + r - arrayOffset)) / 2;
+                long v = st.Offset + arrayOffset + ((long)index * 2);
+                if (v + 2 > t.Length)
                 {
                     return 0;
                 }
-                return R.I16(t, v);
+                return R.I16(t, (int)v);
             }
             case 3:
             {

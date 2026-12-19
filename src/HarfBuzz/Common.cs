@@ -503,8 +503,11 @@ internal struct SetDigest
 /// <summary>C math helpers with C semantics.</summary>
 internal static class HbMath
 {
-    /// <summary>C <c>roundf</c>: halfway cases round away from zero.</summary>
-    public static float RoundF(float v) => MathF.Round(v, MidpointRounding.AwayFromZero);
+    /// <summary>HarfBuzz's <c>roundf</c> (<c>_hb_roundf</c>, hb-algs.hh): <c>floor (x + .5)</c>, rounding towards +infinity.</summary>
+    public static float RoundF(float v) => (float)Math.Floor((double)v + 0.5);
+
+    /// <summary>The double overload of <c>_hb_roundf</c>.</summary>
+    public static double RoundF(double v) => Math.Floor(v + 0.5);
 
     /// <summary><c>hb_clamp_to&lt;hb_position_t&gt; (roundf (v))</c>.</summary>
     public static int RoundToPosition(float v)

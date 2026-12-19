@@ -19,6 +19,27 @@ if (args.Length >= 2 && args[0] == "--suite")
     }
     return 0;
 }
+if (args.Length >= 3 && args[0] == "--debug-coords")
+{
+    var dface = new HarfBuzz.Face(File.ReadAllBytes(args[1]));
+    var dfont = new HarfBuzz.Font(dface);
+    HarfBuzz.Variation.TryParse(args[2], out HarfBuzz.Variation v);
+    dfont.SetVariations([v]);
+    Console.WriteLine(string.Join(" ", dfont.Coords.ToArray()));
+    dfont.TryGetNominalGlyph(65, out uint g);
+    Console.WriteLine("adv " + dfont.GetGlyphHAdvance(g));
+    return 0;
+}
+if (args.Length >= 3 && args[0] == "--debug-glyph")
+{
+    var gface = new HarfBuzz.Face(File.ReadAllBytes(args[1]));
+    var gfont = new HarfBuzz.Font(gface);
+    uint gid = uint.Parse(args[2]);
+    bool ok = gfont.TryGetGlyphExtents(gid, out HarfBuzz.GlyphExtents ge);
+    gfont.TryGetGlyphVOrigin(gid, out int vx, out int vy);
+    Console.WriteLine($"extents {ok} {ge} vorigin {vx},{vy} h {gfont.GetHExtentsWithFallback()} hadv {gfont.GetGlyphHAdvance(gid)} vadv {gfont.GetGlyphVAdvance(gid)}");
+    return 0;
+}
 if (args.Length < 1)
 {
     Console.Error.WriteLine("usage: HbShape FONT --unicodes=LIST [options] | --suite in-house|aots|text-rendering-tests|all [filter] [-q]");

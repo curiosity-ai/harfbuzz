@@ -1299,9 +1299,12 @@ public sealed class Buffer
                 infos[i - 1].Mask |= mask;
             }
         }
-        for (int i = start; i < end && infos[i].Cluster != clusterLast; i++)
+        else
         {
-            infos[i].Mask |= mask;
+            for (int i = start; i < end && infos[i].Cluster != clusterLast; i++)
+            {
+                infos[i].Mask |= mask;
+            }
         }
     }
 

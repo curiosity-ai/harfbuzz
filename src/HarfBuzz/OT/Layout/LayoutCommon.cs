@@ -583,6 +583,186 @@ internal sealed class GsubGpos
         }
     }
 
+    /// <summary>
+    /// The <c>Array32Of&lt;LookupVariationRecord&gt;</c> of FeatureVariations 1.1 (after the
+    /// FeatureVariationRecords), or 0 (<c>FeatureVariations::get_lookup_variation_records</c>).
+    /// </summary>
+    private int LookupVariationRecords
+    {
+        get
+        {
+            if (FeatureVariations == 0)
+            {
+                return 0;
+            }
+            ReadOnlySpan<byte> t = Table;
+            int fv = FeatureVariations;
+            uint version = R.U32(t, fv);
+            if (version >> 16 != 1 || version < 0x00010001)
+            {
+                return 0;
+            }
+            long p = fv + 8 + ((long)R.U32(t, fv + 4) * 8);
+            return p + 4 <= t.Length ? (int)p : 0;
+        }
+    }
+
+    private int[]? _lookupConditions;
+
+    /// <summary>
+    /// The distinct non-null conditions of the lookup variation records (absolute offsets), in the
+    /// order <c>FeatureVariations::collect_lookup_conditions</c> visits them.
+    /// </summary>
+    private int[] LookupConditions
+    {
+        get
+        {
+            int[]? cached = Volatile.Read(ref _lookupConditions);
+            if (cached is not null)
+            {
+                return cached;
+            }
+            var result = new List<int>();
+            int lvr = LookupVariationRecords;
+            if (lvr != 0)
+            {
+                ReadOnlySpan<byte> t = Table;
+                int fv = FeatureVariations;
+                uint count = R.U32(t, lvr);
+                var visitedTables = new HashSet<uint>();
+                var visited = new HashSet<int>();
+                for (long i = 0; i < count && lvr + 4 + ((i + 1) * 6) <= t.Length; i++)
+                {
+                    uint offset = R.U32(t, lvr + 4 + (int)(i * 6) + 2);
+                    if (offset == 0 || !visitedTables.Add(offset))
+                    {
+                        continue;
+                    }
+                    int flt = FeatureLookupsTable(fv, offset);
+                    if (flt == 0)
+                    {
+                        continue;
+                    }
+                    uint records = R.U32(t, flt + 6);
+                    for (long j = 0; j < records && flt + 10 + ((j + 1) * 8) <= t.Length; j++)
+                    {
+                        uint c = R.U32(t, flt + 10 + (int)(j * 8));
+                        if (c != 0 && (long)flt + c < t.Length && visited.Add(flt + (int)c))
+                        {
+                            result.Add(flt + (int)c);
+                        }
+                    }
+                }
+            }
+            Interlocked.CompareExchange(ref _lookupConditions, [.. result], null);
+            return _lookupConditions!;
+        }
+    }
+
+    /// <summary>A FeatureLookupsTable at <paramref name="offset"/> from FeatureVariations, or 0 when it is not version 1.</summary>
+    private int FeatureLookupsTable(int fv, uint offset)
+    {
+        ReadOnlySpan<byte> t = Table;
+        long flt = fv + (long)offset;
+        if (offset == 0 || flt + 10 > t.Length || R.U16(t, (int)flt) != 1)
+        {
+            return 0;
+        }
+        return (int)flt;
+    }
+
+    /// <summary>
+    /// Which lookup-variation conditions hold at <paramref name="coords"/>, as the shape-plan key
+    /// (<c>hb_ot_shape_plan_key_t::lookup_conditions</c>, there a sorted list of the true conditions):
+    /// bit i is condition i of <see cref="LookupConditions"/>; past 64 conditions the rest are hashed in.
+    /// </summary>
+    public ulong LookupConditionState(ReadOnlySpan<int> coords, Gdef gdef)
+    {
+        int[] conditions = LookupConditions;
+        if (conditions.Length == 0)
+        {
+            return 0;
+        }
+        ReadOnlySpan<byte> t = Table;
+        ulong state = 0;
+        for (int i = 0; i < conditions.Length; i++)
+        {
+            if (ConditionMatches(t, conditions[i], coords, gdef, 0))
+            {
+                state = i < 64 ? state | (1ul << i) : System.Numerics.BitOperations.RotateLeft(state, 7) ^ (ulong)(i + 1) * 0x9E3779B97F4A7C15ul;
+            }
+        }
+        return state;
+    }
+
+    /// <summary>
+    /// The lookups of <paramref name="featureIndex"/> under a lookup variation record, sorted and
+    /// without duplicates (<c>FeatureVariations::get_lookup_variations</c>); false when no record
+    /// names the feature and its lookups are the (possibly substituted) Feature's.
+    /// </summary>
+    public bool GetLookupVariations(int featureIndex, uint variationsIndex, ReadOnlySpan<int> coords, Gdef gdef, List<int> lookups)
+    {
+        int lvr = LookupVariationRecords;
+        if (lvr == 0)
+        {
+            return false;
+        }
+        ReadOnlySpan<byte> t = Table;
+        uint count = R.U32(t, lvr);
+        for (long i = 0; i < count && lvr + 4 + ((i + 1) * 6) <= t.Length; i++)
+        {
+            int rec = lvr + 4 + (int)(i * 6);
+            if (R.U16(t, rec) != featureIndex)
+            {
+                continue;
+            }
+            lookups.Clear();
+            int flt = FeatureLookupsTable(FeatureVariations, R.U32(t, rec + 2));
+            if (flt == 0)
+            {
+                // A null or broken FeatureLookupsTable is the Null table: no default lookups, no records.
+                return true;
+            }
+            if ((R.U16(t, flt + 4) & 1) != 0)
+            {
+                FeatureLookups(featureIndex, variationsIndex, lookups);
+            }
+            uint records = R.U32(t, flt + 6);
+            for (long j = 0; j < records && flt + 10 + ((j + 1) * 8) <= t.Length; j++)
+            {
+                int r = flt + 10 + (int)(j * 8);
+                uint c = R.U32(t, r);
+                if (c != 0 && !ConditionMatches(t, (long)flt + c < t.Length ? flt + (int)c : -1, coords, gdef, 0))
+                {
+                    continue;
+                }
+                uint l = R.U32(t, r + 4);
+                if (l == 0 || (long)flt + l >= t.Length)
+                {
+                    continue;
+                }
+                int list = flt + (int)l;
+                int n = R.U16(t, list);
+                for (int k = 0; k < n; k++)
+                {
+                    lookups.Add(R.U16(t, list + 2 + (k * 2)));
+                }
+            }
+            lookups.Sort();
+            int w = 0;
+            for (int k = 0; k < lookups.Count; k++)
+            {
+                if (w == 0 || lookups[k] != lookups[w - 1])
+                {
+                    lookups[w++] = lookups[k];
+                }
+            }
+            lookups.RemoveRange(w, lookups.Count - w);
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>The first FeatureVariations record whose conditions match <paramref name="coords"/>.</summary>
     public uint FindVariationsIndex(ReadOnlySpan<int> coords, Gdef gdef)
     {
@@ -624,60 +804,20 @@ internal sealed class GsubGpos
 
     private static bool ConditionMatches(ReadOnlySpan<byte> t, int c, ReadOnlySpan<int> coords, Gdef gdef, int depth)
     {
-        if (c == 0 || depth > 64)
-        {
-            return false;
-        }
-        switch (R.U16(t, c))
-        {
-            case 1:
-            {
-                int axis = R.U16(t, c + 2);
-                int coord = axis < coords.Length ? coords[axis] : 0;
-                return R.I16(t, c + 4) <= coord && coord <= R.I16(t, c + 6);
-            }
-            case 2:
-            {
-                // ConditionValue: default value + delta must be > 0.
-                int value = R.I16(t, c + 2);
-                uint varIdx = R.U32(t, c + 4);
-                float delta = gdef.HasData ? ItemVariationStore.GetDelta(gdef.Table, gdef.VarStore, varIdx, coords) : 0;
-                return value + (int)HbMath.RoundF(delta) > 0;
-            }
-            case 3:
-            {
-                int n = R.U8(t, c + 2);
-                for (int i = 0; i < n; i++)
-                {
-                    int o = (int)R.U24(t, c + 3 + (i * 3));
-                    if (!ConditionMatches(t, o == 0 ? 0 : c + o, coords, gdef, depth + 1))
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            }
-            case 4:
-            {
-                int n = R.U8(t, c + 2);
-                for (int i = 0; i < n; i++)
-                {
-                    int o = (int)R.U24(t, c + 3 + (i * 3));
-                    if (ConditionMatches(t, o == 0 ? 0 : c + o, coords, gdef, depth + 1))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            case 5:
-            {
-                int o = (int)R.U24(t, c + 2);
-                return !ConditionMatches(t, o == 0 ? 0 : c + o, coords, gdef, depth + 1);
-            }
-            default:
-                return false;
-        }
+        var deltas = new GdefConditionDeltas(gdef, coords);
+        return Conditions.Evaluate(t, c, coords, ref deltas, depth);
+    }
+
+    /// <summary>ConditionValue deltas from the GDEF ItemVariationStore (<c>ItemVarStoreInstancer</c>).</summary>
+    private readonly ref struct GdefConditionDeltas(Gdef gdef, ReadOnlySpan<int> coords) : IConditionDeltas
+    {
+        private readonly Gdef _gdef = gdef;
+        private readonly ReadOnlySpan<int> _coords = coords;
+
+        public double ConditionDelta(uint varIdx) =>
+            _gdef.HasData && !_coords.IsEmpty && varIdx != 0xFFFFFFFF ? ItemVariationStore.GetDelta(_gdef.Table, _gdef.VarStore, varIdx, _coords) : 0;
+
+        public bool ChargeCondition() => true;
     }
 
     /// <summary>The resolved lookup at <paramref name="index"/> (cached).</summary>

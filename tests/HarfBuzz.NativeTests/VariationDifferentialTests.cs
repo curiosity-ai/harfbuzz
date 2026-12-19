@@ -6,7 +6,7 @@ public sealed partial class DifferentialTests
     // Variable glyf fonts of the corpus that differ from native 15.0 at named instance 1, all known:
     // VARC glyphs (10 fonts, not ported), COLR glyph extents (3, not ported) and one anchored
     // composite that 15.0 places differently from 15.2 (27b2c982…, whose variations.tests pass).
-    private const int VariationBaseline = 14;
+    private const int VariationBaseline = 1;
 
     [Fact]
     public void VariableGlyphs() => RunPerFont("variations", VariationBaseline, (font, managed, native, report) =>

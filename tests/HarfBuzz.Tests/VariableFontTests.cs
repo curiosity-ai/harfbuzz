@@ -11,6 +11,41 @@ public class VariableFontTests
     private static FontFace NotoSansVf() =>
         FontFace.Load(File.ReadAllBytes(Path.Combine(ShapeTestFiles.ReferenceRoot, "in-house", "fonts", "NotoSans-VF.abc.ttf")));
 
+    // VARC (variable composites) extents; expected values from HarfBuzz 15.2 (scripts/hbref.cc --metrics).
+    [Theory]
+    [InlineData("varc-ac00-ac01.ttf", 1u, "", 50, 803, 837, -885)]
+    [InlineData("varc-ac00-ac01.ttf", 1u, "wght=700", 27, 818, 875, -915)]
+    [InlineData("varc-ac00-ac01.ttf", 2u, "wght=700", 39, 818, 870, -926)]
+    [InlineData("varc-6868.ttf", 1u, "", 43, 850, 915, -934)]
+    [InlineData("varc-6868.ttf", 1u, "wght=700", 33, 864, 937, -956)]
+    [InlineData("varc-ac01-conditional.ttf", 1u, "", 58, 746, 692, -840)]
+    [InlineData("varc-ac01-conditional.ttf", 1u, "wght=700", 39, 818, 870, -926)]
+    [InlineData("varc-short-cff2.otf", 3u, "", 600, 200, 200, -200)]
+    public void VarcExtents(string file, uint glyph, string variations, int xBearing, int yBearing, int width, int height) =>
+        Cff2ExtentsAtInstances(file, glyph, variations, xBearing, yBearing, width, height);
+
+    // CFF2 extents (hb-ot-cff2 blend) at instances; expected values from HarfBuzz 15.2 (scripts/hbref.cc --metrics).
+    [Theory]
+    [InlineData("AdobeVFPrototype-Subset.otf", 1u, "", 51, 731, 472, -846)]
+    [InlineData("AdobeVFPrototype-Subset.otf", 1u, "wght=500", 51, 747, 423, -862)]
+    [InlineData("AdobeVFPrototype-Subset.otf", 2u, "wght=200,xxxx=50", 51, 756, 395, -871)]
+    [InlineData("TestCFF2VF.otf", 1u, "wght=700", 8, 652, 584, -652)]
+    [InlineData("TestCFF2VF.otf", 2u, "wght=700", 30, 652, 540, -652)]
+    public void Cff2ExtentsAtInstances(string file, uint glyph, string variations, int xBearing, int yBearing, int width, int height)
+    {
+        string path = Path.Combine(ShapeTestFiles.ReferenceRoot, "..", "..", "api", "fonts", file);
+        var font = new Font(new Face(File.ReadAllBytes(path), 0));
+        if (variations.Length > 0)
+        {
+            font.SetVariations([.. variations.Split(',').Select(v => Variation.TryParse(v, out Variation x) ? x : throw new FormatException(v))]);
+        }
+        Assert.True(font.TryGetGlyphExtents(glyph, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(xBearing, yBearing, width, height), e);
+        var bounds = new BoundsSink();
+        Assert.True(font.DrawGlyph(glyph, ref bounds));
+        Assert.False(bounds.IsEmpty);
+    }
+
     [Fact]
     public void AxesComeFromFvar()
     {

@@ -98,6 +98,11 @@ internal sealed class OtFace
 
     public bool HasCffOutlines => _cff is not null;
 
+    private Cff2? _cff2;
+
+    /// <summary>The CFF2 accelerator (<c>IsValid</c> false when the font has no usable CFF2 table).</summary>
+    public Cff2 Cff2 => _cff2 ?? Interlocked.CompareExchange(ref _cff2, new Cff2(Face), null) ?? _cff2;
+
     /// <summary>Streams a CFF glyph outline (unscaled, y up).</summary>
     public bool DrawCff<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform)
         where TSink : IGlyphOutlineSink

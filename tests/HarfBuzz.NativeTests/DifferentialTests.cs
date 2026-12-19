@@ -15,9 +15,9 @@ public sealed partial class DifferentialTests
     // Maximum number of bundled and upstream test fonts allowed to mismatch (the machine's system
     // fonts are reported but not counted); lower these as gaps close (TODO.md).
     private const int CmapBaseline = 3;
-    private const int MetricsBaseline = 86;
-    private const int OutlineBaseline = 83;
-    private const int ShapingBaseline = 331; // native 15.0 varies by ~15 between runs (its caches)
+    private const int MetricsBaseline = 31;
+    private const int OutlineBaseline = 2;
+    private const int ShapingBaseline = 278;
 
     private static readonly uint[] Spice =
         [0x0020, 0x00A0, 0x00AD, 0x034F, 0x200B, 0x200C, 0x200D, 0x2060, 0x25CC, 0x0301, 0x0640, 0xFE0F, 0xFE00, 0x0308, 0x093C, 0x0651];
@@ -124,14 +124,19 @@ public sealed partial class DifferentialTests
         {
             return;
         }
-        var rng = new Random(HashCode.Combine(Seed, StableHash(font.Name)));
+        // Not HashCode.Combine: it is seeded randomly per process, which made every run shape
+        // different strings (and match a different number of fonts).
+        var rng = new Random(unchecked((Seed * 1_000_003) + StableHash(font.Name)));
         for (int iteration = 0; iteration < Iterations; iteration++)
         {
             ShapeRequest request = RandomRequest(rng, alphabet);
-            if (!Matches(managed, native, request, out _, out _))
+            // A mismatch is confirmed, and minimized, on a fresh native font: native 15.0's
+            // v-origin cache makes a long-lived font's results depend on earlier calls, and the
+            // reproducer must hold for a fresh hb-shape run.
+            if (!Matches(managed, native, request, out _, out _) && !Matches(managed, font, request, out _, out _))
             {
-                ShapeRequest minimal = Minimize(managed, native, request);
-                Matches(managed, native, minimal, out ShapedGlyph[] n, out ShapedGlyph[] m);
+                ShapeRequest minimal = Minimize(managed, font, request);
+                Matches(managed, font, minimal, out ShapedGlyph[] n, out ShapedGlyph[] m);
                 report($"{font.Path};{minimal.Options};{minimal.Unicodes};{Serialize(n)}\n    managed: {Serialize(m)}\n    seed {Seed}, iteration {iteration}");
                 return;
             }
@@ -168,6 +173,20 @@ public sealed partial class DifferentialTests
         return new ShapeRequest(cps, direction, language, level, features);
     }
 
+    /// <summary>Compares with a native font opened just for this request.</summary>
+    private static bool Matches(ManagedFont managed, CorpusFont font, ShapeRequest request, out ShapedGlyph[] n, out ShapedGlyph[] m)
+    {
+        var fresh = new NativeFont(font.Data, font.Index);
+        try
+        {
+            return Matches(managed, fresh, request, out n, out m);
+        }
+        finally
+        {
+            fresh.Dispose();
+        }
+    }
+
     private static bool Matches(ManagedFont managed, NativeFont native, ShapeRequest request, out ShapedGlyph[] n, out ShapedGlyph[] m)
     {
         if (Environment.GetEnvironmentVariable("HB_NATIVE_VERBOSE") == "2")
@@ -189,7 +208,7 @@ public sealed partial class DifferentialTests
     }
 
     /// <summary>Greedily drops characters, then options, while the engines still disagree.</summary>
-    private static ShapeRequest Minimize(ManagedFont managed, NativeFont native, ShapeRequest request)
+    private static ShapeRequest Minimize(ManagedFont managed, CorpusFont native, ShapeRequest request)
     {
         bool changed = true;
         while (changed && request.Codepoints.Length > 1)
@@ -358,7 +377,7 @@ public sealed partial class DifferentialTests
             }
             font.Unload();
         }
-        string summary = $"{name}: {fonts - failures.Count - systemFailures.Count}/{fonts} fonts match native HarfBuzz {NativeFont.Version}; " +
+        string summary = $"{name}: {fonts - failures.Count - systemFailures.Count - nativeHangs.Count}/{fonts} fonts match native HarfBuzz {NativeFont.Version}; " +
             $"{failures.Count} mismatch, {systemFailures.Count} system fonts mismatch (not counted), {nativeHangs.Count} native timeouts; " +
             $"seed {Seed}, {Iterations} iterations";
         string dir = Path.Combine(AppContext.BaseDirectory, "TestResults");

@@ -71,7 +71,7 @@ internal static class ItemVariationStore
         return delta;
     }
 
-    private static float EvaluateRegion(ReadOnlySpan<byte> t, int regionList, int regionIndex, ReadOnlySpan<int> coords)
+    internal static float EvaluateRegion(ReadOnlySpan<byte> t, int regionList, int regionIndex, ReadOnlySpan<int> coords)
     {
         if (regionList <= 0)
         {

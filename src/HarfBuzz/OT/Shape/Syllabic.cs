@@ -126,7 +126,12 @@ internal static class Syllabic
         }
     }
 
-    public static bool ClearVar(ShapePlan plan, Font font, Buffer buffer) => false;
+    /// <summary><c>hb_syllabic_clear_var</c>: the syllable byte is free again (for the context class caches).</summary>
+    public static bool ClearVar(ShapePlan plan, Font font, Buffer buffer)
+    {
+        buffer.SyllableAllocated = false;
+        return false;
+    }
 
     /// <summary><c>_hb_clear_substitution_flags</c>.</summary>
     public static bool ClearSubstitutionFlags(ShapePlan plan, Font font, Buffer buffer)

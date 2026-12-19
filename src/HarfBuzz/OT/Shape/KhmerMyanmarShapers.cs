@@ -68,6 +68,7 @@ internal sealed class KhmerShaper : OtShaper
 
     private static bool SetupSyllables(ShapePlan plan, Font font, Buffer buffer)
     {
+        buffer.SyllableAllocated = true; // HB_BUFFER_ALLOCATE_VAR (buffer, syllable)
         KhmerMachine.FindSyllables(buffer);
         int count = buffer.Len;
         for (int start = 0, end = count != 0 ? Syllabic.NextSyllable(buffer, 0) : 0; start < count; start = end, end = start < count ? Syllabic.NextSyllable(buffer, start) : start)
@@ -220,6 +221,7 @@ internal sealed class MyanmarShaper : OtShaper
 
     private static bool SetupSyllables(ShapePlan plan, Font font, Buffer buffer)
     {
+        buffer.SyllableAllocated = true; // HB_BUFFER_ALLOCATE_VAR (buffer, syllable)
         MyanmarMachine.FindSyllables(buffer);
         int count = buffer.Len;
         for (int start = 0, end = count != 0 ? Syllabic.NextSyllable(buffer, 0) : 0; start < count; start = end, end = start < count ? Syllabic.NextSyllable(buffer, start) : start)

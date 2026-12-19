@@ -40,10 +40,10 @@ internal static class MappingCache
     public const uint MaxValue = 255;
     private const ushort Empty = 0xFFFF;
 
-    public static ushort[] Create(int blocks)
+    public static ushort[] Create(int blocks, int extra = 0)
     {
-        var values = new ushort[blocks * Size];
-        values.AsSpan().Fill(Empty);
+        var values = new ushort[(blocks * Size) + extra];
+        values.AsSpan(0, blocks * Size).Fill(Empty);
         return values;
     }
 
@@ -248,6 +248,21 @@ internal static class ClassDef
         uint klass = Get(t, offset, glyph);
         MappingCache.Set(cache, block, glyph, klass);
         return klass;
+    }
+
+    /// <summary><c>ClassDef::cost</c>: what a lookup costs (1 for format 1, the binary search depth for format 2).</summary>
+    public static uint Cost(ReadOnlySpan<byte> t, int offset)
+    {
+        if (offset <= 0)
+        {
+            return 0;
+        }
+        return R.U16(t, offset) switch
+        {
+            1 => 1,
+            2 => (uint)(32 - System.Numerics.BitOperations.LeadingZeroCount((uint)R.U16(t, offset + 2))),
+            _ => 0,
+        };
     }
 
     public static uint Get(ReadOnlySpan<byte> t, int offset, uint glyph)
@@ -539,6 +554,58 @@ internal sealed class LookupInfo
     /// A glyph outside the digest cannot be the second glyph of any entry of the set.
     /// </summary>
     public SetDigest[]?[] SetDigests = [];
+
+    /// <summary>
+    /// Whether one of the cached subtables uses a class cache in the glyphs' syllable byte while the lookup is
+    /// applied forward: the (Chain)ContextFormat2 subtable with the costliest class definitions
+    /// (<c>subtable_cache_user_idx</c>), marked in its <see cref="ContextCache"/>.
+    /// </summary>
+    public bool HasCacheUser;
+}
+
+/// <summary>
+/// The cache array of a (Chain)ContextFormat2 subtable: its <see cref="MappingCache"/> blocks (coverage and input
+/// classes; for chains also lookahead and backtrack classes), then a flag set when the subtable is its lookup's syllable-byte cache user,
+/// then one 64-bit digest per rule set (four entries each): the input classes its rules accept at the first position
+/// after the current glyph, one bit per class modulo 64 (<c>hb_ot_layout_ruleset_digest_t</c>), all ones when a rule
+/// has a single input glyph. Kept in one array so applying other subtables costs nothing extra.
+/// </summary>
+internal static class ContextCache
+{
+    public const int ContextBlocks = 2;
+    public const int ChainBlocks = 4;
+
+    public static ushort[] Create(int blocks, ReadOnlySpan<ulong> ruleSetDigests)
+    {
+        int head = blocks * MappingCache.Size;
+        ushort[] cache = MappingCache.Create(blocks, 1 + (ruleSetDigests.Length * 4));
+        for (int i = 0; i < ruleSetDigests.Length; i++)
+        {
+            Unsafe.WriteUnaligned(ref Unsafe.As<ushort, byte>(ref cache[head + 1 + (i * 4)]), ruleSetDigests[i]);
+        }
+        return cache;
+    }
+
+    public static void SetCacheUser(ushort[] cache, int blocks) => cache[blocks * MappingCache.Size] = 1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsCacheUser([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ushort[]? cache, int blocks) => cache is not null && cache[blocks * MappingCache.Size] != 0;
+
+    /// <summary>The digest of rule set <paramref name="klass"/>, all ones when unknown.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong RuleSetDigest(ushort[]? cache, int blocks, uint klass)
+    {
+        if (cache is null)
+        {
+            return ulong.MaxValue;
+        }
+        int at = (blocks * MappingCache.Size) + 1 + ((int)klass * 4);
+        if (klass >= (uint)(cache.Length - (blocks * MappingCache.Size) - 1) / 4)
+        {
+            return ulong.MaxValue;
+        }
+        return Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<ushort, byte>(ref cache[at]));
+    }
 }
 
 /// <summary>The GSUB/GPOS common header (<c>GSUBGPOS</c>) with script, feature and lookup lists.</summary>
@@ -1080,14 +1147,35 @@ internal sealed class GsubGpos
         info.SubtableDigests = new SetDigest[subs.Count];
         info.SubtableCaches = new ushort[]?[subs.Count];
         info.SetDigests = new SetDigest[]?[subs.Count];
+        uint cacheUserCost = 0;
+        int cacheUser = -1;
         for (int i = 0; i < subs.Count; i++)
         {
+            bool contextual = subs[i] != 0 && (IsGsub ? types[i] is 5 or 6 : types[i] is 7 or 8);
+            bool chain = IsGsub ? types[i] == 6 : types[i] == 8;
+            bool classes = contextual && R.U16(t, subs[i]) == 2;
             if (i < MaxCachedSubtables)
             {
                 info.SubtableCaches[i] = CreateSubtableCache(t, subs[i], types[i]);
                 if (subs[i] != 0 && R.U16(t, subs[i]) == 1 && (IsGsub ? types[i] == 4 : types[i] == 2))
                 {
                     info.SetDigests[i] = IsGsub ? CreateLigatureSetDigests(t, subs[i]) : CreatePairSetDigests(t, subs[i]);
+                }
+                if (classes)
+                {
+                    info.SubtableCaches[i] = ContextCache.Create(chain ? ContextCache.ChainBlocks : ContextCache.ContextBlocks, CreateRuleSetDigests(t, subs[i], chain));
+                }
+            }
+            if (classes)
+            {
+                // cache_cost: the class definitions the subtable looks glyphs up in for every match.
+                uint cost = chain
+                    ? ClassDef.Cost(t, Off(t, subs[i], 6)) + ClassDef.Cost(t, Off(t, subs[i], 8))
+                    : ClassDef.Cost(t, Off(t, subs[i], 4));
+                if (cost > cacheUserCost)
+                {
+                    cacheUser = i;
+                    cacheUserCost = cost;
                 }
             }
             info.SubtableDigests[i] = SubtableDigest(t, subs[i], types[i]);
@@ -1098,6 +1186,14 @@ internal sealed class GsubGpos
                 SetDigest second = SecondDigest(t, subs[i], types[i]);
                 info.DigestSecond.Union(second);
             }
+        }
+        // HarfBuzz gives the syllable-byte cache to the costliest subtable even beyond the cached ones; without a
+        // cache array to mark, that subtable applies uncached (the same output).
+        if (cacheUser >= 0 && info.SubtableCaches[cacheUser] is { } userCache)
+        {
+            ContextCache.SetCacheUser(userCache, IsGsub ? (info.SubtableTypes[cacheUser] == 6 ? ContextCache.ChainBlocks : ContextCache.ContextBlocks)
+                : (info.SubtableTypes[cacheUser] == 8 ? ContextCache.ChainBlocks : ContextCache.ContextBlocks));
+            info.HasCacheUser = true;
         }
         return info;
     }
@@ -1214,6 +1310,61 @@ internal sealed class GsubGpos
                 }
                 digests[i].Add(R.U16(t, lig + 4));
             }
+        }
+        return digests;
+    }
+
+    /// <summary>
+    /// (Chain)ContextFormat2: per rule set, the first input class after the current glyph of each rule
+    /// (<c>collect_first_input_classes</c>). A rule with one input glyph, or a null rule (which the apply loop
+    /// reads from the table header), makes the digest full, so a miss means exactly what the rule loop concludes.
+    /// </summary>
+    private static ulong[] CreateRuleSetDigests(ReadOnlySpan<byte> t, int sub, bool chain)
+    {
+        int countAt = chain ? 10 : 6;
+        int count = R.U16(t, sub + countAt);
+        var digests = new ulong[count];
+        for (int i = 0; i < count; i++)
+        {
+            int set = Off(t, sub, countAt + 2 + (i * 2));
+            if (set == 0)
+            {
+                continue;
+            }
+            int numRules = R.U16(t, set);
+            ulong mask = 0;
+            for (int j = 0; j < numRules; j++)
+            {
+                int rule = Off(t, set, 2 + (j * 2));
+                if (rule == 0)
+                {
+                    mask = ulong.MaxValue;
+                    break;
+                }
+                int input = rule;
+                if (chain)
+                {
+                    // ChainRule: backtrackCount, backtrack[], inputCount, input[inputCount - 1], ...
+                    input = rule + 2 + (R.U16(t, rule) * 2);
+                    if (R.U16(t, input) <= 1)
+                    {
+                        mask = ulong.MaxValue;
+                        break;
+                    }
+                    mask |= 1UL << (R.U16(t, input + 2) & 63);
+                }
+                else
+                {
+                    // Rule: inputCount, lookupCount, input[inputCount - 1], ...
+                    if (R.U16(t, rule) <= 1)
+                    {
+                        mask = ulong.MaxValue;
+                        break;
+                    }
+                    mask |= 1UL << (R.U16(t, rule + 4) & 63);
+                }
+            }
+            digests[i] = mask;
         }
         return digests;
     }
@@ -1422,6 +1573,8 @@ internal sealed class GsubGpos
         {
             (false, 2, 1) => 1, // PairPosFormat1: coverage
             (false, 2, 2) => 3, // PairPosFormat2: coverage, classDef1, classDef2
+            (true, 6, 2) or (false, 8, 2) => 0, // ChainContextFormat2: a ContextCache (BuildLookup)
+            (true, 5, 2) or (false, 7, 2) => 0, // ContextFormat2: a ContextCache (BuildLookup)
             // Every other subtable caches the coverage of its first glyph (block 0), which HarfBuzz caches
             // for the context formats (get_coverage_binary); here it is also done for the simple ones.
             (true, 1 or 2 or 3 or 4 or 5 or 6 or 8, _) or (false, 1 or 3 or 4 or 5 or 6 or 7 or 8, _) => 1,

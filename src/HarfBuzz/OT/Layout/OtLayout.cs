@@ -230,6 +230,7 @@ internal static class OtLayout
 
     private static bool ApplyForward(ApplyContext c, LookupInfo l)
     {
+        bool useClassCache = l.HasCacheUser && c.EnterClassCache(l);
         bool ret = false;
         Buffer buffer = c.Buffer;
         while (buffer.Successful)
@@ -256,6 +257,10 @@ internal static class OtLayout
             {
                 buffer.NextGlyph();
             }
+        }
+        if (useClassCache)
+        {
+            c.LeaveClassCache();
         }
         return ret;
     }
@@ -320,6 +325,10 @@ internal static class OtLayout
     public static void Apply(Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer)
     {
         GsubGpos table = tableIndex == 0 ? font.Face.Ot.Gsub : font.Face.Ot.Gpos;
+        if (tableIndex == 0)
+        {
+            buffer.SyllableAllocated = false;
+        }
         ApplyContext c = ApplyContext.Rent(tableIndex, font, buffer, table);
         c.FeatureMaskStarts = map.FeatureMaskStarts;
         try

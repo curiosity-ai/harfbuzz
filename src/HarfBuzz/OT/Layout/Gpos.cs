@@ -625,7 +625,7 @@ internal sealed partial class ApplyContext
         int j;
         for (j = buffer.Idx; j > LastBaseUntil; j--)
         {
-            SkippyIter.MatchResult match = skippy.Match(buffer.Info[j - 1]);
+            SkippyIter.MatchResult match = skippy.Match(ref buffer.Info[j - 1]);
             if (match == SkippyIter.MatchResult.Match)
             {
                 bool accept = lig ? MarkLigAccept(buffer, j - 1) : MarkBaseAccept(buffer, j - 1);

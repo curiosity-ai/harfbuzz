@@ -147,6 +147,12 @@ public sealed class Buffer
     internal int MaxLen = MaxLenDefault;
     internal int MaxOps = MaxOpsDefault;
 
+    /// <summary>
+    /// Whether a syllabic shaper keeps syllables in <see cref="GlyphInfo.Syllable"/> (HarfBuzz's allocated
+    /// <c>syllable</c> var); while it does, lookups cannot borrow the byte for their class cache.
+    /// </summary>
+    internal bool SyllableAllocated;
+
     public ContentType ContentType { get; set; }
     private SegmentProperties _props;
     internal bool Successful = true;

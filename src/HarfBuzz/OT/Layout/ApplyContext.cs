@@ -9,6 +9,24 @@ internal enum MatchKind : byte
     Glyph,
     Class,
     Coverage,
+
+    /// <summary>A class cached in the glyph's syllable byte (<c>match_class_cached</c>, the hot ContextFormat2 subtable).</summary>
+    ClassCached,
+
+    /// <summary>A class below 15 cached in the syllable byte's low nibble (<c>match_class_cached1</c>, hot chain lookahead/backtrack).</summary>
+    ClassCachedLow,
+
+    /// <summary>A class below 15 cached in the syllable byte's high nibble (<c>match_class_cached2</c>, hot chain input).</summary>
+    ClassCachedHigh,
+
+    /// <summary>A class through the subtable's input class mapping cache (<c>match_class_cache</c>, block 1).</summary>
+    ClassMappedInput,
+
+    /// <summary>A class through the subtable's lookahead class mapping cache (<c>match_class_cache</c>, block 2).</summary>
+    ClassMappedLookahead,
+
+    /// <summary>A class through the subtable's backtrack class mapping cache (block 3; HarfBuzz looks these up uncached).</summary>
+    ClassMappedBacktrack,
 }
 
 /// <summary><c>matcher_t</c> plus <c>skipping_iterator_t</c>.</summary>
@@ -83,7 +101,7 @@ internal sealed class SkippyIter
 
     public void ResetFast(int startIndex) => Idx = startIndex;
 
-    private MayMatch DoMayMatch(in GlyphInfo info, uint glyphData)
+    private MayMatch DoMayMatch(ref GlyphInfo info, uint glyphData)
     {
         if ((info.Mask & _mask) == 0)
         {
@@ -93,7 +111,7 @@ internal sealed class SkippyIter
         {
             return MayMatch.Maybe;
         }
-        return _c.Match(Kind, MatchData, info, glyphData) ? MayMatch.Yes : MayMatch.No;
+        return _c.Match(Kind, MatchData, ref info, glyphData) ? MayMatch.Yes : MayMatch.No;
     }
 
     public MaySkip DoMaySkip(in GlyphInfo info)
@@ -112,7 +130,7 @@ internal sealed class SkippyIter
         return MaySkip.No;
     }
 
-    public MatchResult Match(in GlyphInfo info, uint glyphData = 0)
+    public MatchResult Match(ref GlyphInfo info, uint glyphData = 0)
     {
         if (_perSyllable && _syllable != 0 && _syllable != info.Syllable)
         {
@@ -123,7 +141,7 @@ internal sealed class SkippyIter
         {
             return MatchResult.Skip;
         }
-        MayMatch match = DoMayMatch(info, glyphData);
+        MayMatch match = DoMayMatch(ref info, glyphData);
         if (match == MayMatch.Yes || (match == MayMatch.Maybe && skip == MaySkip.No))
         {
             return MatchResult.Match;
@@ -142,7 +160,7 @@ internal sealed class SkippyIter
         while (Idx < _end - 1)
         {
             Idx++;
-            switch (Match(b.Info[Idx], glyphData))
+            switch (Match(ref b.Info[Idx], glyphData))
             {
                 case MatchResult.Match:
                     ChargeSkipped(Idx - start - 1);
@@ -170,7 +188,7 @@ internal sealed class SkippyIter
         while (Idx > 0)
         {
             Idx--;
-            switch (Match(b.OutInfo[Idx], glyphData))
+            switch (Match(ref b.OutInfo[Idx], glyphData))
             {
                 case MatchResult.Match:
                     ChargeSkipped(start - Idx - 1);
@@ -498,6 +516,9 @@ internal sealed partial class ApplyContext
         NewSyllables = -1;
         LastBase = -1;
         LastBaseUntil = 0;
+        _classCaches = !ClassCachesDisabled;
+        _classCacheActive = false;
+        _classCache = null;
         InitIters();
     }
 
@@ -536,14 +557,121 @@ internal sealed partial class ApplyContext
         return Buffer.RandomState;
     }
 
-    public bool Match(MatchKind kind, int data, in GlyphInfo info, uint value) => kind switch
+    public bool Match(MatchKind kind, int data, ref GlyphInfo info, uint value) => kind switch
     {
         MatchKind.None => true,
         MatchKind.Always => true,
         MatchKind.Glyph => info.Codepoint == value,
         MatchKind.Class => ClassDef.Get(T, data, info.Codepoint) == value,
         MatchKind.Coverage => Coverage.Get(T, value == 0 ? 0 : data + (int)value, info.Codepoint) != Coverage.NotCovered,
+        MatchKind.ClassCached or MatchKind.ClassCachedLow or MatchKind.ClassCachedHigh
+            or MatchKind.ClassMappedInput or MatchKind.ClassMappedLookahead or MatchKind.ClassMappedBacktrack => GetClass(kind, data, ref info) == value,
     };
+
+    /// <summary>The class of <paramref name="info"/> for a class match kind (<c>get_class_*_value</c>).</summary>
+    private uint GetClass(MatchKind kind, int classDef, ref GlyphInfo info)
+    {
+        switch (kind)
+        {
+            case MatchKind.ClassCached:
+            {
+                // get_class_cached: 255 means not cached yet.
+                uint klass = info.Syllable;
+                if (klass < 255)
+                {
+                    return klass;
+                }
+                klass = ClassDef.Get(T, classDef, info.Codepoint, _classCache, 1);
+                if (klass < 255)
+                {
+                    info.Syllable = (byte)klass;
+                }
+                return klass;
+            }
+            case MatchKind.ClassCachedLow:
+            {
+                uint klass = info.Syllable & 0x0Fu;
+                if (klass < 15)
+                {
+                    return klass;
+                }
+                // Classes from 15 up do not fit the nibble; the mapping cache keeps them (HarfBuzz looks them up again).
+                klass = ClassDef.Get(T, classDef, info.Codepoint, _classCache, 2);
+                if (klass < 15)
+                {
+                    info.Syllable = (byte)((info.Syllable & 0xF0u) | klass);
+                }
+                return klass;
+            }
+            case MatchKind.ClassCachedHigh:
+            {
+                uint klass = (uint)info.Syllable >> 4;
+                if (klass < 15)
+                {
+                    return klass;
+                }
+                klass = ClassDef.Get(T, classDef, info.Codepoint, _classCache, 1);
+                if (klass < 15)
+                {
+                    info.Syllable = (byte)((info.Syllable & 0x0Fu) | (klass << 4));
+                }
+                return klass;
+            }
+            case MatchKind.ClassMappedInput:
+                return ClassDef.Get(T, classDef, info.Codepoint, _classCache, 1);
+            case MatchKind.ClassMappedLookahead:
+                return ClassDef.Get(T, classDef, info.Codepoint, _classCache, 2);
+            case MatchKind.ClassMappedBacktrack:
+                return ClassDef.Get(T, classDef, info.Codepoint, _classCache, 3);
+            default:
+                return ClassDef.Get(T, classDef, info.Codepoint);
+        }
+    }
+
+    /// <summary>
+    /// Disables the context class caches on this thread (mapping caches, rule-set digests and the syllable-byte
+    /// class cache) so tests can check that they do not change shaping.
+    /// </summary>
+    [ThreadStatic]
+    internal static bool ClassCachesDisabled;
+
+    private bool _classCaches = true;
+
+    // Whether the syllable-byte class cache is in use for the lookup being applied forward; its subtable is
+    // marked in its cache array (recursed lookups apply uncached, as HarfBuzz's recurse calls apply, not apply_cached).
+    private bool _classCacheActive;
+
+    // The mapping caches of the ChainContextFormat2 subtable whose rules are being matched.
+    private ushort[]? _classCache;
+
+    /// <summary>
+    /// <c>context_cache_func (ENTER)</c> for the lookup's cache user: borrows the syllable byte, which then
+    /// caches glyph classes (255, or 15 in a nibble, means unknown; substituted glyphs get 255 again).
+    /// </summary>
+    public bool EnterClassCache(LookupInfo l)
+    {
+        if (!l.HasCacheUser || !_classCaches || Buffer.SyllableAllocated)
+        {
+            return false;
+        }
+        Buffer.SyllableAllocated = true;
+        GlyphInfo[] info = Buffer.Info;
+        for (int i = 0; i < Buffer.Len; i++)
+        {
+            info[i].Syllable = 255;
+        }
+        NewSyllables = 255;
+        _classCacheActive = true;
+        return true;
+    }
+
+    /// <summary><c>context_cache_func (LEAVE)</c>.</summary>
+    public void LeaveClassCache()
+    {
+        NewSyllables = -1;
+        _classCacheActive = false;
+        Buffer.SyllableAllocated = false;
+    }
 
     private bool MatchPropertiesMark(in GlyphInfo info, uint glyphProps, uint matchProps)
     {
@@ -661,6 +789,8 @@ internal sealed partial class ApplyContext
         }
         int savedLookupIndex = LookupIndex;
         uint savedLookupProps = LookupProps;
+        bool savedClassCacheActive = _classCacheActive;
+        _classCacheActive = false;
         LookupIndex = lookupIndex;
         SetLookupProps(l.Props);
 
@@ -684,6 +814,7 @@ internal sealed partial class ApplyContext
 
         LookupIndex = savedLookupIndex;
         SetLookupProps(savedLookupProps);
+        _classCacheActive = savedClassCacheActive;
         return ret;
     }
 
@@ -1085,8 +1216,11 @@ internal sealed partial class ApplyContext
         return ContextApplyLookup(inputCount, input, lookupCount, records, kind, matchData);
     }
 
-    /// <summary>RuleSet::apply with HarfBuzz's fast path over the first two input glyphs.</summary>
-    private bool RuleSetApply(int ruleSet, MatchKind kind, int matchData)
+    /// <summary>
+    /// RuleSet::apply with HarfBuzz's fast path over the first two input glyphs. <paramref name="digest"/> holds the
+    /// first input classes of the set's rules (all ones when unknown).
+    /// </summary>
+    private bool RuleSetApply(int ruleSet, MatchKind kind, int matchData, ulong digest = ulong.MaxValue)
     {
         if (ruleSet == 0)
         {
@@ -1103,7 +1237,10 @@ internal sealed partial class ApplyContext
         skippy.SetMatchFunc(MatchKind.Always, 0);
         int unsafeTo = -1, unsafeTo2 = 0;
         bool hasFirst = false, hasSecond = false;
-        GlyphInfo first = default, second = default;
+        // The first two glyphs, in place: matching them caches their classes, as HarfBuzz's pointers do. The
+        // buffer is not reallocated before a rule applies, after which the loop returns.
+        ref GlyphInfo first = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
+        ref GlyphInfo second = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
         bool matched = skippy.Next(out int unsafeTo1);
         if (matched)
         {
@@ -1111,7 +1248,7 @@ internal sealed partial class ApplyContext
             {
                 return RuleSetApplySlow(ruleSet, numRules, kind, matchData);
             }
-            first = Buffer.Info[skippy.Idx];
+            first = ref Buffer.Info[skippy.Idx];
             hasFirst = true;
             unsafeTo1 = skippy.Idx + 1;
         }
@@ -1145,9 +1282,21 @@ internal sealed partial class ApplyContext
             {
                 return RuleSetApplySlow(ruleSet, numRules, kind, matchData);
             }
-            second = Buffer.Info[skippy.Idx];
+            second = ref Buffer.Info[skippy.Idx];
             hasSecond = true;
             unsafeTo2 = skippy.Idx + 1;
+        }
+        // The rules compare the glyphs' ids or classes, which are looked up once here (match_glyph/match_class per
+        // rule in HarfBuzz; the same answers).
+        long firstValue = hasFirst && kind != MatchKind.None ? MatchValue(kind, matchData, ref first) : -1;
+        long secondValue = -1;
+        // No rule's first input class after the current glyph matches: what the loop below concludes. HarfBuzz
+        // tests the digest before looking at the second glyph, so a skippable second glyph no longer takes the
+        // slow path, whose unsafe-to-concat ranges can differ; testing it here keeps the output unchanged.
+        if (MissesRuleSetDigest(digest, firstValue))
+        {
+            Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo1);
+            return false;
         }
         for (int i = 0; i < numRules; i++)
         {
@@ -1155,9 +1304,10 @@ internal sealed partial class ApplyContext
             int r = o == 0 ? 0 : ruleSet + o;
             int inputCount = R.U16(t, r);
             int input = r + 4;
-            if (inputCount <= 1 || (kind == MatchKind.None || (hasFirst && Match(kind, matchData, first, R.U16(t, input)))))
+            if (inputCount <= 1 || (kind == MatchKind.None || (hasFirst && firstValue == R.U16(t, input))))
             {
-                if (!hasSecond || inputCount <= 2 || kind == MatchKind.None || Match(kind, matchData, second, R.U16(t, input + 2)))
+                if (!hasSecond || inputCount <= 2 || kind == MatchKind.None
+                    || (secondValue >= 0 ? secondValue : (secondValue = MatchValue(kind, matchData, ref second))) == R.U16(t, input + 2))
                 {
                     if (RuleApply(r, kind, matchData))
                     {
@@ -1197,6 +1347,24 @@ internal sealed partial class ApplyContext
         return false;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void SetClassCache(ushort[] cache)
+    {
+        if (!ReferenceEquals(_classCache, cache))
+        {
+            _classCache = cache; // stored only when it changes: a reference store costs a write barrier
+        }
+    }
+
+    /// <summary>Whether the first glyph's class is outside a rule set's first-class digest.</summary>
+    private static bool MissesRuleSetDigest(ulong digest, long firstClass) =>
+        digest != ulong.MaxValue && firstClass >= 0 && (digest & (1UL << (int)(firstClass & 63))) == 0;
+
+    /// <summary>What a rule's glyph value is compared with: the glyph id, or its class.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private uint MatchValue(MatchKind kind, int data, ref GlyphInfo info) =>
+        kind == MatchKind.Glyph ? info.Codepoint : GetClass(kind, data, ref info);
+
     private bool RuleSetApplySlow(int ruleSet, int numRules, MatchKind kind, int matchData)
     {
         ReadOnlySpan<byte> t = T;
@@ -1211,7 +1379,11 @@ internal sealed partial class ApplyContext
         return false;
     }
 
-    /// <summary>Context subtable formats 1–3 (GSUB 5 / GPOS 7).</summary>
+    /// <summary>
+    /// Context subtable formats 1–3 (GSUB 5 / GPOS 7). For format 2, <paramref name="cache"/> also holds the rule
+    /// sets' first-class digests and whether the lookup's syllable-byte class cache is this subtable's
+    /// (<see cref="ContextCache"/>; <c>apply_cached</c>).
+    /// </summary>
     public bool ContextApply(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
@@ -1237,10 +1409,27 @@ internal sealed partial class ApplyContext
                     return false;
                 }
                 int classDef = Off16(sub, 4);
-                uint klass = ClassDef.Get(t, classDef, glyph);
+                MatchKind kind;
+                if (_classCacheActive && ContextCache.IsCacheUser(cache, ContextCache.ContextBlocks))
+                {
+                    SetClassCache(cache);
+                    kind = MatchKind.ClassCached;
+                }
+                else if (cache is not null && _classCaches)
+                {
+                    // HarfBuzz looks these classes up uncached; a mapping cache gives the same answers.
+                    SetClassCache(cache);
+                    kind = MatchKind.ClassMappedInput;
+                }
+                else
+                {
+                    kind = MatchKind.Class;
+                }
+                uint klass = GetClass(kind, classDef, ref Buffer.Cur());
                 int count = R.U16(t, sub + 6);
                 int rs = klass < count ? Off16(sub, 8 + ((int)klass * 2)) : 0;
-                return RuleSetApply(rs, MatchKind.Class, classDef);
+                ulong digest = _classCaches ? ContextCache.RuleSetDigest(cache, ContextCache.ContextBlocks, klass) : ulong.MaxValue;
+                return RuleSetApply(rs, kind, classDef, digest);
             }
             case 3:
             {
@@ -1276,8 +1465,8 @@ internal sealed partial class ApplyContext
         return ChainContextApplyLookup(backtrackCount, backtrack, inputCount, input, lookaheadCount, lookahead, lookupCount, lookupAt + 2, m);
     }
 
-    /// <summary>ChainRuleSet::apply with HarfBuzz's fast path.</summary>
-    private bool ChainRuleSetApply(int ruleSet, in ChainMatch m)
+    /// <summary>ChainRuleSet::apply with HarfBuzz's fast path (<paramref name="digest"/> as for <see cref="RuleSetApply"/>).</summary>
+    private bool ChainRuleSetApply(int ruleSet, in ChainMatch m, ulong digest = ulong.MaxValue)
     {
         if (ruleSet == 0)
         {
@@ -1294,7 +1483,8 @@ internal sealed partial class ApplyContext
         skippy.SetMatchFunc(MatchKind.Always, 0);
         int unsafeTo = -1, unsafeTo2 = 0;
         bool hasSecond = false;
-        GlyphInfo first, second = default;
+        ref GlyphInfo first = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
+        ref GlyphInfo second = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
         bool matched = skippy.Next(out int unsafeTo1);
         if (matched)
         {
@@ -1302,7 +1492,7 @@ internal sealed partial class ApplyContext
             {
                 return ChainRuleSetApplySlow(ruleSet, numRules, m);
             }
-            first = Buffer.Info[skippy.Idx];
+            first = ref Buffer.Info[skippy.Idx];
             unsafeTo1 = skippy.Idx + 1;
         }
         else
@@ -1335,23 +1525,34 @@ internal sealed partial class ApplyContext
             {
                 return ChainRuleSetApplySlow(ruleSet, numRules, m);
             }
-            second = Buffer.Info[skippy.Idx];
+            second = ref Buffer.Info[skippy.Idx];
             hasSecond = true;
             unsafeTo2 = skippy.Idx + 1;
+        }
+        // Glyph ids or classes of the first two glyphs as input and as lookahead, each looked up once when first needed.
+        long firstInput = m.Input == MatchKind.None ? -1 : MatchValue(m.Input, m.InputData, ref first);
+        long firstLookahead = -1, secondInput = -1, secondLookahead = -1;
+        if (MissesRuleSetDigest(digest, firstInput))
+        {
+            Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo1);
+            return false;
         }
         for (int i = 0; i < numRules; i++)
         {
             int r = Off16(ruleSet, 2 + (i * 2));
             ChainRuleLayout(t, r, out _, out int lenP1, out int input, out int lookaheadLen, out int lookahead);
             bool firstOk = lenP1 > 1
-                ? (m.Input == MatchKind.None || Match(m.Input, m.InputData, first, R.U16(t, input)))
-                : (lookaheadLen == 0 || m.Lookahead == MatchKind.None || Match(m.Lookahead, m.LookaheadData, first, R.U16(t, lookahead)));
+                ? (m.Input == MatchKind.None || firstInput == R.U16(t, input))
+                : (lookaheadLen == 0 || m.Lookahead == MatchKind.None
+                    || (firstLookahead >= 0 ? firstLookahead : (firstLookahead = MatchValue(m.Lookahead, m.LookaheadData, ref first))) == R.U16(t, lookahead));
             if (firstOk)
             {
                 lenP1 = Math.Max(lenP1, 1);
                 bool secondOk = !hasSecond || (lenP1 > 2
-                    ? (m.Input == MatchKind.None || Match(m.Input, m.InputData, second, R.U16(t, input + 2)))
-                    : (lookaheadLen <= 2 - lenP1 || m.Lookahead == MatchKind.None || Match(m.Lookahead, m.LookaheadData, second, R.U16(t, lookahead + ((2 - lenP1) * 2)))));
+                    ? (m.Input == MatchKind.None
+                        || (secondInput >= 0 ? secondInput : (secondInput = MatchValue(m.Input, m.InputData, ref second))) == R.U16(t, input + 2))
+                    : (lookaheadLen <= 2 - lenP1 || m.Lookahead == MatchKind.None
+                        || (secondLookahead >= 0 ? secondLookahead : (secondLookahead = MatchValue(m.Lookahead, m.LookaheadData, ref second))) == R.U16(t, lookahead + ((2 - lenP1) * 2))));
                 if (secondOk)
                 {
                     if (ChainRuleApply(r, m))
@@ -1418,7 +1619,7 @@ internal sealed partial class ApplyContext
         return false;
     }
 
-    /// <summary>ChainContext subtable formats 1–3 (GSUB 6 / GPOS 8).</summary>
+    /// <summary>ChainContext subtable formats 1–3 (GSUB 6 / GPOS 8); the format 2 caches as for <see cref="ContextApply"/>.</summary>
     public bool ChainContextApply(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
@@ -1446,10 +1647,32 @@ internal sealed partial class ApplyContext
                 int backtrackClassDef = Off16(sub, 4);
                 int inputClassDef = Off16(sub, 6);
                 int lookaheadClassDef = Off16(sub, 8);
-                uint klass = ClassDef.Get(t, inputClassDef, glyph);
+                MatchKind backtrackKind, inputKind, lookaheadKind;
+                if (_classCacheActive && ContextCache.IsCacheUser(cache, ContextCache.ChainBlocks))
+                {
+                    // The hot subtable: input classes in the syllable byte's high nibble, lookahead (and backtrack,
+                    // when it uses the same class definition) in the low nibble, misses through the mapping caches.
+                    SetClassCache(cache);
+                    inputKind = MatchKind.ClassCachedHigh;
+                    lookaheadKind = MatchKind.ClassCachedLow;
+                    backtrackKind = backtrackClassDef == lookaheadClassDef ? MatchKind.ClassCachedLow : MatchKind.ClassMappedBacktrack;
+                }
+                else if (cache is not null && _classCaches)
+                {
+                    SetClassCache(cache);
+                    inputKind = MatchKind.ClassMappedInput;
+                    lookaheadKind = MatchKind.ClassMappedLookahead;
+                    backtrackKind = backtrackClassDef == lookaheadClassDef ? MatchKind.ClassMappedLookahead : MatchKind.ClassMappedBacktrack;
+                }
+                else
+                {
+                    inputKind = lookaheadKind = backtrackKind = MatchKind.Class;
+                }
+                uint klass = GetClass(inputKind, inputClassDef, ref Buffer.Cur());
                 int count = R.U16(t, sub + 10);
                 int rs = klass < count ? Off16(sub, 12 + ((int)klass * 2)) : 0;
-                return ChainRuleSetApply(rs, new ChainMatch(MatchKind.Class, backtrackClassDef, MatchKind.Class, inputClassDef, MatchKind.Class, lookaheadClassDef));
+                ulong digest = _classCaches ? ContextCache.RuleSetDigest(cache, ContextCache.ChainBlocks, klass) : ulong.MaxValue;
+                return ChainRuleSetApply(rs, new ChainMatch(backtrackKind, backtrackClassDef, inputKind, inputClassDef, lookaheadKind, lookaheadClassDef), digest);
             }
             case 3:
             {

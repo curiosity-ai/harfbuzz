@@ -19,6 +19,8 @@ Workload[] workloads =
     new("arabic", "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf", "اللغة العربية جميلة جدا، وهي لغة القرآن الكريم والشعر العربي"),
     new("devanagari", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "हिन्दी भाषा में संयुक्ताक्षर जैसे क्ष त्र ज्ञ और श्र बनते हैं"),
     new("thai", "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf", "ภาษาไทยเป็นภาษาที่มีวรรณยุกต์และสระที่ซับซ้อน"),
+    // 52 ChainContextFormat2 subtables: the class caches' workload.
+    new("nastaliq", "/usr/share/fonts/truetype/noto/NotoNastaliqUrdu-Regular.ttf", "اردو زبان کی خوبصورتی اس کے رسم الخط میں ہے، جو نستعلیق کہلاتا ہے"),
 ];
 
 string? filter = args.Length > 0 ? args[0] : null;

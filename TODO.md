@@ -74,6 +74,10 @@ and its v-origin cache makes some results depend on earlier calls.
 | arabic (Noto Naskh) | 60 | 12.9 | 6.0 | 4.7 | 1.3 |
 | devanagari (Noto Sans) | 61 | 27.7 | 16.7 | 11.5 | 1.5 |
 | thai (Noto Sans) | 45 | 10.8 | 6.0 | 4.6 | 1.3 |
+| nastaliq (Noto Nastaliq Urdu) | 65 | 77.8 | 50.9 | 32.7 | 1.6 |
+
+nastaliq (52 ChainContextFormat2 subtables) was added for the (Chain)ContextFormat2 class caches: "before" is
+0.1.0-preview.10, the other rows did not move with them (within ±2%, the spread between builds).
 
 "Before" is 0.1.0-preview.6 measured in the same window; managed numbers are the median of 5 fresh
 processes (`HB_BENCH_MANAGED_ONLY=1` skips native, `HB_BENCH_REPO` runs a copied build), the harness
@@ -95,12 +99,21 @@ What made shaping fast, in order of effect (all exact: no shaping output changes
 - lookups skipped when their second glyphs miss the buffer digest (`digest_second`, unless
   unsafe-to-concat flags are produced)
 - bitmap pre-filters before the decomposition, composition and mirroring binary searches
+- (Chain)ContextFormat2 class caches (`ContextCache`, nastaliq 77.8 → 50.9 µs): HarfBuzz's syllable-byte
+  class cache for each lookup's costliest format 2 subtable while it is applied forward (`cache_enter`; not
+  while a syllabic shaper keeps syllables, `Buffer.SyllableAllocated`; substituted glyphs get 255 again),
+  mapping caches for input and lookahead classes, and per-rule-set first-class digests. Beyond HarfBuzz
+  (same answers): ContextFormat2 and chain backtrack classes also get mapping caches, classes that do not fit
+  the syllable byte's nibbles fall back to them, and the rule-set loops look the first two glyphs' classes up
+  once instead of per rule. One deliberate difference: HarfBuzz tests the digest before looking at the second
+  glyph, which skips the slow path a skippable second glyph takes and can change unsafe-to-concat flags; here
+  the digest is tested after it, so output stays as before. `ContextCacheTests` shape random strings with and
+  without the caches (`ApplyContext.ClassCachesDisabled`) and a crafted font for the invalidation.
 
 Tried without gain: hoisting the lookup digest/mask/props into locals in `ApplyForward` (2–5% slower
 across processes, reverted).
 
-Remaining ideas: HarfBuzz's (Chain)ContextFormat2 class caches (input/lookahead mapping caches, the
-syllable-byte "hot subtable" class cache and per-rule-set first-class digests), the hb-ot-font advance
+Remaining ideas: the hb-ot-font advance
 cache for variable fonts, a cheaper GetGlyphHAdvance (`PositionDefault` is 3–5%), and the Indic
 per-shape `would_substitute` calls (2% of devanagari).
 

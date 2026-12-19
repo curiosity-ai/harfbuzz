@@ -767,7 +767,7 @@ internal readonly struct MortMorx
                     _matchLength = 0;
                     break;
                 }
-                if (!buffer.MoveTo(_matchPositions[--cursor % AatConst.MaxContextLength]))
+                if (!c.MoveTo(_matchPositions[--cursor % AatConst.MaxContextLength]))
                 {
                     return;
                 }
@@ -806,7 +806,7 @@ internal readonly struct MortMorx
                     int ligEnd = _matchPositions[(_matchLength - 1) % AatConst.MaxContextLength] + 1;
                     while (_matchLength - 1 > cursor)
                     {
-                        if (!buffer.MoveTo(_matchPositions[--_matchLength % AatConst.MaxContextLength]))
+                        if (!c.MoveTo(_matchPositions[--_matchLength % AatConst.MaxContextLength]))
                         {
                             return;
                         }
@@ -815,7 +815,7 @@ internal readonly struct MortMorx
                             return;
                         }
                     }
-                    if (!buffer.MoveTo(ligEnd))
+                    if (!c.MoveTo(ligEnd))
                     {
                         return;
                     }
@@ -824,7 +824,7 @@ internal readonly struct MortMorx
                 actionData += 4;
             }
             while ((action & LigActionLast) == 0);
-            buffer.MoveTo(end);
+            c.MoveTo(end);
         }
     }
 
@@ -881,7 +881,7 @@ internal readonly struct MortMorx
                 }
                 bool before = (flags & MarkedInsertBefore) != 0;
                 int end = buffer.OutLen;
-                if (!buffer.MoveTo(_mark))
+                if (!c.MoveTo(_mark))
                 {
                     return;
                 }
@@ -897,7 +897,7 @@ internal readonly struct MortMorx
                 {
                     buffer.SkipGlyph();
                 }
-                if (!buffer.MoveTo(end + count))
+                if (!c.MoveTo(end + count))
                 {
                     return;
                 }
@@ -934,7 +934,7 @@ internal readonly struct MortMorx
                 {
                     buffer.SkipGlyph();
                 }
-                buffer.MoveTo((flags & AatConst.DontAdvance) != 0 ? end : end + count);
+                c.MoveTo((flags & AatConst.DontAdvance) != 0 ? end : end + count);
             }
         }
     }

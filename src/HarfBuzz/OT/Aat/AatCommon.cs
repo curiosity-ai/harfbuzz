@@ -628,6 +628,20 @@ internal ref struct AatApplyContext
         }
     }
 
+    /// <summary>
+    /// <c>hb_buffer_t::move_to</c>, refusing positions past the end, which HarfBuzz only asserts against:
+    /// malformed ligature or insertion actions can ask for them.
+    /// </summary>
+    public readonly bool MoveTo(int i)
+    {
+        Buffer buffer = Buffer;
+        if (i < 0 || i > buffer.OutLen + (buffer.Len - buffer.Idx))
+        {
+            return false;
+        }
+        return buffer.MoveTo(i);
+    }
+
     public void ReverseBuffer()
     {
         Buffer.Reverse();

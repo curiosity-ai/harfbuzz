@@ -4,12 +4,12 @@ namespace HarfBuzz.OT.Layout;
 internal sealed partial class ApplyContext
 {
     /// <summary>Applies one GSUB subtable of <paramref name="type"/> at <c>buffer.idx</c>.</summary>
-    private bool ApplySubst(int type, int sub) => type switch
+    private bool ApplySubst(int type, int sub, ushort[]? cache) => type switch
     {
         1 => SingleSubst(sub),
         2 => MultipleSubst(sub),
         3 => AlternateSubst(sub),
-        4 => LigatureSubst(sub),
+        4 => LigatureSubst(sub, cache),
         5 => ContextApply(sub),
         6 => ChainContextApply(sub),
         8 => ReverseChainSingleSubst(sub),
@@ -133,14 +133,14 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool LigatureSubst(int sub)
+    private bool LigatureSubst(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         if (R.U16(t, sub) != 1)
         {
             return false;
         }
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint);
+        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;

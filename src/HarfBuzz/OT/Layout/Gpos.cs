@@ -13,10 +13,10 @@ internal sealed partial class ApplyContext
     private const uint XPlacement = 0x0001, YPlacement = 0x0002, XAdvance = 0x0004, YAdvance = 0x0008,
         XPlaDevice = 0x0010, YPlaDevice = 0x0020, XAdvDevice = 0x0040, YAdvDevice = 0x0080, DevicesMask = 0x00F0;
 
-    private bool ApplyPos(int type, int sub) => type switch
+    private bool ApplyPos(int type, int sub, ushort[]? cache) => type switch
     {
         1 => SinglePos(sub),
-        2 => PairPos(sub),
+        2 => PairPos(sub, cache),
         3 => CursivePos(sub),
         4 => MarkBasePos(sub),
         5 => MarkLigPos(sub),
@@ -174,7 +174,7 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool PairPos(int sub)
+    private bool PairPos(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         int format = R.U16(t, sub);
@@ -183,7 +183,7 @@ internal sealed partial class ApplyContext
             return false;
         }
         Buffer buffer = Buffer;
-        int index = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint);
+        int index = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
@@ -205,8 +205,8 @@ internal sealed partial class ApplyContext
 
         int classDef1 = Off16(sub, 8), classDef2 = Off16(sub, 10);
         uint class1Count = R.U16(t, sub + 12), class2Count = R.U16(t, sub + 14);
-        uint klass1 = ClassDef.Get(t, classDef1, buffer.Cur().Codepoint);
-        uint klass2 = ClassDef.Get(t, classDef2, buffer.Info[skippy.Idx].Codepoint);
+        uint klass1 = ClassDef.Get(t, classDef1, buffer.Cur().Codepoint, cache, 1);
+        uint klass2 = ClassDef.Get(t, classDef2, buffer.Info[skippy.Idx].Codepoint, cache, 2);
         if (klass1 >= class1Count || klass2 >= class2Count)
         {
             buffer.UnsafeToConcat(buffer.Idx, skippy.Idx + 1);

@@ -1,5 +1,6 @@
 // Port of hb-ot-layout-common.hh (Coverage, ClassDef, Device, ScriptList/LangSys, FeatureList,
 // FeatureVariations, LookupList) and hb-ot-layout-gdef-table.hh / OT/Layout/GDEF/GDEF.hh.
+using System.Runtime.CompilerServices;
 using HarfBuzz.OT.Var;
 
 namespace HarfBuzz.OT.Layout;
@@ -26,9 +27,77 @@ internal static class GlyphPropsFlags
     public const ushort Preserve = Substituted | Ligated | Multiplied;
 }
 
+/// <summary>
+/// <c>hb_ot_layout_mapping_cache_t</c> (<c>hb_cache_t&lt;16, 8, 8&gt;</c>): a lock-free glyph → small value
+/// cache of 256 16-bit entries, each holding the glyph's high 8 bits and an 8-bit value. Entries are
+/// written in one aligned 16-bit store, so threads sharing a face see either a valid entry or a miss.
+/// A lookup subtable's caches are consecutive 256-entry blocks of one array (<see cref="LookupInfo.SubtableCaches"/>).
+/// </summary>
+internal static class MappingCache
+{
+    public const int Size = 256;
+    public const uint MaxValue = 255;
+    private const ushort Empty = 0xFFFF;
+
+    public static ushort[] Create(int blocks)
+    {
+        var values = new ushort[blocks * Size];
+        values.AsSpan().Fill(Empty);
+        return values;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryGet(ushort[] cache, int block, uint key, out uint value)
+    {
+        uint v = cache[(block * Size) + (int)(key & (Size - 1))];
+        value = v & MaxValue;
+        return ((key >> 16) | ((v >> 8) ^ (key >> 8)) | (v == Empty ? 1u : 0u)) == 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Set(ushort[] cache, int block, uint key, uint value)
+    {
+        if (((key >> 16) | (value >> 8)) != 0)
+        {
+            return;
+        }
+        cache[(block * Size) + (int)(key & (Size - 1))] = (ushort)(((key >> 8) << 8) | value);
+    }
+}
+
 internal static class Coverage
 {
     public const int NotCovered = -1;
+
+    /// <summary><c>get_coverage (glyph, cache)</c> with a <see cref="MappingCache"/> block.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Get(ReadOnlySpan<byte> t, int offset, uint glyph, ushort[]? cache, int block)
+    {
+        if (cache is null)
+        {
+            return Get(t, offset, glyph);
+        }
+        if (MappingCache.TryGet(cache, block, glyph, out uint v))
+        {
+            return v < MappingCache.MaxValue ? (int)v : NotCovered;
+        }
+        return GetAndCache(t, offset, glyph, cache, block);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int GetAndCache(ReadOnlySpan<byte> t, int offset, uint glyph, ushort[] cache, int block)
+    {
+        int index = Get(t, offset, glyph);
+        if (index == NotCovered)
+        {
+            MappingCache.Set(cache, block, glyph, MappingCache.MaxValue);
+        }
+        else if ((uint)index < MappingCache.MaxValue)
+        {
+            MappingCache.Set(cache, block, glyph, (uint)index);
+        }
+        return index;
+    }
 
     public static int Get(ReadOnlySpan<byte> t, int offset, uint glyph)
     {
@@ -122,6 +191,29 @@ internal static class Coverage
 
 internal static class ClassDef
 {
+    /// <summary><c>get_class (glyph, cache)</c> with a <see cref="MappingCache"/> block.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Get(ReadOnlySpan<byte> t, int offset, uint glyph, ushort[]? cache, int block)
+    {
+        if (cache is null)
+        {
+            return Get(t, offset, glyph);
+        }
+        if (MappingCache.TryGet(cache, block, glyph, out uint v))
+        {
+            return v;
+        }
+        return GetAndCache(t, offset, glyph, cache, block);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static uint GetAndCache(ReadOnlySpan<byte> t, int offset, uint glyph, ushort[] cache, int block)
+    {
+        uint klass = Get(t, offset, glyph);
+        MappingCache.Set(cache, block, glyph, klass);
+        return klass;
+    }
+
     public static uint Get(ReadOnlySpan<byte> t, int offset, uint glyph)
     {
         if (offset <= 0)
@@ -352,6 +444,12 @@ internal sealed class LookupInfo
 
     /// <summary>The union of <see cref="SubtableDigests"/>.</summary>
     public SetDigest Digest;
+
+    /// <summary>
+    /// Per-subtable <see cref="MappingCache"/> blocks (the accelerator's <c>external_cache</c>, created for the
+    /// first 8 subtables like HarfBuzz), null for subtables without one. Shared by every thread shaping with the face.
+    /// </summary>
+    public ushort[]?[] SubtableCaches = [];
 }
 
 /// <summary>The GSUB/GPOS common header (<c>GSUBGPOS</c>) with script, feature and lookup lists.</summary>
@@ -743,12 +841,35 @@ internal sealed class GsubGpos
         info.Subtables = [.. subs];
         info.SubtableTypes = [.. types];
         info.SubtableDigests = new SetDigest[subs.Count];
+        info.SubtableCaches = new ushort[]?[subs.Count];
         for (int i = 0; i < subs.Count; i++)
         {
+            if (i < 8)
+            {
+                info.SubtableCaches[i] = CreateSubtableCache(t, subs[i], types[i]);
+            }
             info.SubtableDigests[i] = SubtableDigest(t, subs[i], types[i]);
             info.Digest.Union(info.SubtableDigests[i]);
         }
         return info;
+    }
+
+    /// <summary><c>external_cache_create</c>: mapping caches for the subtables that HarfBuzz caches.</summary>
+    private ushort[]? CreateSubtableCache(ReadOnlySpan<byte> t, int sub, int type)
+    {
+        if (sub == 0)
+        {
+            return null;
+        }
+        int format = R.U16(t, sub);
+        int blocks = (IsGsub, type, format) switch
+        {
+            (false, 2, 1) => 1, // PairPosFormat1: coverage
+            (false, 2, 2) => 3, // PairPosFormat2: coverage, classDef1, classDef2
+            (true, 4, 1) => 1, // LigatureSubstFormat1: coverage
+            _ => 0,
+        };
+        return blocks == 0 ? null : MappingCache.Create(blocks);
     }
 
     /// <summary>

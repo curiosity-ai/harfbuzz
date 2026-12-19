@@ -104,7 +104,7 @@ public static class Shaper
             plan = ShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1]);
             face.ShapePlans.TryAdd(key, plan);
         }
-        OtShape.Shape(plan, font, buffer, features.ToArray());
+        OtShape.Shape(plan, font, buffer, features);
         return true;
     }
 

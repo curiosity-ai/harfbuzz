@@ -367,4 +367,44 @@ internal static partial class OtTag
             AllTagsFromScript(script, ref scriptCount, scriptTags);
         }
     }
+
+    /// <summary><c>hb_ot_tag_to_script</c>.</summary>
+    public static Script ScriptFromOtTag(uint tag)
+    {
+        byte digit = (byte)tag;
+        if (digit is (byte)'2' or (byte)'3')
+        {
+            return (tag & 0xFFFFFF32u) switch
+            {
+                0x626E6732u => Script.FromIso("Beng"),
+                0x64657632u => Script.FromIso("Deva"),
+                0x676A7232u => Script.FromIso("Gujr"),
+                0x67757232u => Script.FromIso("Guru"),
+                0x6B6E6432u => Script.FromIso("Knda"),
+                0x6D6C6D32u => Script.FromIso("Mlym"),
+                0x6F727932u => Script.FromIso("Orya"),
+                0x746D6C32u => Script.FromIso("Taml"),
+                0x74656C32u => Script.FromIso("Telu"),
+                0x6D796D32u => Script.FromIso("Mymr"),
+                _ => Script.Unknown,
+            };
+        }
+        if (tag == DefaultScript)
+        {
+            return Script.Invalid;
+        }
+        if (tag == MathScript)
+        {
+            return Script.FromIso("Zmth");
+        }
+        if ((tag & 0x0000FF00u) == 0x00002000u)
+        {
+            tag |= (tag >> 8) & 0x0000FF00u;
+        }
+        if ((tag & 0x000000FFu) == 0x00000020u)
+        {
+            tag |= (tag >> 8) & 0x000000FFu;
+        }
+        return new Script(tag & ~0x20000000u);
+    }
 }

@@ -19,12 +19,18 @@ as the work it tracks.
 ```
 HarfBuzz.slnx                 solution
 src/HarfBuzz                  the library (package HarfBuzz.Net), namespace HarfBuzz
-  Tables/                     sfnt table parsers (head, hhea, maxp, cmap, glyf, CFF, name, kern, ...)
-  Layout/                     OpenType layout: GSUB/GPOS/GDEF, buffer, features (hb-ot-layout*)
-  Shaping/                    shaping plan, normalization, complex shapers (hb-ot-shape*)
+  Buffer, Face, Font, Shaper  hb-buffer, hb-face, hb-font, hb-shape (public hb-like API)
+  Unicode/                    UCD tables (generated), hb-unicode funcs, UAX #9 bidi
+  OT/                         hb-ot-face/cmap/tag/var/glyf/metrics
+  OT/Layout/                  GSUB/GPOS/GDEF apply (hb-ot-layout*)
+  OT/Shape/                   map, shape plan, pipeline, normalization, fallback, complex shapers (hb-ot-shape*)
+  Tables/                     sfnt parsers used for outlines/rasterization (glyf, CFF, name, ...)
   Raster/                     outlines → coverage (hb-raster*, hb-draw)
+  Shaping/TextShaper.cs       pixel-space convenience shaper used by GPUI (not HarfBuzz API)
   Collection/                 font discovery and matching (not part of HarfBuzz; used by GPUI)
-tests/HarfBuzz.Tests          xUnit v3 tests (Microsoft Testing Platform)
+tests/HarfBuzz.Tests          xUnit v3 tests (Microsoft Testing Platform), incl. the upstream .tests suites
+tools/HbShape                 hb-shape-like CLI: `--suite in-house [filter]` runs a suite
+scripts/                      generators for the *.Generated.cs tables (run at dev time)
 .references/harfbuzz          upstream C++ HarfBuzz (spec + test data under test/shape/data)
 pack.sh                       builds the package into artifacts/packages
 ```
@@ -74,6 +80,9 @@ AOT/trim compatible (no reflection, no `dynamic`, no runtime code generation).
 - **Allocations.** Parsing is zero-copy over the font bytes. Shaping must not
   allocate per call in steady state: reuse buffers, pool scratch arrays
   (`ArrayPool<T>`), `stackalloc` small bounded buffers, cache shape plans.
+  The module has `[SkipLocalsInit]`: a `stackalloc` buffer is garbage until written,
+  so `Clear()` it whenever the C++ relies on zero-initialization. Check allocation
+  tests in Release (Debug JIT allocates for `ReadOnlySpan<T>` static data).
   Glyph drawing uses struct/static callbacks, not closures.
 - **SIMD** where it pays off (rasterization accumulation, coverage conversion,
   set/digest operations) with a scalar fallback.

@@ -6,13 +6,13 @@ namespace HarfBuzz.OT.Shape;
 
 internal static class OtShape
 {
-    private sealed class Context
+    private readonly ref struct Context(ShapePlan plan, Font font, Buffer buffer, ReadOnlySpan<Feature> userFeatures)
     {
-        public required ShapePlan Plan;
-        public required Font Font;
-        public required Buffer Buffer;
-        public required Feature[] UserFeatures;
-        public Direction TargetDirection;
+        public readonly ShapePlan Plan = plan;
+        public readonly Font Font = font;
+        public readonly Buffer Buffer = buffer;
+        public readonly ReadOnlySpan<Feature> UserFeatures = userFeatures;
+        public readonly Direction TargetDirection = buffer.Direction;
     }
 
     private static bool IsRegionalIndicator(uint u) => u is >= 0x1F1E6u and <= 0x1F1FFu;
@@ -548,10 +548,9 @@ internal static class OtShape
     }
 
     /// <summary><c>_hb_ot_shape</c>.</summary>
-    public static void Shape(ShapePlan plan, Font font, Buffer buffer, Feature[] features)
+    public static void Shape(ShapePlan plan, Font font, Buffer buffer, ReadOnlySpan<Feature> features)
     {
-        var c = new Context { Plan = plan, Font = font, Buffer = buffer, UserFeatures = features };
-        c.TargetDirection = buffer.Direction;
+        var c = new Context(plan, font, buffer, features);
         SetUnicodeProps(buffer, plan.Map.GlobalMask);
         InsertDottedCircle(buffer, font);
         FormClusters(buffer);

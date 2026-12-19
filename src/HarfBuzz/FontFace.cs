@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using HarfBuzz.Layout;
 using HarfBuzz.Tables;
 using static HarfBuzz.BigEndian;
 
@@ -22,12 +21,6 @@ public sealed class FontFace
     private readonly CffTable? _cffTable;
     private readonly CmapTable _cmap;
     private readonly KernTable _kern;
-    private readonly OpenTypeLayout _layout;
-    private readonly Lock _planLock = new();
-    private PlanCacheEntry[] _plans = [];
-    private LookupEntry[]? _kernLookups;
-
-    private sealed record PlanCacheEntry(Tag Script, FontFeature[] Features, LookupPlan Plan);
 
     private FontFace(ReadOnlyMemory<byte> data, int faceIndex)
     {
@@ -72,7 +65,6 @@ public sealed class FontFace
         _cmap = CmapTable.Select(f, cmap, cmapLength);
         var (kern, kernLength) = tables.Find(Tags.Kern);
         _kern = KernTable.Parse(f, kern, kernLength);
-        _layout = new OpenTypeLayout(f, tables.Find(Tags.Gdef).Offset, tables.Find(Tags.Gsub).Offset, tables.Find(Tags.Gpos).Offset);
 
         HasColorGlyphs = tables.Find(Tags.Colr).Length > 0 || tables.Find(Tags.Cbdt).Length > 0 || tables.Find(Tags.Sbix).Length > 0;
         IsVariable = tables.Find(Tags.Fvar).Length > 0;
@@ -137,7 +129,10 @@ public sealed class FontFace
     /// <summary>True for variable fonts. Only the default instance is used.</summary>
     public bool IsVariable { get; }
 
-    internal OpenTypeLayout Layout => _layout;
+    private Font? _hbFont;
+
+    /// <summary>The HarfBuzz font for this face at a scale of one unit per em (positions in font units).</summary>
+    internal Font HbFont => _hbFont ?? Interlocked.CompareExchange(ref _hbFont, new Font(new Face(_data, FaceIndex)), null) ?? _hbFont;
 
     // ---------------------------------------------------------------- loading
 
@@ -352,23 +347,16 @@ public sealed class FontFace
     /// </summary>
     public int GetKerning(GlyphId left, GlyphId right)
     {
-        var f = _data.Span;
-        try
+        Font font = HbFont;
+        if (font.Face.Ot.Gpos.HasData)
         {
-            if (_layout.HasGpos)
+            int? k = OT.Layout.OtLayout.GetPairKerning(font, left.Value, right.Value);
+            if (k is { } kerning)
             {
-                var lookups = _kernLookups ??= _layout.CreatePlan(f, Tags.ScriptLatin, [], FeatureSelection.KerningOnly).Gpos;
-                if (lookups.Length > 0)
-                {
-                    return _layout.GetPairKerning(f, lookups, left.Value, right.Value);
-                }
+                return kerning;
             }
-            return _kern.IsEmpty ? 0 : _kern.Get(f, left.Value, right.Value);
         }
-        catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or FontFormatException)
-        {
-            return 0; // Malformed layout tables.
-        }
+        return _kern.IsEmpty ? 0 : GetLegacyKerning(left.Value, right.Value);
     }
 
     internal bool HasLegacyKerning => !_kern.IsEmpty;
@@ -463,47 +451,6 @@ public sealed class FontFace
         }
         var f = _data.Span;
         return GlyfTable.IsComposite(GlyfTable.GetGlyphData(f.Slice(_glyf, _glyfLength), f.Slice(_loca, _locaLength), _longLoca, GlyphCount, glyph.Value));
-    }
-
-    // ---------------------------------------------------------------- layout plans
-
-    internal LookupPlan GetPlan(Tag script, ReadOnlySpan<FontFeature> features)
-    {
-        var plans = Volatile.Read(ref _plans);
-        foreach (var entry in plans)
-        {
-            if (entry.Script == script && features.SequenceEqual(entry.Features))
-            {
-                return entry.Plan;
-            }
-        }
-        lock (_planLock)
-        {
-            foreach (var entry in _plans)
-            {
-                if (entry.Script == script && features.SequenceEqual(entry.Features))
-                {
-                    return entry.Plan;
-                }
-            }
-            LookupPlan plan;
-            try
-            {
-                plan = _layout.CreatePlan(_data.Span, script, features, FeatureSelection.Default);
-            }
-            catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or FontFormatException)
-            {
-                plan = new LookupPlan([], []); // Malformed layout tables: shape with nominal glyphs.
-            }
-            PlanCacheEntry[] grown = [.. _plans, new PlanCacheEntry(script, features.ToArray(), plan)];
-            // Keep the cache bounded; plans are cheap to rebuild.
-            if (grown.Length > 32)
-            {
-                grown = grown[^32..];
-            }
-            Volatile.Write(ref _plans, grown);
-            return plan;
-        }
     }
 
     public override string ToString() => $"{FullName} ({Weight.Value}, {Style})";

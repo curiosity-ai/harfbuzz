@@ -259,6 +259,7 @@ internal sealed class MapBuilder(Face face, ShapeLangSys langsys)
         Span<int> requiredFeatureIndex = stackalloc int[2];
         Span<uint> requiredFeatureTag = stackalloc uint[2];
         Span<int> requiredFeatureStage = stackalloc int[2];
+        requiredFeatureStage.Clear(); // SkipLocalsInit: stays 0 when the required feature is not requested.
         for (int t = 0; t < 2; t++)
         {
             m.ChosenScript[t] = LangSys.ChosenScript(t);

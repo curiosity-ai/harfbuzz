@@ -320,7 +320,20 @@ internal static class OtLayout
     public static void Apply(Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer)
     {
         GsubGpos table = tableIndex == 0 ? font.Face.Ot.Gsub : font.Face.Ot.Gpos;
-        var c = new ApplyContext(tableIndex, font, buffer, table) { FeatureMaskStarts = map.FeatureMaskStarts };
+        ApplyContext c = ApplyContext.Rent(tableIndex, font, buffer, table);
+        c.FeatureMaskStarts = map.FeatureMaskStarts;
+        try
+        {
+            ApplyStages(map, tableIndex, plan, font, buffer, table, c);
+        }
+        finally
+        {
+            ApplyContext.Return(c);
+        }
+    }
+
+    private static void ApplyStages(Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer, GsubGpos table, ApplyContext c)
+    {
         int i = 0;
         List<Map.LookupMap> lookups = map.Lookups[tableIndex];
         foreach (Map.StageMap stage in map.Stages[tableIndex])
@@ -346,5 +359,59 @@ internal static class OtLayout
                 buffer.UpdateDigest();
             }
         }
+    }
+
+    /// <summary>
+    /// The GPOS <c>kern</c>-feature adjustment of <paramref name="left"/>'s advance when followed by
+    /// <paramref name="right"/> in left-to-right Latin text, in font units; null when GPOS has no kern lookups.
+    /// </summary>
+    public static int? GetPairKerning(Font font, uint left, uint right)
+    {
+        Face face = font.Face;
+        var props = new SegmentProperties(Direction.LeftToRight, Script.Latin, Language.Default);
+        ShapePlan plan = face.ShapePlans.GetOrAdd(
+            new ShapePlanKey(props.Direction, props.Script, props.Language, "", GsubGpos.NoVariationsIndex, GsubGpos.NoVariationsIndex),
+            _ => ShapePlan.Create(face, props, default, [GsubGpos.NoVariationsIndex, GsubGpos.NoVariationsIndex]));
+        uint kernTag = OtTags.T("kern");
+        GsubGpos gpos = face.Ot.Gpos;
+        bool any = false;
+        foreach (Map.LookupMap l in plan.Map.Lookups[1])
+        {
+            any |= l.FeatureTag == kernTag;
+        }
+        if (!any)
+        {
+            return null;
+        }
+        var buffer = new Buffer();
+        buffer.Add(left, 0);
+        buffer.Add(right, 1);
+        buffer.ContentType = ContentType.Glyphs;
+        buffer.SegmentProperties = props;
+        buffer.Enter();
+        for (int i = 0; i < 2; i++)
+        {
+            buffer.Info[i].Mask = plan.Map.GlobalMask;
+        }
+        SubstituteStart(font, buffer);
+        buffer.ClearPositions();
+        int advance = font.GetGlyphHAdvance(left);
+        buffer.Pos[0].XAdvance = advance;
+        buffer.Pos[1].XAdvance = font.GetGlyphHAdvance(right);
+        PositionStart(buffer);
+        var c = new ApplyContext(1, font, buffer, gpos) { FeatureMaskStarts = plan.Map.FeatureMaskStarts };
+        foreach (Map.LookupMap lookup in plan.Map.Lookups[1])
+        {
+            if (lookup.FeatureTag != kernTag || gpos.GetLookup(lookup.Index) is not { } l)
+            {
+                continue;
+            }
+            c.LookupIndex = lookup.Index;
+            c.SetLookupMask(lookup.Mask, init: false);
+            ApplyString(c, l, alwaysInplace: true);
+        }
+        int kerning = buffer.Pos[0].XAdvance - advance;
+        buffer.Leave();
+        return kerning;
     }
 }

@@ -4,7 +4,7 @@ using HarfBuzz.OT.Layout;
 namespace HarfBuzz.OT.Shape;
 
 /// <summary><c>hb_ot_shape_normalize_context_t</c>.</summary>
-internal sealed class NormalizeContext(ShapePlan plan, Buffer buffer, Font font)
+internal readonly struct NormalizeContext(ShapePlan plan, Buffer buffer, Font font)
 {
     public readonly ShapePlan Plan = plan;
     public readonly Buffer Buffer = buffer;

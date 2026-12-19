@@ -134,20 +134,31 @@ public readonly record struct Script(uint Tag)
     {
         get
         {
-            switch (ToString())
+            if (Array.BinarySearch(s_rtlScripts, Tag) >= 0)
             {
-                case "Arab" or "Hebr" or "Syrc" or "Thaa" or "Cprt" or "Khar" or "Phnx" or "Nkoo" or "Lydi"
-                    or "Avst" or "Armi" or "Phli" or "Prti" or "Sarb" or "Orkh" or "Samr" or "Mand" or "Merc" or "Mero"
-                    or "Mani" or "Mend" or "Nbat" or "Narb" or "Palm" or "Phlp" or "Hatr" or "Adlm" or "Rohg" or "Sogo"
-                    or "Sogd" or "Elym" or "Chrs" or "Yezi" or "Ougr" or "Gara" or "Sidt":
-                    return Direction.RightToLeft;
-                case "Hung" or "Ital" or "Runr" or "Tfng":
-                    return Direction.Invalid;
-                default:
-                    return Direction.LeftToRight;
+                return Direction.RightToLeft;
             }
+            return Array.BinarySearch(s_bidiScripts, Tag) >= 0 ? Direction.Invalid : Direction.LeftToRight;
         }
     }
+
+    private static uint[] SortedTags(params ReadOnlySpan<string> tags)
+    {
+        var result = new uint[tags.Length];
+        for (int i = 0; i < tags.Length; i++)
+        {
+            result[i] = HarfBuzz.Tag.FromString(tags[i]).Value;
+        }
+        Array.Sort(result);
+        return result;
+    }
+
+    private static readonly uint[] s_rtlScripts = SortedTags("Arab", "Hebr", "Syrc", "Thaa", "Cprt", "Khar", "Phnx", "Nkoo", "Lydi",
+        "Avst", "Armi", "Phli", "Prti", "Sarb", "Orkh", "Samr", "Mand", "Merc", "Mero",
+        "Mani", "Mend", "Nbat", "Narb", "Palm", "Phlp", "Hatr", "Adlm", "Rohg", "Sogo",
+        "Sogd", "Elym", "Chrs", "Yezi", "Ougr", "Gara", "Sidt");
+
+    private static readonly uint[] s_bidiScripts = SortedTags("Hung", "Ital", "Runr", "Tfng");
 
     public override string ToString() => Tag == 0 ? "" : new string([(char)(Tag >> 24), (char)((Tag >> 16) & 0xFF), (char)((Tag >> 8) & 0xFF), (char)(Tag & 0xFF)]);
 }

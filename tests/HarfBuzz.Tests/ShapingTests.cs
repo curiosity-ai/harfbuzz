@@ -161,6 +161,14 @@ public sealed class ShapingTests
     [Fact]
     public void SteadyStateShapingDoesNotAllocate()
     {
+        // Unoptimized (Debug) JIT code allocates a RuntimeFieldInfoStub every time it reads a
+        // ReadOnlySpan<T> table over static data (T wider than a byte); optimized code does not.
+        var debuggable = (System.Diagnostics.DebuggableAttribute?)Attribute.GetCustomAttribute(
+            typeof(Shaper).Assembly, typeof(System.Diagnostics.DebuggableAttribute));
+        if (debuggable?.IsJITOptimizerDisabled == true)
+        {
+            Assert.Skip("Allocation-free shaping is only guaranteed for optimized builds; run with -c Release.");
+        }
         var face = TestFonts.LilexRegular;
         var shaper = new TextShaper();
         const string text = "fn main() { let x => y != z; } // ligatures -> everywhere";

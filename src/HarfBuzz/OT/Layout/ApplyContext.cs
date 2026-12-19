@@ -402,19 +402,19 @@ internal sealed partial class ApplyContext
 
     public readonly SkippyIter IterInput = new();
     public readonly SkippyIter IterContext = new();
-    public readonly int TableIndex;
-    public readonly Font Font;
-    public readonly Face Face;
-    public readonly Buffer Buffer;
-    public readonly GsubGpos Gsubgpos;
-    public readonly Gdef Gdef;
-    public readonly Direction Direction;
+    public int TableIndex { get; private set; }
+    public Font Font { get; private set; } = null!;
+    public Face Face { get; private set; } = null!;
+    public Buffer Buffer { get; private set; } = null!;
+    public GsubGpos Gsubgpos { get; private set; } = null!;
+    public Gdef Gdef { get; private set; } = null!;
+    public Direction Direction { get; private set; }
     public uint LookupMask = 1;
     public uint FeatureMaskStarts;
     public int LookupIndex = -1;
     public uint LookupProps;
     public int NestingLevelLeft = MaxNestingLevel;
-    public readonly bool HasGlyphClasses;
+    public bool HasGlyphClasses { get; private set; }
     public bool AutoZwnj = true;
     public bool AutoZwj = true;
     public bool PerSyllable;
@@ -423,8 +423,59 @@ internal sealed partial class ApplyContext
     public int LastBase = -1;
     public int LastBaseUntil;
     public int[] MatchPositions = new int[MaxContextLength + 8];
+    private readonly int[]?[] _recursionPositions = new int[]?[MaxNestingLevel + 1];
 
-    public ApplyContext(int tableIndex, Font font, Buffer buffer, GsubGpos table)
+    [ThreadStatic]
+    private static ApplyContext? t_free0;
+    [ThreadStatic]
+    private static ApplyContext? t_free1;
+
+    public ApplyContext(int tableIndex, Font font, Buffer buffer, GsubGpos table) => Reset(tableIndex, font, buffer, table);
+
+    /// <summary>
+    /// Takes this thread's cached context for <paramref name="tableIndex"/> (or a new one when it is
+    /// in use by an outer shaping call) so steady-state shaping does not allocate. Pair with <see cref="Return"/>.
+    /// </summary>
+    public static ApplyContext Rent(int tableIndex, Font font, Buffer buffer, GsubGpos table)
+    {
+        ApplyContext? c;
+        if (tableIndex == 0)
+        {
+            c = t_free0;
+            t_free0 = null;
+        }
+        else
+        {
+            c = t_free1;
+            t_free1 = null;
+        }
+        if (c is null)
+        {
+            return new ApplyContext(tableIndex, font, buffer, table);
+        }
+        c.Reset(tableIndex, font, buffer, table);
+        return c;
+    }
+
+    /// <summary>Gives a context from <see cref="Rent"/> back to the thread cache, dropping its font and buffer references.</summary>
+    public static void Return(ApplyContext c)
+    {
+        c.Font = null!;
+        c.Face = null!;
+        c.Buffer = null!;
+        c.Gsubgpos = null!;
+        c.Gdef = null!;
+        if (c.TableIndex == 0)
+        {
+            t_free0 = c;
+        }
+        else
+        {
+            t_free1 = c;
+        }
+    }
+
+    private void Reset(int tableIndex, Font font, Buffer buffer, GsubGpos table)
     {
         TableIndex = tableIndex;
         Font = font;
@@ -434,6 +485,18 @@ internal sealed partial class ApplyContext
         Gdef = font.Face.Ot.Gdef;
         Direction = buffer.Direction;
         HasGlyphClasses = Gdef.HasGlyphClasses;
+        LookupMask = 1;
+        FeatureMaskStarts = 0;
+        LookupIndex = -1;
+        LookupProps = 0;
+        NestingLevelLeft = MaxNestingLevel;
+        AutoZwnj = true;
+        AutoZwj = true;
+        PerSyllable = false;
+        RandomShift = 0xFF;
+        NewSyllables = -1;
+        LastBase = -1;
+        LastBaseUntil = 0;
         InitIters();
     }
 
@@ -594,6 +657,12 @@ internal sealed partial class ApplyContext
         uint savedLookupProps = LookupProps;
         LookupIndex = lookupIndex;
         SetLookupProps(l.Props);
+
+        // The recursed lookup gets its own match positions (hb_swap with saved_match_positions);
+        // spare arrays are kept per nesting depth so recursion does not allocate in steady state.
+        int depth = MaxNestingLevel - NestingLevelLeft;
+        int[] saved = MatchPositions;
+        MatchPositions = _recursionPositions[depth] ?? new int[MaxContextLength + 8];
         bool ret;
         if (TableIndex == 0)
         {
@@ -604,6 +673,9 @@ internal sealed partial class ApplyContext
         {
             ret = ApplyLookupSubtables(l);
         }
+        _recursionPositions[depth] = MatchPositions;
+        MatchPositions = saved;
+
         LookupIndex = savedLookupIndex;
         SetLookupProps(savedLookupProps);
         return ret;

@@ -70,23 +70,44 @@ as HarfBust and truncated CBLC subtables) and Mac cmap encodings.
 
 ### Performance (`benchmarks/HarfBuzz.Benchmarks`, µs per shape call, 4-core container)
 
-| Workload | chars | managed | native 15.0 | ratio |
-|---|---|---|---|---|
-| latin-paragraph (Plex) | 116 | 34.2 | 7.0 | 4.9 |
-| latin-word | 5 | 1.3 | 0.5 | 2.6 |
-| code-ligatures (Lilex) | 88 | 49.5 | 22.7 | 2.2 |
-| cff-latin (Inter) | 44 | 7.5 | 2.6 | 2.9 |
-| arabic (Noto Naskh) | 60 | 12.0 | 4.4 | 2.7 |
-| devanagari (Noto Sans) | 61 | 26.9 | 11.3 | 2.4 |
-| thai (Noto Sans) | 45 | 10.1 | 4.5 | 2.3 |
+| Workload | chars | managed before | managed | native 15.0 | ratio |
+|---|---|---|---|---|---|
+| latin-paragraph (Plex) | 116 | 26.8 | 9.3 | 6.9 | 1.4 |
+| latin-word | 5 | 1.28 | 0.58 | 0.49 | 1.2 |
+| code-ligatures (Lilex) | 88 | 48.4 | 34.0 | 23.7 | 1.4 |
+| cff-latin (Inter) | 44 | 7.6 | 3.45 | 2.66 | 1.3 |
+| arabic (Noto Naskh) | 60 | 12.9 | 6.0 | 4.7 | 1.3 |
+| devanagari (Noto Sans) | 61 | 27.7 | 16.7 | 11.5 | 1.5 |
+| thai (Noto Sans) | 45 | 10.8 | 6.0 | 4.6 | 1.3 |
+
+"Before" is 0.1.0-preview.6 measured in the same window; managed numbers are the median of 5 fresh
+processes (`HB_BENCH_MANAGED_ONLY=1` skips native, `HB_BENCH_REPO` runs a copied build), the harness
+warms up for 1 s so tiered PGO settles. Native's own profile has the same shape as ours (apply_forward
+~25%, coverage searches, pair/chain-rule application), so what is left is constant factors spread over
+the apply loop, skipping iterator and subtable code rather than a missing algorithm.
 
 AAT shaping on the upstream test fonts (TestMORXTwo, TestMORXTwentynine, TestAATMort, TRAK) runs at
-1.1–2.5× native in steady state (µs per call after tiered JIT warm-up; the benchmark's 300 ms
-warm-up is too short for these and shows up to 5×).
+1.1–2.5× native in steady state (µs per call after tiered JIT warm-up).
 
-Per-subtable coverage digests and lookup skipping by buffer digest (as in HarfBuzz's
-accelerators) made this 2–8× faster; HarfBuzz's per-lookup caches (coverage/class caches,
-hot subtable cache) are not ported yet.
+What made shaping fast, in order of effect (all exact: no shaping output changes):
+- per-subtable mapping caches (`MappingCache`, `hb_cache_t<16,8,8>`): first-glyph coverage of every
+  subtable (first 32 of a lookup), PairPosFormat2 class definitions; second-glyph digests per ligature
+  set and pair set (HarfBuzz's `external_cache_t`s)
+- face-level cmap (unicode → glyph) and GDEF glyph-props caches; cmap/hmtx no longer search the table
+  directory on every call
+- `R.U16/U32` check their range once and read unaligned; GSUB/GPOS/GDEF bytes are an array segment
+  (`TableBytes`) instead of `ReadOnlyMemory.Span` on every access
+- lookups skipped when their second glyphs miss the buffer digest (`digest_second`, unless
+  unsafe-to-concat flags are produced)
+- bitmap pre-filters before the decomposition, composition and mirroring binary searches
+
+Tried without gain: hoisting the lookup digest/mask/props into locals in `ApplyForward` (2–5% slower
+across processes, reverted).
+
+Remaining ideas: HarfBuzz's (Chain)ContextFormat2 class caches (input/lookahead mapping caches, the
+syllable-byte "hot subtable" class cache and per-rule-set first-class digests), the hb-ot-font advance
+cache for variable fonts, a cheaper GetGlyphHAdvance (`PositionDefault` is 3–5%), and the Indic
+per-shape `would_substitute` calls (2% of devanagari).
 
 Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mask): 9.1 → 6.6 µs in
 0.1.0-preview.4/5, with bit-identical masks (`RasterizerGoldenTests`): flattened segments reach
@@ -179,7 +200,8 @@ Cost: Plex 'g'/'h' at 32 px bounds + mask 4.75 → 5.75 µs; CJK 4.72 → 5.08 �
 - [x] Steady-state shaping allocates nothing in optimized builds
       (`ShapingTests.SteadyStateShapingDoesNotAllocate`, skipped in Debug because unoptimized
       code allocates a stub per `ReadOnlySpan<T>` static-data read): apply contexts are
-      cached per thread, recursion match positions are kept per nesting depth
+      cached per thread, recursion match positions are kept per nesting depth, and the shape-plan
+      key compares user features through a per-thread probe (`SteadyStateShapingWithUserFeaturesDoesNotAllocate`)
 
 ## Gaps / next
 
@@ -207,10 +229,7 @@ Cost: Plex 'g'/'h' at 32 px bounds + mask 4.75 → 5.75 µs; CJK 4.72 → 5.08 �
 - [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
       transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);
       the test now warms up three rounds before measuring
-- [ ] Shaping speed: port the lookup accelerator caches (coverage/class-def caches, hot
-      subtable), then profile the remaining 2–5× gap to native
-- [ ] Remaining per-call allocations: the shape-plan cache key builds a string when user
-      features are given
+- [ ] Shaping speed: the remaining 1.2–1.5× to native (see Performance for what is left)
 - [ ] `[module: SkipLocalsInit]` is on: every `stackalloc` must be fully written before it
       is read (a missing `Clear()` in the map builder made required features flaky)
 - [ ] Subsetting (hb-subset) — out of scope unless needed

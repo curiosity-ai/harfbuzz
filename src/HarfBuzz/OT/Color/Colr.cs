@@ -163,12 +163,17 @@ internal static class Colr
         private readonly ReadOnlySpan<int> _coords;
 
         public Instancer(ReadOnlySpan<byte> colr, Font font)
+            : this(colr, font.HasNonzeroCoords ? font.Coords : default)
+        {
+        }
+
+        public Instancer(ReadOnlySpan<byte> colr, ReadOnlySpan<int> coords)
         {
             _t = colr;
             bool v1 = R.U16(colr, 0) >= 1;
             _map = v1 ? (int)R.U32(colr, 26) : 0;
             _store = v1 ? (int)R.U32(colr, 30) : 0;
-            _coords = font.HasNonzeroCoords ? font.Coords : default;
+            _coords = coords;
         }
 
         public bool HasCoords => !_coords.IsEmpty && _store != 0;
@@ -201,6 +206,9 @@ internal static class Colr
         public Decycler Layers;
         public int DepthLeft;
         public int EdgeCount;
+
+        /// <summary><c>hb_paint_context_t::local_budget</c> (<c>HB_BUDGET_GLYPH</c>), spent by color lines.</summary>
+        public long Budget;
 
         public HarfBuzz.Color GetColor(uint colorIndex, float alpha, out bool isForeground)
         {
@@ -278,12 +286,46 @@ internal static class Colr
 
     private static float FWord(ReadOnlySpan<byte> t, int o) => R.I16(t, o);
 
+    private const long GlyphBudget = 1L << 24; // HB_BUDGET_GLYPH
+
+    /// <summary>
+    /// <c>COLR::get_extents</c>: the glyph's clip box, else the extents of its paint
+    /// (<c>hb_paint_extents</c>); false if the glyph has no COLR data.
+    /// </summary>
+    public static bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents)
+    {
+        extents = default;
+        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Colr);
+        if (!HasData(t))
+        {
+            return false;
+        }
+        // COLR::get_extents builds its instancer from all the font's coordinates.
+        if (TryGetClip(t, glyph, new Instancer(t, font.Coords), out extents))
+        {
+            font.ScaleGlyphExtents(ref extents);
+            return true;
+        }
+        PaintExtentsContext c = PaintExtentsContext.Rent();
+        try
+        {
+            bool ret = PaintGlyph(font, glyph, ref c, 0, default, clip: true);
+            HbExtents e = c.Extents;
+            extents = e.IsVoid ? default : e.ToGlyphExtents();
+            return ret;
+        }
+        finally
+        {
+            c.Return();
+        }
+    }
+
     /// <summary>
     /// <c>COLR::paint_glyph</c>: paints a v1 or v0 color glyph; false if the glyph has no COLR data.
-    /// A v1 glyph without a clip box is painted unbounded (HarfBuzz first checks with
-    /// <c>hb_paint_bounded</c> that its paint is bounded).
+    /// A v1 glyph is clipped to its clip box; one without a clip box is painted only when
+    /// <c>hb_paint_bounded</c> finds its paint bounded.
     /// </summary>
-    public static bool PaintGlyph<TPaint>(Font font, uint glyph, ref TPaint funcs, uint palette, HarfBuzz.Color foreground)
+    public static bool PaintGlyph<TPaint>(Font font, uint glyph, ref TPaint funcs, uint palette, HarfBuzz.Color foreground, bool clip = true)
         where TPaint : IPaintFuncs
     {
         ReadOnlySpan<byte> t = font.Face.Table(OtTags.Colr);
@@ -309,6 +351,7 @@ internal static class Colr
             Layers = new Decycler(layerPath),
             DepthLeft = MaxNestingLevel,
             EdgeCount = MaxGraphEdgeCount,
+            Budget = GlyphBudget,
         };
         int root = c.Glyphs.Enter();
         c.Glyphs.Visit(root, glyph);
@@ -318,13 +361,31 @@ internal static class Colr
             int paint = GetBaseGlyphPaint(t, glyph);
             if (paint != 0)
             {
-                bool clip = TryGetClip(t, glyph, c.Instancer, out GlyphExtents extents);
+                bool isBounded = true;
+                GlyphExtents extents = default;
+                if (clip)
+                {
+                    if (!TryGetClip(t, glyph, c.Instancer, out extents))
+                    {
+                        clip = false;
+                        isBounded = false;
+                    }
+                    if (!isBounded)
+                    {
+                        PaintBoundedContext bounded = PaintBoundedContext.Create();
+                        PaintGlyph(font, glyph, ref bounded, palette, foreground, clip: false);
+                        isBounded = bounded.IsBounded;
+                    }
+                }
                 PaintFuncsExtensions.PushFontTransform(ref funcs, font);
                 if (clip)
                 {
                     funcs.PushClipRectangle(extents.XBearing, extents.YBearing + extents.Height, extents.XBearing + extents.Width, extents.YBearing);
                 }
-                Recurse(ref c, paint);
+                if (isBounded)
+                {
+                    Recurse(ref c, paint);
+                }
                 if (clip)
                 {
                     funcs.PopClip();
@@ -354,7 +415,7 @@ internal static class Colr
     private static void Recurse<TPaint>(ref Context<TPaint> c, int paint)
         where TPaint : IPaintFuncs
     {
-        if (c.DepthLeft <= 0 || c.EdgeCount <= 0)
+        if (c.DepthLeft <= 0 || c.EdgeCount <= 0 || c.Budget < 0)
         {
             return;
         }
@@ -649,6 +710,9 @@ internal static class Colr
             HarfBuzz.Color color = c.GetColor(R.U16(t, s + 2), F2Dot14(t, s + 4, c.Instancer.Get(v, 1)), out bool isForeground);
             stops[i] = new ColorStop(offset, isForeground, color);
         }
+        // ColorLine::get_color_stops: a gradient is one graph edge however long its color line is,
+        // and color lines can be shared, so each stop costs HB_BUDGET_16.
+        c.Budget -= 16L * count;
         var colorLine = new ColorLine(stops, extend);
         switch (g.Kind)
         {

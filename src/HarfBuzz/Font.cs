@@ -491,8 +491,9 @@ public sealed class Font
     private bool OtGlyphExtents(uint glyph, out GlyphExtents e)
     {
         e = default;
-        // hb_ot_get_glyph_extents: bitmaps first. COLR (paint extents) and VARC are not ported.
-        if (OT.Color.Sbix.TryGetExtents(this, glyph, out e, scale: true) || OT.Color.Cbdt.TryGetExtents(this, glyph, out e))
+        // hb_ot_get_glyph_extents: bitmaps, then COLR (paint extents). VARC is not ported.
+        if (OT.Color.Sbix.TryGetExtents(this, glyph, out e, scale: true) || OT.Color.Cbdt.TryGetExtents(this, glyph, out e)
+            || OT.Color.Colr.TryGetExtents(this, glyph, out e))
         {
             return true;
         }

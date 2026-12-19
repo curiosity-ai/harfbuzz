@@ -187,8 +187,8 @@ internal static class Cbdt
         font.ScaleGlyphExtents(ref e);
         float xScale = font.Face.Upem / (float)image.StrikePpemX;
         float yScale = font.Face.Upem / (float)image.StrikePpemY;
-        extents = new GlyphExtents(Font.ClampToInt(MathF.Round(e.XBearing * xScale)), Font.ClampToInt(MathF.Round(e.YBearing * yScale)),
-            Font.ClampToInt(MathF.Round(e.Width * xScale)), Font.ClampToInt(MathF.Round(e.Height * yScale)));
+        extents = new GlyphExtents(Font.ClampToInt(HbMath.RoundF(e.XBearing * xScale)), Font.ClampToInt(HbMath.RoundF(e.YBearing * yScale)),
+            Font.ClampToInt(HbMath.RoundF(e.Width * xScale)), Font.ClampToInt(HbMath.RoundF(e.Height * yScale)));
         return true;
     }
 
@@ -350,11 +350,14 @@ internal static class Sbix
             return false;
         }
         var e = new GlyphExtents(xOffset, Font.ClampToInt((long)height + yOffset), (int)width, -(int)height);
-        if (scale)
+        if (strikePpem != 0 && scale)
         {
             float s = font.Face.Upem / (float)strikePpem;
-            e = new GlyphExtents(Font.ClampToInt(MathF.Round(e.XBearing * s)), Font.ClampToInt(MathF.Round(e.YBearing * s)),
-                Font.ClampToInt(MathF.Round(e.Width * s)), Font.ClampToInt(MathF.Round(e.Height * s)));
+            e = new GlyphExtents(Font.ClampToInt(HbMath.RoundF(e.XBearing * s)), Font.ClampToInt(HbMath.RoundF(e.YBearing * s)),
+                Font.ClampToInt(HbMath.RoundF(e.Width * s)), Font.ClampToInt(HbMath.RoundF(e.Height * s)));
+        }
+        if (scale)
+        {
             font.ScaleGlyphExtents(ref e);
         }
         extents = e;

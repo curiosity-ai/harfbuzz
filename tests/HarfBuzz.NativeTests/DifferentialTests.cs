@@ -14,7 +14,7 @@ public sealed partial class DifferentialTests
 {
     // Maximum number of bundled and upstream test fonts allowed to mismatch (the machine's system
     // fonts are reported but not counted); lower these as gaps close (TODO.md).
-    private const int CmapBaseline = 3;
+    private const int CmapBaseline = 2;
     private const int MetricsBaseline = 25;
     private const int OutlineBaseline = 3;
     private const int ShapingBaseline = 275;

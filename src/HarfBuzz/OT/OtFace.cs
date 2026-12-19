@@ -576,7 +576,9 @@ internal sealed class CmapAccelerator
                 {
                     return true;
                 }
-                int i = unicode > 0xFFFF ? -1 : StaticTables.UnicodeToMacRomanKeys.BinarySearch((ushort)unicode);
+                // unicode_to_macroman compares with _hb_cmp_operator<uint16_t, uint16_t>: the code point is
+                // truncated to 16 bits, so U+100A0 finds U+00A0 as in HarfBuzz.
+                int i = StaticTables.UnicodeToMacRomanKeys.BinarySearch((ushort)unicode);
                 return i >= 0 && Lookup(t, StaticTables.UnicodeToMacRomanValues[i], out glyph);
         }
         return false;

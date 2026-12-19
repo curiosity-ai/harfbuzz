@@ -97,6 +97,19 @@ time, and the canvas is not cleared twice. Most of the time is `AddLine` itself 
 Remaining in-house failures by file: color-fonts 1 (a CBLC index subtable 1 byte short that
 HarfBuzz's sanitizer neuters), directwrite 1, harfbust 1 (sanitizer), collections 1 (dfont).
 
+### Hinting (`Raster/Hinting/`, `GlyphHinting.Smooth`)
+
+A port of what swash 0.2.10 (GPUI's Linux rasterizer, `.hint(true)`) runs through skrifa 0.40.0 with
+`HintingMode::Smooth { lcd_subpixel: Horizontal, preserve_linear_metrics: true }`: the TrueType
+bytecode interpreter (FreeType v40 with backward compatibility: only y moves), skrifa's FreeType-style
+glyf scaler (26.6 points, phantom points, composites) and CFF hinting (blue zones, stem hints, hint maps,
+FreeType's DICT number parsing). `HintingOracleTests` compare outlines with swash fixtures written by
+`scripts/hinting-oracle/generate.sh` (a Rust program pinned to GPUI's crate versions); every point is
+equal. Swept by hand against the oracle (all glyphs, 3–7 sizes incl. 19.5 and 26): IBM Plex Sans ×4,
+Lilex ×3, Noto Sans Arabic/Hebrew/Devanagari, DejaVu, Liberation, FreeSans, Droid Sans Fallback (TrueType);
+Inter, Noto Sans CJK SC, Source Han Sans subset, URW base35, FDArrayTest257 (CFF) — no differences.
+Cost: Plex 'g'/'h' at 32 px bounds + mask 4.75 → 5.75 µs; CJK 4.72 → 5.08 µs.
+
 ## Done
 
 - [x] `.tests` runner (hb-shape emulation incl. `--features`, `--variations`, `--direction`,
@@ -170,6 +183,11 @@ HarfBuzz's sanitizer neuters), directwrite 1, harfbust 1 (sanitizer), collection
 
 ## Gaps / next
 
+- [ ] Hinting: skrifa's automatic hinter (used by swash for glyf fonts without instructions; those are
+      drawn as skrifa draws them unhinted, 26.6-scaled), implied `seac` in CFF charstrings (such glyphs
+      fail), CFF2, variation instances (gvar/cvar deltas, HVAR phantom rounding: faces from
+      `WithVariations` fall back to the unhinted float path), `Mono`/other targets, hdmx (unused while
+      linear metrics are preserved), hinted advance widths. Color (COLR) layers are drawn unhinted.
 - [ ] AAT leftovers: the public `hb_aat_layout_get_feature_types` / `feature_type_get_name_id` /
       `feature_type_get_selector_infos` API; the per-subtable class caches (speed only);
       `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);

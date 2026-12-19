@@ -1,4 +1,5 @@
 // Port of hb-ot-shape.cc: hb_ot_shape_planner_t, hb_ot_shape_plan_t and feature collection.
+using HarfBuzz.OT.Aat;
 using HarfBuzz.OT.Layout;
 
 namespace HarfBuzz.OT.Shape;
@@ -9,6 +10,7 @@ internal sealed class ShapePlanner
     public readonly Face Face;
     public readonly SegmentProperties Props;
     public readonly MapBuilder Map;
+    public readonly AatMapBuilder AatMap;
     public readonly bool ApplyMorx;
     public readonly bool ScriptZeroMarks;
     public readonly bool ScriptFallbackPosition;
@@ -19,7 +21,9 @@ internal sealed class ShapePlanner
         Face = face;
         Props = props;
         Map = new MapBuilder(face, langsys);
-        ApplyMorx = false;
+        AatMap = new AatMapBuilder(face, props);
+        // https://github.com/harfbuzz/harfbuzz/issues/2124 (hb_ot_shape_langsys_t::init)
+        ApplyMorx = AatLayout.HasSubstitution(face) && (props.Direction.IsHorizontal() || !face.Ot.Gsub.HasData);
         Shaper = OtShaper.Categorize(props.Script, props.Direction, langsys.ChosenScript(0));
         ScriptZeroMarks = Shaper.ZeroWidthMarks != ZeroWidthMarks.None;
         ScriptFallbackPosition = Shaper.FallbackPosition;
@@ -42,6 +46,11 @@ internal sealed class ShapePlanner
             {
                 plan.UserGlobalMask |= plan.Map.GetMask(feature.Tag.Value);
             }
+        }
+
+        if (ApplyMorx)
+        {
+            AatMap.Compile(plan.AatMap);
         }
 
         plan.FracMask = plan.Map.Get1Mask(OtTags.T("frac"));
@@ -76,9 +85,16 @@ internal sealed class ShapePlanner
         }
         plan.ApplyMorx = ApplyMorx;
 
-        bool hasKerx = false;
+        bool hasKerx = AatLayout.HasPositioning(Face);
+        bool hasGsub = !ApplyMorx && Face.Ot.Gsub.HasData;
         bool hasGpos = !disableGpos && Face.Ot.Gpos.HasData;
         plan.ApplyGpos = hasGpos;
+        // Prefer GPOS over kerx if GSUB is present; https://github.com/harfbuzz/harfbuzz/issues/3008
+        if (hasKerx && !(hasGsub && hasGpos))
+        {
+            plan.ApplyKerx = true;
+            plan.ApplyGpos = false;
+        }
         bool needsKerning = !hasGposKern || !plan.ApplyGpos;
         if (needsKerning && hasKerx)
         {
@@ -97,7 +113,8 @@ internal sealed class ShapePlanner
         {
             plan.AdjustMarkPositioningWhenZeroing = false;
         }
-        plan.ApplyTrak = false;
+        // According to Ned, trak is applied by default for "modern fonts", as detected by presence of STAT table.
+        plan.ApplyTrak = AatLayout.HasTracking(Face) && Face.Aat.HasStat;
     }
 }
 
@@ -126,6 +143,32 @@ internal sealed class ShapePlan
     public bool ApplyKerx;
     public bool ApplyMorx;
     public bool ApplyTrak;
+    public readonly AatMap AatMap = new();
+    private AatUserMap? _aatUserMap;
+
+    private sealed record AatUserMap(Feature[] Features, AatMap Map);
+
+    /// <summary>
+    /// The map <c>hb_aat_layout_substitute</c> compiles for user features; cached for the last feature list,
+    /// since plans are shared by feature lists that differ only in ranges.
+    /// </summary>
+    public AatMap GetAatUserMap(Face face, ReadOnlySpan<Feature> features)
+    {
+        AatUserMap? cached = Volatile.Read(ref _aatUserMap);
+        if (cached is not null && features.SequenceEqual(cached.Features))
+        {
+            return cached.Map;
+        }
+        var builder = new AatMapBuilder(face, Props);
+        foreach (Feature f in features)
+        {
+            builder.AddFeature(f);
+        }
+        var map = new AatMap();
+        builder.Compile(map);
+        Volatile.Write(ref _aatUserMap, new AatUserMap(features.ToArray(), map));
+        return map;
+    }
 
     private static readonly (string Tag, FeatureFlags Flags)[] CommonFeatures =
     [
@@ -232,6 +275,10 @@ internal sealed class ShapePlan
         {
             OtLayout.Apply(Map, 1, this, font, buffer);
         }
+        if (ApplyKerx)
+        {
+            AatLayout.Position(this, font, buffer);
+        }
         if (ApplyKern)
         {
             Kern.Apply(this, font, buffer);
@@ -239,6 +286,10 @@ internal sealed class ShapePlan
         else if (ApplyFallbackKern)
         {
             // OpenType font functions have no kerning callbacks: _hb_ot_shape_fallback_kern is a no-op.
+        }
+        if (ApplyTrak)
+        {
+            AatLayout.Track(this, font, buffer);
         }
     }
 }

@@ -15,14 +15,14 @@ internal sealed partial class ApplyContext
 
     private bool ApplyPos(int type, int sub, ushort[]? cache) => type switch
     {
-        1 => SinglePos(sub),
+        1 => SinglePos(sub, cache),
         2 => PairPos(sub, cache),
-        3 => CursivePos(sub),
-        4 => MarkBasePos(sub),
-        5 => MarkLigPos(sub),
-        6 => MarkMarkPos(sub),
-        7 => ContextApply(sub),
-        8 => ChainContextApply(sub),
+        3 => CursivePos(sub, cache),
+        4 => MarkBasePos(sub, cache),
+        5 => MarkLigPos(sub, cache),
+        6 => MarkMarkPos(sub, cache),
+        7 => ContextApply(sub, cache),
+        8 => ChainContextApply(sub, cache),
         _ => false,
     };
 
@@ -146,10 +146,10 @@ internal sealed partial class ApplyContext
         return ApplyValue(format, baseOffset, values, ref pos);
     }
 
-    private bool SinglePos(int sub)
+    private bool SinglePos(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint);
+        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
@@ -339,7 +339,7 @@ internal sealed partial class ApplyContext
 
     // ---- Cursive.
 
-    private bool CursivePos(int sub)
+    private bool CursivePos(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         if (R.U16(t, sub) != 1)
@@ -349,7 +349,7 @@ internal sealed partial class ApplyContext
         Buffer buffer = Buffer;
         int coverage = Off16(sub, 2);
         int count = R.U16(t, sub + 4);
-        int thisIndex = Coverage.Get(t, coverage, buffer.Cur().Codepoint);
+        int thisIndex = Coverage.Get(t, coverage, buffer.Cur().Codepoint, cache, 0);
         int entry = (uint)thisIndex < (uint)count ? Off16(sub, 6 + (thisIndex * 4)) : 0;
         if (entry == 0)
         {
@@ -362,7 +362,7 @@ internal sealed partial class ApplyContext
             buffer.UnsafeToConcatFromOutBuffer(unsafeFrom, buffer.Idx + 1);
             return false;
         }
-        int prevIndex = Coverage.Get(t, coverage, buffer.Info[skippy.Idx].Codepoint);
+        int prevIndex = Coverage.Get(t, coverage, buffer.Info[skippy.Idx].Codepoint, cache, 0);
         int exit = (uint)prevIndex < (uint)count ? Off16(sub, 6 + (prevIndex * 4) + 2) : 0;
         if (exit == 0)
         {
@@ -650,7 +650,7 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool MarkBasePos(int sub)
+    private bool MarkBasePos(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         if (R.U16(t, sub) != 1)
@@ -658,7 +658,7 @@ internal sealed partial class ApplyContext
             return false;
         }
         Buffer buffer = Buffer;
-        int markIndex = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint);
+        int markIndex = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (markIndex == Coverage.NotCovered)
         {
             return false;
@@ -677,7 +677,7 @@ internal sealed partial class ApplyContext
         return MarkArrayApply(Off16(sub, 8), markIndex, baseIndex, Off16(sub, 10), R.U16(t, sub + 6), idx);
     }
 
-    private bool MarkLigPos(int sub)
+    private bool MarkLigPos(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         if (R.U16(t, sub) != 1)
@@ -685,7 +685,7 @@ internal sealed partial class ApplyContext
             return false;
         }
         Buffer buffer = Buffer;
-        int markIndex = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint);
+        int markIndex = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (markIndex == Coverage.NotCovered)
         {
             return false;
@@ -718,7 +718,7 @@ internal sealed partial class ApplyContext
         return MarkArrayApply(Off16(sub, 8), markIndex, compIndex, ligAttach, R.U16(t, sub + 6), idx);
     }
 
-    private bool MarkMarkPos(int sub)
+    private bool MarkMarkPos(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         if (R.U16(t, sub) != 1)
@@ -726,7 +726,7 @@ internal sealed partial class ApplyContext
             return false;
         }
         Buffer buffer = Buffer;
-        int mark1Index = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint);
+        int mark1Index = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (mark1Index == Coverage.NotCovered)
         {
             return false;

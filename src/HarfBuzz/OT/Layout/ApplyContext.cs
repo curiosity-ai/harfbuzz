@@ -1212,7 +1212,7 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary>Context subtable formats 1–3 (GSUB 5 / GPOS 7).</summary>
-    public bool ContextApply(int sub)
+    public bool ContextApply(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         uint glyph = Buffer.Cur().Codepoint;
@@ -1220,7 +1220,7 @@ internal sealed partial class ApplyContext
         {
             case 1:
             {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph);
+                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
                 if (index == Coverage.NotCovered)
                 {
                     return false;
@@ -1231,7 +1231,7 @@ internal sealed partial class ApplyContext
             }
             case 2:
             {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph);
+                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
                 if (index == Coverage.NotCovered)
                 {
                     return false;
@@ -1246,7 +1246,7 @@ internal sealed partial class ApplyContext
             {
                 int glyphCount = R.U16(t, sub + 2);
                 int lookupCount = R.U16(t, sub + 4);
-                int index = Coverage.Get(t, Off16(sub, 6), glyph);
+                int index = Coverage.Get(t, Off16(sub, 6), glyph, cache, 0);
                 if (index == Coverage.NotCovered)
                 {
                     return false;
@@ -1419,7 +1419,7 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary>ChainContext subtable formats 1–3 (GSUB 6 / GPOS 8).</summary>
-    public bool ChainContextApply(int sub)
+    public bool ChainContextApply(int sub, ushort[]? cache)
     {
         ReadOnlySpan<byte> t = T;
         uint glyph = Buffer.Cur().Codepoint;
@@ -1427,7 +1427,7 @@ internal sealed partial class ApplyContext
         {
             case 1:
             {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph);
+                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
                 if (index == Coverage.NotCovered)
                 {
                     return false;
@@ -1438,7 +1438,7 @@ internal sealed partial class ApplyContext
             }
             case 2:
             {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph);
+                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
                 if (index == Coverage.NotCovered)
                 {
                     return false;
@@ -1458,7 +1458,7 @@ internal sealed partial class ApplyContext
                 int inputAt = backtrack + (backtrackCount * 2);
                 int inputCount = R.U16(t, inputAt);
                 int input = inputAt + 2;
-                int index = Coverage.Get(t, Off16(sub, inputAt - sub + 2), glyph);
+                int index = Coverage.Get(t, Off16(sub, inputAt - sub + 2), glyph, cache, 0);
                 if (index == Coverage.NotCovered)
                 {
                     return false;

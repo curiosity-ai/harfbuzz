@@ -528,7 +528,7 @@ internal sealed class LookupInfo
 
     /// <summary>
     /// Per-subtable <see cref="MappingCache"/> blocks (the accelerator's <c>external_cache</c>, created for the
-    /// first 8 subtables like HarfBuzz), null for subtables without one. Shared by every thread shaping with the face.
+    /// first <see cref="GsubGpos.MaxCachedSubtables"/> subtables), null for subtables without one. Shared by every thread shaping with the face.
     /// </summary>
     public ushort[]?[] SubtableCaches = [];
 }
@@ -929,7 +929,7 @@ internal sealed class GsubGpos
         info.SubtableCaches = new ushort[]?[subs.Count];
         for (int i = 0; i < subs.Count; i++)
         {
-            if (i < 8)
+            if (i < MaxCachedSubtables)
             {
                 info.SubtableCaches[i] = CreateSubtableCache(t, subs[i], types[i]);
             }
@@ -1198,6 +1198,10 @@ internal sealed class GsubGpos
         }
     }
 
+    // HarfBuzz caches the first 8 subtables of a lookup; long chains of contextual subtables (code-ligature
+    // fonts have lookups of 30–50) are common enough to cache more. Each cache is 512 bytes per block.
+    internal const int MaxCachedSubtables = 32;
+
     /// <summary><c>external_cache_create</c>: mapping caches for the subtables that HarfBuzz caches.</summary>
     private ushort[]? CreateSubtableCache(ReadOnlySpan<byte> t, int sub, int type)
     {
@@ -1210,7 +1214,9 @@ internal sealed class GsubGpos
         {
             (false, 2, 1) => 1, // PairPosFormat1: coverage
             (false, 2, 2) => 3, // PairPosFormat2: coverage, classDef1, classDef2
-            (true, 4, 1) => 1, // LigatureSubstFormat1: coverage
+            // Every other subtable caches the coverage of its first glyph (block 0), which HarfBuzz caches
+            // for the context formats (get_coverage_binary); here it is also done for the simple ones.
+            (true, 1 or 2 or 3 or 4 or 5 or 6 or 8, _) or (false, 1 or 3 or 4 or 5 or 6 or 7 or 8, _) => 1,
             _ => 0,
         };
         return blocks == 0 ? null : MappingCache.Create(blocks);

@@ -5,6 +5,7 @@
   <ItemGroup>
     <None Include="Fonts/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="HarfBuzzReference.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Hinting/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Unicode/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

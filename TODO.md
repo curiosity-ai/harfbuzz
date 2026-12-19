@@ -125,6 +125,13 @@ FreeType's DICT number parsing). `HintingOracleTests` compare outlines with swas
 equal. Swept by hand against the oracle (all glyphs, 3–7 sizes incl. 19.5 and 26): IBM Plex Sans ×4,
 Lilex ×3, Noto Sans Arabic/Hebrew/Devanagari, DejaVu, Liberation, FreeSans, Droid Sans Fallback (TrueType);
 Inter, Noto Sans CJK SC, Source Han Sans subset, URW base35, FDArrayTest257 (CFF) — no differences.
+GPUI's bundled Noto Sans Devanagari 2.007 (ttfautohint 1.8.4; fixture `tt-devanagari`, a subset with the original
+glyph ids) is equal at every glyph and 19 sizes from 10 to 64 px incl. GPUI's 20/30 px, and its 20 px masks at the four
+subpixel offsets are within the coverage tolerance of swash's. The Devanagari stems that differ in GPUI's text_scripts
+parity scene are not a hinting difference: Rust GPUI's `CosmicTextSystem::new` loads the system fonts, and its fallback
+picks Debian's Noto Sans Devanagari 2.001 (`/usr/share/fonts/truetype/noto`, other outlines and hinting, दु 520 units
+wide instead of 531) over the bundled 2.007; Arabic and Hebrew likewise. The port's render with the system copies of
+those three fonts differs from Rust's only in the wrapped Arabic card (and one pixel).
 Cost: Plex 'g'/'h' at 32 px bounds + mask 4.75 → 5.75 µs; CJK 4.72 → 5.08 µs.
 
 Glyf fonts without instructions (maxp `maxSizeOfInstructions` 0, no fpgm/prep) take skrifa's automatic

@@ -44,6 +44,9 @@ gen plex-regular tests/HarfBuzz.Tests/Fonts/ibm-plex-sans/IBMPlexSans-Regular.tt
 gen plex-italic tests/HarfBuzz.Tests/Fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf 0 "$latin" "11 19.5"
 gen lilex-regular tests/HarfBuzz.Tests/Fonts/lilex/Lilex-Regular.ttf 0 "$latin"
 gen lilex-bold tests/HarfBuzz.Tests/Fonts/lilex/Lilex-Bold.ttf 0 "$latin" "11 19.5"
+# GPUI's bundled Noto Sans Devanagari 2.007 (ttfautohint 1.8.4 instructions, interpreter): the text_scripts sample's
+# glyphs (conjuncts and matras by id) and the consonants at GPUI's 20 px (1x) and 30 px (1.5x).
+gen tt-devanagari tests/HarfBuzz.Tests/HintingFonts/NotoSansDevanagari-Regular-hinted-subset.ttf 0 gids:31,40,56-88,256,490,545 "13 19.5 20 30"
 gen inter-cff tests/HarfBuzz.Tests/Fonts/inter/Inter-Regular-subset.otf 0 "$latin"
 gen source-han-cid .references/harfbuzz/test/subset/data/fonts/SourceHanSans-Regular_subset.otf 0 '永中文字体渲染测试一二三国あいアイ의한' "9 13 19.5 26"
 

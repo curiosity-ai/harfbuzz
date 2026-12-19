@@ -3,6 +3,7 @@
 // the TrueType interpreter for glyf fonts with hinting instructions, CFF hinting for CFF fonts and the
 // automatic hinter otherwise.
 using System.Runtime.CompilerServices;
+using HarfBuzz.Raster.Hinting.AutoHint;
 using HarfBuzz.Raster.Hinting.Cff;
 using HarfBuzz.Raster.Hinting.TrueType;
 
@@ -17,7 +18,8 @@ public enum GlyphHinting : byte
     /// <summary>
     /// Hinted like swash/skrifa with <c>HintingMode::Smooth { lcd_subpixel: Horizontal, preserve_linear_metrics: true }</c>
     /// (what GPUI uses on Linux): the font's TrueType instructions in FreeType's v40 backward compatibility mode
-    /// (vertical hinting only), or CFF stem hinting. Fonts with neither are scaled as skrifa does, unhinted.
+    /// (vertical hinting only), CFF stem hinting, or, for TrueType fonts without instructions, skrifa's automatic
+    /// hinter (FreeType's autofit).
     /// </summary>
     Smooth,
 }
@@ -37,6 +39,7 @@ public sealed class GlyphHinter
     private readonly CffSubfont _scratchSubfont = new();
     private ulong _serial;
     private readonly TtGlyphLoader _ttLoader = new();
+    private AutoHinter? _autoHinter;
 
     // The last outline, so that bounds and rasterization of the same glyph hint it once.
     private readonly HintedOutline _last = new();
@@ -52,6 +55,19 @@ public sealed class GlyphHinter
         public readonly TtOutlines? Glyf = face.OutlineFormat == OutlineFormat.TrueType && face.Variations.IsEmpty ? TtOutlines.TryCreate(face) : null;
 
         public readonly CffOutlines? Cff = face.OutlineFormat == OutlineFormat.Cff && face.Variations.IsEmpty ? CffOutlines.TryCreate(face) : null;
+
+        private AutoHintFace? _auto;
+
+        /// <summary>The automatic hinter's state, for glyf fonts without hinting instructions.</summary>
+        public AutoHintFace AutoHint(TtOutlines glyf)
+        {
+            if (Volatile.Read(ref _auto) is { } auto)
+            {
+                return auto;
+            }
+            Interlocked.CompareExchange(ref _auto, new AutoHintFace(face, glyf), null);
+            return _auto!;
+        }
     }
 
     private sealed class Entry
@@ -101,8 +117,9 @@ public sealed class GlyphHinter
             float? ppem = pixelSize > 0 ? pixelSize : null;
             if (!glyf.PreferInterpreter)
             {
-                // TODO: skrifa's automatic hinter; until it is ported, draw as skrifa does unhinted.
-                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
+                // skrifa's Engine::AutoFallback: the automatic hinter for glyf fonts without instructions.
+                _autoHinter ??= new AutoHinter();
+                return _autoHinter.Draw(data.AutoHint(glyf), glyph.Value, glyf.UnitsPerEm > 0 ? ppem : null, HintingTarget.Swash, output);
             }
             Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, glyf, null);
             if (!entry.Enabled)

@@ -36,9 +36,38 @@ public sealed class HintingOracleTests
 
     [Theory]
     [MemberData(nameof(Fixtures))]
-    public void OutlinesMatchSwash(string fixture)
+    public void OutlinesMatchSwash(string fixture) => Compare(Path.Combine(AppContext.BaseDirectory, "Hinting", fixture + ".txt"));
+
+    /// <summary>
+    /// By-hand sweeps: set <c>HINTING_SWEEP_DIR</c> to a directory of oracle outputs in the fixture format (for
+    /// example every glyph of a font: <c>hinting-oracle font 0 13 0-999</c>; font paths may be absolute).
+    /// </summary>
+    [Fact]
+    public void SweepMatchesSwash()
     {
-        string[] lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Hinting", fixture + ".txt"));
+        string? dir = Environment.GetEnvironmentVariable("HINTING_SWEEP_DIR");
+        if (string.IsNullOrEmpty(dir))
+        {
+            Assert.Skip("HINTING_SWEEP_DIR is not set");
+        }
+        var failures = new StringBuilder();
+        foreach (string file in Directory.GetFiles(dir, "*.txt").Order(StringComparer.Ordinal))
+        {
+            try
+            {
+                Compare(file);
+            }
+            catch (Exception e) when (e is not Xunit.Sdk.SkipException)
+            {
+                failures.Append(Path.GetFileName(file)).Append(": ").Append(e.Message).Append('\n');
+            }
+        }
+        Assert.True(failures.Length == 0, failures.ToString());
+    }
+
+    private static void Compare(string fixturePath)
+    {
+        string[] lines = File.ReadAllLines(fixturePath);
         FontFace? face = null, baseFace = null;
         float size = 0;
         var hinter = new GlyphHinter();
@@ -166,8 +195,8 @@ public sealed class HintingOracleTests
         return sb.ToString();
     }
 
-    /// <summary>Maximum per-channel difference between our coverage masks and zeno's (antialiasing, not hinting).</summary>
-    private const int CoverageTolerance = 16;
+    /// <summary>Maximum per-channel difference between our coverage masks and zeno's (antialiasing, not hinting; GPUI's parity threshold).</summary>
+    private const int CoverageTolerance = 32;
 
     private static bool SameImage(string expected, string actual)
     {

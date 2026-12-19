@@ -248,6 +248,8 @@ public sealed class HintedRasterizerTests
     [InlineData("inter")]
     [InlineData("selawik-700")]
     [InlineData("adobe-vf-700")]
+    [InlineData("plex-autohint")]
+    [InlineData("mplus-autohint")]
     public void SteadyStateHintedRasterizationDoesNotAllocate(string font)
     {
         FontFace face = font switch
@@ -257,10 +259,12 @@ public sealed class HintedRasterizerTests
             // Variation instances: gvar/cvar deltas (TrueType) and CFF2 blends.
             "selawik-700" => Instance(".references/harfbuzz/test/shape/data/text-rendering-tests/fonts/Selawik-variable.ttf", 700),
             "adobe-vf-700" => Instance(".references/harfbuzz/test/subset/data/fonts/AdobeVFPrototype.otf", 700),
+            "plex-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "HintingFonts", "IBMPlexSans-Regular-unhinted.ttf"))),
+            "mplus-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/subset/data/fonts/MPLUS1-Variable.ttf"))),
             _ => TestFonts.InterCff,
         };
         var rasterizer = new GlyphRasterizer();
-        var glyphs = "Hamburgefonstiv@&é".Select(c => face.Glyph(c)).ToArray();
+        var glyphs = "Hamburgefonstiv@&é永国あ".Select(c => face.Glyph(c)).ToArray();
         var canvas = new byte[256 * 256];
         void RenderAll()
         {

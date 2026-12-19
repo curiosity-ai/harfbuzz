@@ -55,7 +55,7 @@ public static class OtColor
     public static bool GlyphHasPaint(Face face, uint glyph) => Colr.GetBaseGlyphPaint(face.Table(OtTags.Colr), glyph) != 0;
 
     public static bool HasPng(Face face) =>
-        R.U16(face.Table(OtTags.Sbix), 0) != 0 || R.U16(face.Table(OtTags.Cbdt), 0) != 0;
+        R.U16(face.Table(OtTags.Sbix), 0) != 0 || R.U16(face.Ot.Cbdt, 0) != 0;
 
     /// <summary>The glyph's PNG at the font's ppem (sbix first, then CBDT), or empty (<c>hb_ot_color_glyph_reference_png</c>).</summary>
     public static ReadOnlyMemory<byte> GlyphReferencePng(Font font, uint glyph)

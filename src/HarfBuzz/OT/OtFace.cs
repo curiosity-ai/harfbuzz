@@ -100,6 +100,30 @@ internal sealed class OtFace
 
     private Cff2? _cff2;
 
+    private int _cblcState; // 0 unknown, 1 sane, 2 rejected
+
+    /// <summary>The CBLC and CBDT tables as <c>CBDT::accelerator_t</c> holds them: empty when the sanitizer rejects them.</summary>
+    public ReadOnlySpan<byte> Cblc
+    {
+        get
+        {
+            if (_cblcState == 0)
+            {
+                _cblcState = Color.Cbdt.SanitizeCblc(Face.Table(OtTags.Cblc)) ? 1 : 2;
+            }
+            return _cblcState == 1 ? Face.Table(OtTags.Cblc) : default;
+        }
+    }
+
+    public ReadOnlySpan<byte> Cbdt
+    {
+        get
+        {
+            ReadOnlySpan<byte> cbdt = Face.Table(OtTags.Cbdt);
+            return cbdt.Length >= 4 && R.U16(cbdt, 0) is 2 or 3 ? cbdt : default;
+        }
+    }
+
     /// <summary>The CFF2 accelerator (<c>IsValid</c> false when the font has no usable CFF2 table).</summary>
     public Cff2 Cff2 => _cff2 ?? Interlocked.CompareExchange(ref _cff2, new Cff2(Face), null) ?? _cff2;
 

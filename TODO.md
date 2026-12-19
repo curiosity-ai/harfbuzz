@@ -16,9 +16,9 @@ baseline; raise the baselines with the numbers here.
 
 | Suite (`.references/harfbuzz/test/shape/data/…`) | Passing |
 |---|---|
-| in-house | 5498/5736 (95.9%), 153 skipped (unsupported options) |
+| in-house | 5726/5736 (99.8%), 153 skipped (unsupported options) |
 | aots | 276/276 (100%) |
-| text-rendering-tests | 334/437 (76.4%); every failure is a MORX/MORT (AAT) test |
+| text-rendering-tests | 437/437 (100%) |
 | GPUI reference cases (`tests/HarfBuzz.Tests/HarfBuzzReference.txt`, via `TextShaper`) | all pass |
 | Unicode BidiTest.txt / BidiCharacterTest.txt (`BidiConformanceTests`; full files opt-in) | all pass |
 
@@ -36,8 +36,8 @@ cluster level and features, and prints a minimal reproducer per mismatching font
 |---|---|---|
 | cmap (U+0000–U+1FFFF, VS) | 901/904 | 3 |
 | metrics (advances, h/v origins, extents) | 818/904 | 86 |
-| outlines (`hb_font_draw_glyph`) | 821/904 (one AAT font not counted) | 82 |
-| shaping fuzz | ~651/904 (92 AAT fonts not counted) | 258 |
+| outlines (`hb_font_draw_glyph`) | 821/904 | 83 |
+| shaping fuzz | ~575/904 (varies by ~15 between runs) | 331 |
 | color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 896/904 | 8 |
 | variations (`VariableGlyphs`: gvar outlines, advances, extents at named instance 1) | 890/904 | 14 |
 
@@ -48,9 +48,12 @@ extents (3) and an anchored composite that 15.0 places differently from 15.2 (1)
 are compared within a unit because 15.0 rounds them where 15.2 floors and ceils.
 
 Most remaining shaping differences are not port bugs: `scripts/hbref.cc` (HarfBuzz 15.2 from
-`.references`, the spec) agrees with the managed output for ~75% of them
+`.references`, the spec) agrees with the managed output for ~80% of them
 (`scripts/triage-native.py`), i.e. they are 15.0 → 15.2 changes (dotted-circle insertion after
-spaces, unsafe-to-concat flags, fallback positioning). Native 15.0 also hangs on one in-house
+spaces, unsafe-to-concat flags, fallback positioning, and every one of the ~73 AAT fonts that
+mismatch: 15.2 changed kerx/morx behavior to match CoreText). AAT fonts are counted since the
+AAT port; that raised the shaping baseline from 258 by those 73 fonts and the outline baseline by
+one (an AAT font whose glyf outline differs, not an AAT issue). Native 15.0 also hangs on one in-house
 font (timeout, reported) and its v-origin cache makes some results depend on earlier calls.
 Real gaps behind the rest: glyph extents of CFF2, COLR/CBDT/sbix and VARC glyphs (they feed
 vertical origins and fallback mark positioning), glyf outline/extents rounding and the
@@ -69,6 +72,10 @@ cmap encodings, and feature variations.
 | devanagari (Noto Sans) | 61 | 26.9 | 11.3 | 2.4 |
 | thai (Noto Sans) | 45 | 10.1 | 4.5 | 2.3 |
 
+AAT shaping on the upstream test fonts (TestMORXTwo, TestMORXTwentynine, TestAATMort, TRAK) runs at
+1.1–2.5× native in steady state (µs per call after tiered JIT warm-up; the benchmark's 300 ms
+warm-up is too short for these and shows up to 5×).
+
 Per-subtable coverage digests and lookup skipping by buffer digest (as in HarfBuzz's
 accelerators) made this 2–8× faster; HarfBuzz's per-lookup caches (coverage/class caches,
 hot subtable cache) are not ported yet.
@@ -79,9 +86,8 @@ Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mas
 min/max/float→int (its values are in range) and a single-row fast path, curve points are computed four at a
 time, and the canvas is not cleared twice. Most of the time is `AddLine` itself (~250 segments for that glyph at 0.01 px tolerance).
 
-Remaining in-house failures by file: aat-kerx 170, aat-morx 22, aat-trak 17,
-aat-kern-cross-stream 14, variations 6, kern-vertical 4, color-fonts 1, directwrite 1,
-kern-format1 1, harfbust 1, collections 1.
+Remaining in-house failures by file: variations 6, color-fonts 1, directwrite 1, harfbust 1,
+collections 1 (none is AAT).
 
 ## Done
 
@@ -104,7 +110,16 @@ kern-format1 1, harfbust 1, collections 1.
 - [x] Shapers: default, Arabic (joining, mset, STCH, fallback via synthesized lookups),
       Hebrew, Thai/Lao, Hangul, Indic, Khmer, Myanmar, USE, syllable helpers, vowel
       constraints (state machines ported from the Ragel output by `scripts/port-ragel-machine.py`)
-- [x] Fallback mark positioning/spacing, zero-width marks, legacy `kern` (formats 0/2/3)
+- [x] Fallback mark positioning/spacing, zero-width marks, legacy `kern` (formats 0-3, OpenType and
+      Apple headers, through the shared `KerxTable`, including format 1 state machines)
+- [x] AAT (`OT/Aat/`): morx/mort (rearrangement, contextual, ligature, noncontextual, insertion;
+      chains with feature flags compiled per cluster range by `AatMapBuilder`, hb-aat-map), kerx
+      formats 0/1/2/4/6 (ankr anchors, control-point and coordinate actions, cross-stream), trak,
+      feat, ltag; hb-ot-shape integration (morx instead of GSUB with the "dumber" shaper, kerx instead
+      of GPOS, trak with STAT, deleted-glyph removal). Tables are sanitized at load like HarfBuzz
+      (a failing morx/kerx reads as absent); the subtable glyph sets of the C++ accelerators are
+      ported because their skips change results (`AatAccel.cs`). Font contour points are disabled,
+      as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false)
 - [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store
 - [x] gvar (`OT/Glyf.cs` `Gvar`, port of `apply_deltas_to_points`: shared/private point numbers,
       packed deltas, intermediate regions, IUP of untouched points): varied glyf outlines, phantom
@@ -135,7 +150,11 @@ kern-format1 1, harfbust 1, collections 1.
 
 ## Gaps / next
 
-- [ ] AAT: morx/mort, kerx, trak, ankr, feat, ltag; `kern` format 1 (state machine)
+- [ ] AAT leftovers: the public `hb_aat_layout_get_feature_types` / `feature_type_get_name_id` /
+      `feature_type_get_selector_infos` API; the per-subtable class caches (speed only);
+      `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);
+      ankr lookups are bounds-checked per glyph instead of being dropped whole when one GlyphAnchors
+      record fails the sanitizer
 - [ ] avar2; CFF2 blend (variable CFF2 outlines); VARC
 - [ ] Feature-variation condition bug in variations.tests (wrong record chosen at default coords);
       `FeatureVariations` 1.1 `LookupVariationRecord`
@@ -173,7 +192,11 @@ kern-format1 1, harfbust 1, collections 1.
 | hb-ot-layout, hb-ot-layout-common | `OT/Layout/OtLayout.cs`, `OT/Layout/LayoutCommon.cs` |
 | hb-ot-layout-gsubgpos (apply context, skippy iter, context lookups) | `OT/Layout/ApplyContext.cs`, `OT/Layout/WouldApply.cs` |
 | hb-ot-layout-gsub-table, hb-ot-layout-gpos-table | `OT/Layout/Gsub.cs`, `OT/Layout/Gpos.cs` |
-| hb-ot-kern-table | `OT/Layout/Kern.cs` |
+| hb-ot-kern-table, hb-kern | `OT/Layout/Kern.cs`, `OT/Aat/Kerx.cs` |
+| hb-aat-layout-common (lookups, state tables, driver), hb-aat-layout (feature mapping, entry points) | `OT/Aat/AatCommon.cs`, `OT/Aat/AatLayout.cs` |
+| hb-aat-layout-morx-table | `OT/Aat/Morx.cs` (accelerator glyph sets: `OT/Aat/AatAccel.cs`) |
+| hb-aat-layout-kerx-table, ankr, trak, feat, ltag | `OT/Aat/Kerx.cs`, `OT/Aat/AatLayout.cs` |
+| hb-aat-map | `OT/Aat/AatMap.cs` |
 | hb-ot-map | `OT/Shape/Map.cs` |
 | hb-ot-shape | `OT/Shape/OtShape.cs` |
 | hb-ot-shape-normalize | `OT/Shape/Normalize.cs` |

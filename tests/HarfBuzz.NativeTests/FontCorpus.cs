@@ -9,11 +9,6 @@ public sealed record CorpusFont(string Path, int Index, string Group)
 
     public string Name => Index == 0 ? System.IO.Path.GetFileName(Path) : $"{System.IO.Path.GetFileName(Path)}#{Index}";
 
-    /// <summary>True when the font has AAT tables, which the port does not implement yet (see TODO.md).</summary>
-    public bool HasAat(Face face) =>
-        face.HasTable(Tag.Create("morx")) || face.HasTable(Tag.Create("mort")) ||
-        face.HasTable(Tag.Create("kerx")) || face.HasTable(Tag.Create("trak"));
-
     public void Unload() => _data = null;
 }
 

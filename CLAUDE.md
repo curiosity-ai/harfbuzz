@@ -22,7 +22,8 @@ src/HarfBuzz                  the library (package HarfBuzz.Net), namespace Harf
   Buffer, Face, Font, Shaper  hb-buffer, hb-face, hb-font, hb-shape (public hb-like API)
   Unicode/                    UCD tables (generated), hb-unicode funcs, UAX #9 bidi
   OT/                         hb-ot-face/cmap/tag/var/glyf/metrics
-  OT/Layout/                  GSUB/GPOS/GDEF apply (hb-ot-layout*)
+  OT/Layout/                  GSUB/GPOS/GDEF apply (hb-ot-layout*), legacy kern
+  OT/Aat/                     AAT: morx/mort, kerx (and kern's state machines), trak, ankr, feat, ltag (hb-aat-*)
   OT/Shape/                   map, shape plan, pipeline, normalization, fallback, complex shapers (hb-ot-shape*)
   Tables/                     sfnt parsers used for outlines/rasterization (glyf, CFF, name, ...)
   Raster/                     outlines → coverage (hb-raster*, hb-draw)

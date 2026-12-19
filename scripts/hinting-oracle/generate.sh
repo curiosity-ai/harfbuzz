@@ -41,7 +41,7 @@ gen source-han-cid .references/harfbuzz/test/subset/data/fonts/SourceHanSans-Reg
 
 # Automatic hinter (glyf fonts without instructions).
 ah_sizes="8 11 12 13 16 18 19.5 21 24 26 28 36 48"
-u=tests/HarfBuzz.Tests/Fonts/unhinted
+u=tests/HarfBuzz.Tests/HintingFonts
 r=.references/harfbuzz/test
 gen autohint-plex-regular $u/IBMPlexSans-Regular-unhinted.ttf 0 "$latin 456789 mnwxyz ĦŁøÆŒ" "$ah_sizes"
 gen autohint-plex-italic $u/IBMPlexSans-Italic-unhinted.ttf 0 "$latin" "9 13 19.5 24"

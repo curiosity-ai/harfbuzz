@@ -254,7 +254,7 @@ public sealed class HintedRasterizerTests
         {
             "plex" => TestFonts.PlexRegular,
             "lilex" => TestFonts.LilexRegular,
-            "plex-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fonts", "unhinted", "IBMPlexSans-Regular-unhinted.ttf"))),
+            "plex-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "HintingFonts", "IBMPlexSans-Regular-unhinted.ttf"))),
             "mplus-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/subset/data/fonts/MPLUS1-Variable.ttf"))),
             _ => TestFonts.InterCff,
         };

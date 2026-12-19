@@ -10,7 +10,7 @@ namespace HarfBuzz.Tests;
 /// </summary>
 public sealed class AutoHintTests
 {
-    private static string UnhintedFont(string name) => Path.Combine(AppContext.BaseDirectory, "Fonts", "unhinted", name);
+    private static string UnhintedFont(string name) => Path.Combine(AppContext.BaseDirectory, "HintingFonts", name);
 
     private static FontFace Load(string path) => FontFace.Load(File.ReadAllBytes(path));
 

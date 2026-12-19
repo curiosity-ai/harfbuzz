@@ -1,5 +1,5 @@
 # swash 0.2.10 / skrifa 0.40.0 hinted outlines (scripts/hinting-oracle/generate.sh); do not edit
-font tests/HarfBuzz.Tests/Fonts/unhinted/NotoSansDevanagari-Regular-unhinted.ttf 0
+font tests/HarfBuzz.Tests/HintingFonts/NotoSansDevanagari-Regular-unhinted.ttf 0
 size 8
 g 42 M 0 320 L 291 320 L 291 284 L 239 284 L 239 0 L 197 0 L 197 142 L 104 142 L 104 114 Q 104 99 97 92 Q 90 85 78 85 Q 66 85 52 95 Q 38 106 28 121 Q 19 137 19 152 Q 19 164 26 171 Q 33 178 50 178 L 197 178 L 197 284 L 0 284 Z
 g 48 M 261 284 L 261 0 L 219 0 L 219 142 L 106 142 L 106 121 Q 106 102 98 94 Q 91 86 81 86 Q 72 86 61 93 Q 50 100 41 110 Q 32 121 26 132 Q 20 144 20 155 Q 20 165 27 171 Q 34 178 51 178 L 65 178 L 65 284 L 0 284 L 0 320 L 313 320 L 313 284 Z M 219 284 L 106 284 L 106 178 L 219 178 Z

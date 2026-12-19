@@ -1,5 +1,5 @@
 # swash 0.2.10 / skrifa 0.40.0 hinted outlines (scripts/hinting-oracle/generate.sh); do not edit
-font tests/HarfBuzz.Tests/Fonts/unhinted/NotoSansArabic-Regular-unhinted.ttf 0
+font tests/HarfBuzz.Tests/HintingFonts/NotoSansArabic-Regular-unhinted.ttf 0
 size 8
 g 8 M 47 18 L 37 384 L 78 384 L 89 18 Z
 g 22 M 200 0 Q 109 0 62 24 Q 15 48 15 104 Q 15 123 20 144 Q 25 166 30 185 L 68 175 Q 65 164 61 146 Q 57 129 57 116 Q 57 89 70 73 Q 84 57 118 49 Q 152 42 213 42 Q 332 42 387 55 Q 442 68 442 104 Q 442 123 435 148 Q 428 174 417 204 L 456 217 Q 466 192 474 163 Q 483 135 483 112 Q 483 82 469 60 Q 455 39 423 26 Q 391 13 336 6 Q 282 0 200 0 Z M 249 -121 Q 238 -121 230 -113 Q 223 -106 223 -96 Q 223 -87 230 -79 Q 238 -71 249 -71 Q 259 -71 266 -79 Q 274 -87 274 -96 Q 274 -106 266 -113 Q 259 -121 249 -121 Z

@@ -430,9 +430,18 @@ public sealed class Font
     {
         // Synthetic slant and emboldening are not applied here.
         OutlineTransform t = transform;
-        if (Ot.HasGlyf)
+        // hb_ot_draw_glyph_or_fail: VARC, glyf, CFF2, CFF.
+        if (OT.Varc.Draw(this, glyph, ref sink, t))
         {
-            return OT.Glyf.Draw(this, glyph, ref sink, t);
+            return true;
+        }
+        if (Ot.HasGlyf && OT.Glyf.Draw(this, glyph, ref sink, t))
+        {
+            return true;
+        }
+        if (Ot.Cff2.IsValid && Ot.Cff2.Draw(this, glyph, ref sink, t))
+        {
+            return true;
         }
         return Ot.HasCffOutlines && Ot.DrawCff(glyph, ref sink, t);
     }
@@ -491,8 +500,9 @@ public sealed class Font
     private bool OtGlyphExtents(uint glyph, out GlyphExtents e)
     {
         e = default;
-        // hb_ot_get_glyph_extents: bitmaps first. COLR (paint extents) and VARC are not ported.
-        if (OT.Color.Sbix.TryGetExtents(this, glyph, out e, scale: true) || OT.Color.Cbdt.TryGetExtents(this, glyph, out e))
+        // hb_ot_get_glyph_extents: bitmaps, COLR (paint extents), VARC, then outlines.
+        if (OT.Color.Sbix.TryGetExtents(this, glyph, out e, scale: true) || OT.Color.Cbdt.TryGetExtents(this, glyph, out e)
+            || OT.Color.Colr.TryGetExtents(this, glyph, out e) || OT.Varc.TryGetExtents(this, glyph, out e))
         {
             return true;
         }
@@ -508,6 +518,10 @@ public sealed class Font
                 ScaleGlyphExtents(ref e);
                 return true;
             }
+        }
+        if (Ot.Cff2.TryGetExtents(this, glyph, out e))
+        {
+            return true;
         }
         if (Ot.HasCff && Ot.TryGetCffBounds(glyph, out GlyphBounds b, out bool empty))
         {

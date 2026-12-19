@@ -74,6 +74,30 @@ public class ColorGlyphTests
         }
     }
 
+    // hb_font_get_glyph_extents of COLR glyphs: the clip box, else the paint extents (hb-paint-extents).
+    // Expected values from HarfBuzz 15.2 (scripts/hbref.cc --metrics).
+    [Theory]
+    [InlineData("test_glyphs-glyf_colr_1.ttf", 10u, true, 100, 950, 800, -700)]
+    [InlineData("test_glyphs-glyf_colr_1.ttf", 100u, true, 131, 884, 619, -634)]
+    [InlineData("test_glyphs-glyf_colr_1.ttf", 120u, true, 0, 1000, 1000, -1000)]
+    [InlineData("test_glyphs-glyf_colr_1.ttf", 160u, true, 250, 750, 500, -500)]
+    [InlineData("test_glyphs-glyf_colr_1.ttf", 175u, true, 200, 900, 600, -600)]
+    [InlineData("COLRv0.extents.ttf", 1u, true, -4, 177, 215, -178)]
+    [InlineData("COLRv0.extents.ttf", 2u, true, -9, 182, 225, -188)]
+    [InlineData("COLRv0.extents.ttf", 3u, true, -605, 409, 429, -429)]
+    [InlineData("COLRv0.extents.ttf", 10u, true, 197, 569, 721, -749)]
+    [InlineData("COLRv0.extents.ttf", 30u, false, 0, 0, 0, 0)]
+    [InlineData("colr-clip-rounding.ttf", 1u, true, 50, 500, 450, -450)]
+    [InlineData("noto_handwriting-cff2_colr_1.otf", 5u, true, 0, 0, 0, 0)]
+    [InlineData("noto_handwriting-cff2_colr_1.otf", 10u, true, 64, 928, 1152, -1152)]
+    [InlineData("noto_handwriting-cff2_colr_1.otf", 20u, true, 187, 375, 699, -443)]
+    public void ColrGlyphExtents(string font, uint glyph, bool ok, int xBearing, int yBearing, int width, int height)
+    {
+        var f = new Font(new Face(File.ReadAllBytes(ApiFont(font)), 0));
+        Assert.Equal(ok, f.TryGetGlyphExtents(glyph, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(xBearing, yBearing, width, height), e);
+    }
+
     [Fact]
     public void PalettesAndLayersOfACpalFont()
     {

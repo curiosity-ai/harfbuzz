@@ -56,7 +56,12 @@ public sealed class AatTests
                 Shaper.Shape(font, buffer, features);
             }
         }
-        ShapeAll();
+        // Warm up past on-stack replacement: the second call of a Tier-0 method with a loop transitions to
+        // OSR code, which allocates once (88 bytes for TestMORXTwo; none with DOTNET_TC_QuickJitForLoops=0).
+        for (int i = 0; i < 3; i++)
+        {
+            ShapeAll();
+        }
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 3; i++)
         {

@@ -13,7 +13,8 @@ public enum ShaperKind : byte
     Fallback,
 }
 
-internal readonly record struct ShapePlanKey(Direction Direction, Script Script, Language Language, PlanFeatures Features, uint Var0, uint Var1);
+internal readonly record struct ShapePlanKey(Direction Direction, Script Script, Language Language, PlanFeatures Features, uint Var0, uint Var1,
+    ulong LookupConditions0 = 0, ulong LookupConditions1 = 0);
 
 /// <summary>
 /// The user features of a shape-plan key, with start/end normalized like <c>hb_shape_plan_key_t::init</c>.
@@ -143,10 +144,12 @@ public static class Shaper
         ReadOnlySpan<int> coords = font.HasNonzeroCoords ? font.Coords : default;
         uint var0 = face.Ot.Gsub.FindVariationsIndex(coords, face.Ot.Gdef);
         uint var1 = face.Ot.Gpos.FindVariationsIndex(coords, face.Ot.Gdef);
-        var key = new ShapePlanKey(buffer.Direction, buffer.Script, buffer.Language, PlanFeatures.Probe(features), var0, var1);
+        ulong cond0 = face.Ot.Gsub.LookupConditionState(coords, face.Ot.Gdef);
+        ulong cond1 = face.Ot.Gpos.LookupConditionState(coords, face.Ot.Gdef);
+        var key = new ShapePlanKey(buffer.Direction, buffer.Script, buffer.Language, PlanFeatures.Probe(features), var0, var1, cond0, cond1);
         if (!face.ShapePlans.TryGetValue(key, out ShapePlan? plan))
         {
-            plan = ShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1]);
+            plan = ShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1], coords);
             face.ShapePlans.TryAdd(key with { Features = key.Features.Copy() }, plan);
         }
         OtShape.Shape(plan, font, buffer, features);

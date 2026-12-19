@@ -55,11 +55,11 @@ public readonly record struct FontStretch(byte Value) : IComparable<FontStretch>
 /// <summary>Which outline table a face draws its glyphs from.</summary>
 public enum OutlineFormat : byte
 {
-    /// <summary>No supported outlines (bitmap-only or CFF2 fonts).</summary>
+    /// <summary>No supported outlines (bitmap-only fonts).</summary>
     None,
     /// <summary>Quadratic outlines in <c>glyf</c>/<c>loca</c>.</summary>
     TrueType,
-    /// <summary>Cubic Type 2 charstrings in <c>CFF </c>.</summary>
+    /// <summary>Cubic Type 2 charstrings in <c>CFF </c> or <c>CFF2</c>.</summary>
     Cff,
 }
 

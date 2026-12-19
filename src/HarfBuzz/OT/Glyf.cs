@@ -21,7 +21,11 @@ internal static class Glyf
     private static List<ContourPoint>? t_points;
 
     /// <summary>Loads all points of <paramref name="gid"/> (plus 4 phantom points), shifted so xMin = lsb.</summary>
-    public static bool LoadPoints(Font font, uint gid, List<ContourPoint> all, bool phantomOnly = false)
+    public static bool LoadPoints(Font font, uint gid, List<ContourPoint> all, bool phantomOnly = false) =>
+        LoadPoints(font, gid, all, font.HasNonzeroCoords ? font.Coords : default, phantomOnly);
+
+    /// <summary><see cref="LoadPoints(Font, uint, List{ContourPoint}, bool)"/> at <paramref name="coords"/> (<c>get_points</c> with coords).</summary>
+    public static bool LoadPoints(Font font, uint gid, List<ContourPoint> all, ReadOnlySpan<int> coords, bool phantomOnly = false)
     {
         all.Clear();
         OtFace ot = font.Ot;
@@ -29,7 +33,6 @@ internal static class Glyf
         {
             return false;
         }
-        ReadOnlySpan<int> coords = font.HasNonzeroCoords ? font.Coords : default;
         int edges = 0;
         if (!GetPoints(font, ot, gid, all, coords, phantomOnly, 0, ref edges, out float shift))
         {
@@ -382,10 +385,15 @@ internal static class Glyf
     /// <c>path_builder_t</c>; quadratic contours only). Points are passed through <paramref name="transform"/>.
     /// </summary>
     public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform)
+        where TSink : IGlyphOutlineSink =>
+        Draw(font, glyph, ref sink, transform, font.HasNonzeroCoords ? font.Coords : default);
+
+    /// <summary><c>get_path_at</c>: the outline at <paramref name="coords"/>.</summary>
+    public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ReadOnlySpan<int> coords)
         where TSink : IGlyphOutlineSink
     {
         var pts = Scratch;
-        if (!LoadPoints(font, glyph, pts))
+        if (!LoadPoints(font, glyph, pts, coords))
         {
             return false;
         }
@@ -568,11 +576,15 @@ internal static class Glyf
         return (int)Math.Clamp(HbMath.RoundF(result), 0f, uint.MaxValue / 2f);
     }
 
-    public static bool TryGetExtentsWithVariations(Font font, uint glyph, out GlyphExtents extents)
+    public static bool TryGetExtentsWithVariations(Font font, uint glyph, out GlyphExtents extents) =>
+        TryGetExtentsWithVariations(font, glyph, out extents, font.HasNonzeroCoords ? font.Coords : default);
+
+    /// <summary>Extents from the points at <paramref name="coords"/> (<c>get_extents_at</c> with coords).</summary>
+    public static bool TryGetExtentsWithVariations(Font font, uint glyph, out GlyphExtents extents, ReadOnlySpan<int> coords)
     {
         extents = default;
         var pts = Scratch;
-        if (glyph >= font.Ot.GlyfGlyphCount || !LoadPoints(font, glyph, pts))
+        if (glyph >= font.Ot.GlyfGlyphCount || !LoadPoints(font, glyph, pts, coords))
         {
             return false;
         }

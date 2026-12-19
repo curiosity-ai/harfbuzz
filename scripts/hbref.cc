@@ -2,6 +2,7 @@
 // differential-test mismatches against the spec version. Build:
 //   g++ -O1 -std=c++17 -I.references/harfbuzz/src scripts/hbref.cc .references/harfbuzz/src/harfbuzz.cc -o hbref -lm
 // hbref font index unicodes(U+XXXX,...) direction(or -) language(or -) clusterlevel features(comma or -)
+// hbref --metrics font index glyph [variations]
 #include "hb.h"
 #include <cstdio>
 #include <cstdlib>
@@ -18,10 +19,18 @@ static hb_bool_t msg (hb_buffer_t *b, hb_font_t *, const char *m, void *)
 }
 int main (int argc, char **argv)
 {
-  if (argc == 5 && !strcmp (argv[1], "--metrics"))
+  if ((argc == 5 || argc == 6) && !strcmp (argv[1], "--metrics"))
   {
     hb_face_t *face = hb_face_create (hb_blob_create_from_file (argv[2]), atoi (argv[3]));
     hb_font_t *font = hb_font_create (face);
+    if (argc == 6)
+    {
+      // Optional variations, e.g. wght=700,wdth=80.
+      std::vector<hb_variation_t> vars;
+      for (char *t = strtok (strdup (argv[5]), ","); t; t = strtok (nullptr, ","))
+      { hb_variation_t v; if (hb_variation_from_string (t, -1, &v)) vars.push_back (v); }
+      hb_font_set_variations (font, vars.data (), vars.size ());
+    }
     unsigned g = atoi (argv[4]);
     hb_position_t hx = 0, hy = 0, vx = 0, vy = 0;
     hb_bool_t ho = hb_font_get_glyph_h_origin (font, g, &hx, &hy);

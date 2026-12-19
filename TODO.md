@@ -67,23 +67,26 @@ and its v-origin cache makes some results depend on earlier calls.
 
 | Workload | chars | managed before | managed | native 15.0 | ratio |
 |---|---|---|---|---|---|
-| latin-paragraph (Plex) | 116 | 26.8 | 9.3 | 6.9 | 1.4 |
-| latin-word | 5 | 1.28 | 0.58 | 0.49 | 1.2 |
-| code-ligatures (Lilex) | 88 | 48.4 | 34.0 | 23.7 | 1.4 |
-| cff-latin (Inter) | 44 | 7.6 | 3.45 | 2.66 | 1.3 |
-| arabic (Noto Naskh) | 60 | 12.9 | 6.0 | 4.7 | 1.3 |
-| devanagari (Noto Sans) | 61 | 27.7 | 16.7 | 11.5 | 1.5 |
-| thai (Noto Sans) | 45 | 10.8 | 6.0 | 4.6 | 1.3 |
-| nastaliq (Noto Nastaliq Urdu) | 65 | 77.8 | 50.9 | 32.7 | 1.6 |
+| latin-paragraph (Plex) | 116 | 7.82 | 7.65 | 5.78 | 1.3 |
+| latin-word | 5 | 0.46 | 0.47 | 0.38 | 1.2 |
+| code-ligatures (Lilex) | 88 | 28.2 | 27.7 | 19.6 | 1.4 |
+| cff-latin (Inter) | 44 | 2.95 | 2.92 | 2.24 | 1.3 |
+| arabic (Noto Naskh) | 60 | 5.03 | 4.95 | 3.80 | 1.3 |
+| devanagari (Noto Sans) | 61 | 14.1 | 12.8 | 9.4 | 1.4 |
+| thai (Noto Sans) | 45 | 4.83 | 4.66 | 3.72 | 1.25 |
+| nastaliq (Noto Nastaliq Urdu) | 65 | 77.8–82.7 | 51.1 | 32.9 | 1.55 |
 
-nastaliq (52 ChainContextFormat2 subtables) was added for the (Chain)ContextFormat2 class caches: "before" is
-0.1.0-preview.10, the other rows did not move with them (within ±2%, the spread between builds).
-
-"Before" is 0.1.0-preview.6 measured in the same window; managed numbers are the median of 5 fresh
-processes (`HB_BENCH_MANAGED_ONLY=1` skips native, `HB_BENCH_REPO` runs a copied build), the harness
-warms up for 1 s so tiered PGO settles. Native's own profile has the same shape as ours (apply_forward
-~25%, coverage searches, pair/chain-rule application), so what is left is constant factors spread over
-the apply loop, skipping iterator and subtable code rather than a missing algorithm.
+"Before" is 0.1.0-preview.10 measured in the same window (earlier rows of this table, from slower runs of
+preview.6 → preview.9, are in git history); managed numbers are the median of 5 fresh processes alternating
+before/after builds (`HB_BENCH_MANAGED_ONLY=1` skips native, `HB_BENCH_REPO` runs a copied build; code-ligatures
+from 8 processes of that workload alone, as another process loaded the machine), the harness warms up for 1 s so
+tiered PGO settles. A workload's number also depends on which workloads ran before it in the process (shared code
+gets their PGO profile): devanagari alone runs ~1 µs faster. Differences under ~2% are the spread between builds.
+Native's own profile has the same shape as ours (apply_forward ~25%, coverage searches, pair/chain-rule
+application), so what is left is constant factors spread over the apply loop, skipping iterator and subtable code
+rather than a missing algorithm: code-ligatures is ChainContextFormat3 matching (every first coverage hits, the
+time is in the input/lookahead/backtrack coverage searches and the rule plumbing), latin-paragraph is GPOS pair
+kerning (`ApplyPos` with PairPos inlined, ~40%) and the forward scan.
 
 AAT shaping on the upstream test fonts (TestMORXTwo, TestMORXTwentynine, TestAATMort, TRAK) runs at
 1.1–2.5× native in steady state (µs per call after tiered JIT warm-up).
@@ -99,7 +102,7 @@ What made shaping fast, in order of effect (all exact: no shaping output changes
 - lookups skipped when their second glyphs miss the buffer digest (`digest_second`, unless
   unsafe-to-concat flags are produced)
 - bitmap pre-filters before the decomposition, composition and mirroring binary searches
-- (Chain)ContextFormat2 class caches (`ContextCache`, nastaliq 77.8 → 50.9 µs): HarfBuzz's syllable-byte
+- (Chain)ContextFormat2 class caches (`ContextCache`, nastaliq 78–83 → 51 µs): HarfBuzz's syllable-byte
   class cache for each lookup's costliest format 2 subtable while it is applied forward (`cache_enter`; not
   while a syllabic shaper keeps syllables, `Buffer.SyllableAllocated`; substituted glyphs get 255 again),
   mapping caches for input and lookahead classes, and per-rule-set first-class digests. Beyond HarfBuzz
@@ -109,18 +112,21 @@ What made shaping fast, in order of effect (all exact: no shaping output changes
   glyph, which skips the slow path a skippable second glyph takes and can change unsafe-to-concat flags; here
   the digest is tested after it, so output stays as before. `ContextCacheTests` shape random strings with and
   without the caches (`ApplyContext.ClassCachesDisabled`) and a crafted font for the invalidation.
-
-Tried without gain: hoisting the lookup digest/mask/props into locals in `ApplyForward` (2–5% slower
-across processes, reverted).
-
 - `PositionDefault` sets the advances in one pass (`Font.GetGlyphHAdvances`, hb's `get_glyph_h_advances`): hmtx
   read through `TableBytes` with the scale hoisted (latin-paragraph −4%)
 - Indic consonant positions (`consonant_position_from_face`: up to eight would-substitute tests per consonant)
   cached per plan by (consonant, virama) glyph pair with the operations they charged, used when the buffer
   still has those operations, so max-ops behavior is unchanged (devanagari −10%; `ContextCacheTests`)
 
+Tried without gain: hoisting the lookup digest/mask/props into locals in `ApplyForward` (2–5% slower
+across processes, reverted); passing the lookup and subtable index to `ApplySubst`/`ApplyPos` for the context
+caches, or keeping the lookup in a field (a reference store per subtable: write barrier), 2–3% slower on every
+workload — the per-subtable context data lives in the subtable's cache array instead.
+
 Remaining ideas: the hb-ot-font advance cache for variable fonts (`GetGlyphHAdvances` takes the per-glyph path
-with variations or synthetic bold).
+with variations or synthetic bold); mapping caches for ChainContextFormat3's first lookahead/backtrack coverage
+(code-ligatures spends ~5% in uncached coverage searches); splitting `PairPos` out of `ApplyPos` so the dispatch
+keeps a small prologue.
 
 Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mask): 9.1 → 6.6 µs in
 0.1.0-preview.4/5, with bit-identical masks (`RasterizerGoldenTests`): flattened segments reach

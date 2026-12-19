@@ -73,11 +73,11 @@ Per-subtable coverage digests and lookup skipping by buffer digest (as in HarfBu
 accelerators) made this 2–8× faster; HarfBuzz's per-lookup caches (coverage/class caches,
 hot subtable cache) are not ported yet.
 
-Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mask): 9.1 → 6.8 µs in
-0.1.0-preview.4, with bit-identical masks (`RasterizerGoldenTests`): flattened segments reach
+Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mask): 9.1 → 6.6 µs in
+0.1.0-preview.4/5, with bit-identical masks (`RasterizerGoldenTests`): flattened segments reach
 `CoverageRasterizer.AddLine` without interface dispatch (`CoverageLines` struct sink), `AddLine` uses native
-min/max/float→int (its values are in range), curve points are computed four at a time, and the canvas is not
-cleared twice. Most of the time is `AddLine` itself (~250 segments for that glyph at 0.01 px tolerance).
+min/max/float→int (its values are in range) and a single-row fast path, curve points are computed four at a
+time, and the canvas is not cleared twice. Most of the time is `AddLine` itself (~250 segments for that glyph at 0.01 px tolerance).
 
 Remaining in-house failures by file: aat-kerx 170, aat-morx 22, aat-trak 17,
 aat-kern-cross-stream 14, variations 6, kern-vertical 4, color-fonts 1, directwrite 1,

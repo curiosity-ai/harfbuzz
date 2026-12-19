@@ -88,55 +88,68 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
         // saturating casts (up to the sign of zero, which the area sums do not see) without their NaN and range
         // fix-ups. Most flattened segments are a fraction of a pixel long, so this per-row work dominates.
         int yStart = float.ConvertToIntegerNative<int>(y0);
-        int yEnd = Math.Min(_height, float.ConvertToIntegerNative<int>(MathF.Ceiling(float.MinNative(y1, _height))));
         float w = _width;
         var cells = _cells;
+        if (y1 <= yStart + 1)
+        {
+            // The segment lies within one row (the common case: flattened segments are short). The loop below
+            // would compute dy = Min(yStart + 1, y1) - Max(yStart, y0), which is y1 - y0 here.
+            float dy = y1 - y0;
+            AddRowArea(cells, yStart * _stride, x, x + dxdy * dy, dy * dir, w);
+            return;
+        }
+        int yEnd = Math.Min(_height, float.ConvertToIntegerNative<int>(MathF.Ceiling(float.MinNative(y1, _height))));
         for (int y = yStart; y < yEnd; y++)
         {
-            int row = y * _stride;
             float dy = float.MinNative(y + 1, y1) - float.MaxNative(y, y0);
             float xNext = x + dxdy * dy;
-            float d = dy * dir;
-            float xa = float.MinNative(float.MaxNative(float.MinNative(x, xNext), 0), w);
-            float xb = float.MinNative(float.MaxNative(float.MaxNative(x, xNext), 0), w);
-            float xaFloor = MathF.Floor(xa);
-            int xai = float.ConvertToIntegerNative<int>(xaFloor);
-            float xbCeil = MathF.Ceiling(xb);
-            int xbi = float.ConvertToIntegerNative<int>(xbCeil);
-            if (xbi <= xai + 1)
+            AddRowArea(cells, y * _stride, x, xNext, dy * dir, w);
+            x = xNext;
+        }
+    }
+
+    /// <summary>Adds the area of the part of a segment from <paramref name="x"/> to <paramref name="xNext"/> on one row.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddRowArea(float[] cells, int row, float x, float xNext, float d, float w)
+    {
+        float xa = float.MinNative(float.MaxNative(float.MinNative(x, xNext), 0), w);
+        float xb = float.MinNative(float.MaxNative(float.MaxNative(x, xNext), 0), w);
+        float xaFloor = MathF.Floor(xa);
+        int xai = float.ConvertToIntegerNative<int>(xaFloor);
+        float xbCeil = MathF.Ceiling(xb);
+        int xbi = float.ConvertToIntegerNative<int>(xbCeil);
+        if (xbi <= xai + 1)
+        {
+            // The segment stays within one pixel column on this row.
+            float xmf = 0.5f * (xa + xb) - xaFloor;
+            cells[row + xai] += d - d * xmf;
+            cells[row + xai + 1] += d * xmf;
+        }
+        else
+        {
+            float s = 1f / (xb - xa);
+            float xaf = xa - xaFloor;
+            float a0 = 0.5f * s * (1 - xaf) * (1 - xaf);
+            float xbf = xb - xbCeil + 1;
+            float am = 0.5f * s * xbf * xbf;
+            cells[row + xai] += d * a0;
+            if (xbi == xai + 2)
             {
-                // The segment stays within one pixel column on this row.
-                float xmf = 0.5f * (xa + xb) - xaFloor;
-                cells[row + xai] += d - d * xmf;
-                cells[row + xai + 1] += d * xmf;
+                cells[row + xai + 1] += d * (1 - a0 - am);
             }
             else
             {
-                float s = 1f / (xb - xa);
-                float xaf = xa - xaFloor;
-                float a0 = 0.5f * s * (1 - xaf) * (1 - xaf);
-                float xbf = xb - xbCeil + 1;
-                float am = 0.5f * s * xbf * xbf;
-                cells[row + xai] += d * a0;
-                if (xbi == xai + 2)
+                float a1 = s * (1.5f - xaf);
+                cells[row + xai + 1] += d * (a1 - a0);
+                float ds = d * s;
+                for (int xi = xai + 2; xi < xbi - 1; xi++)
                 {
-                    cells[row + xai + 1] += d * (1 - a0 - am);
+                    cells[row + xi] += ds;
                 }
-                else
-                {
-                    float a1 = s * (1.5f - xaf);
-                    cells[row + xai + 1] += d * (a1 - a0);
-                    float ds = d * s;
-                    for (int xi = xai + 2; xi < xbi - 1; xi++)
-                    {
-                        cells[row + xi] += ds;
-                    }
-                    float a2 = a1 + (xbi - xai - 3) * s;
-                    cells[row + xbi - 1] += d * (1 - a2 - am);
-                }
-                cells[row + xbi] += d * am;
+                float a2 = a1 + (xbi - xai - 3) * s;
+                cells[row + xbi - 1] += d * (1 - a2 - am);
             }
-            x = xNext;
+            cells[row + xbi] += d * am;
         }
     }
 

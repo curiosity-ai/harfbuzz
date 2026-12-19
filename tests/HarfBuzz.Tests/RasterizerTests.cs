@@ -1,5 +1,6 @@
 using System.Numerics;
 using HarfBuzz.Raster;
+using HarfBuzz.Raster.Hinting;
 
 namespace HarfBuzz.Tests;
 
@@ -236,5 +237,63 @@ public sealed class RasterizerTests
         RenderAll();
         RenderAll();
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+}
+
+public sealed class HintedRasterizerTests
+{
+    [Theory]
+    [InlineData("plex")]
+    [InlineData("lilex")]
+    [InlineData("inter")]
+    public void SteadyStateHintedRasterizationDoesNotAllocate(string font)
+    {
+        FontFace face = font switch
+        {
+            "plex" => TestFonts.PlexRegular,
+            "lilex" => TestFonts.LilexRegular,
+            _ => TestFonts.InterCff,
+        };
+        var rasterizer = new GlyphRasterizer();
+        var glyphs = "Hamburgefonstiv@&é".Select(c => face.Glyph(c)).ToArray();
+        var canvas = new byte[256 * 256];
+        void RenderAll()
+        {
+            foreach (float size in (ReadOnlySpan<float>)[13f, 19.5f, 40f])
+            {
+                foreach (var g in glyphs)
+                {
+                    var b = rasterizer.GetRasterBounds(face, g, size, new Vector2(0.25f, 0), GlyphHinting.Smooth);
+                    rasterizer.Rasterize(face, g, size, new Vector2(0.25f, 0), GlyphHinting.Smooth, b, canvas, 256);
+                }
+            }
+        }
+        RenderAll();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        RenderAll();
+        RenderAll();
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
+    public void HintingChangesTrueTypeOutlinesAndDefaultDoesNot()
+    {
+        var face = TestFonts.PlexRegular;
+        var rasterizer = new GlyphRasterizer();
+        var g = face.Glyph('H');
+        RasterBounds plain = rasterizer.GetRasterBounds(face, g, 13, Vector2.Zero);
+        RasterBounds none = rasterizer.GetRasterBounds(face, g, 13, Vector2.Zero, GlyphHinting.None);
+        RasterBounds hinted = rasterizer.GetRasterBounds(face, g, 13, Vector2.Zero, GlyphHinting.Smooth);
+        Assert.Equal(plain, none);
+        // The cap height snaps to whole pixels: the top of a hinted H is an exact pixel row.
+        Assert.True(rasterizer.Hinter.TryGetOutline(face, g, 13, out HarfBuzz.Raster.Hinting.HintedOutline outline));
+        float top = float.MinValue;
+        ReadOnlySpan<float> c = outline.Coordinates;
+        for (int i = 1; i < c.Length; i += 2)
+        {
+            top = MathF.Max(top, c[i]);
+        }
+        Assert.Equal(MathF.Round(top), top);
+        Assert.Equal(-(int)top, hinted.Y);
     }
 }

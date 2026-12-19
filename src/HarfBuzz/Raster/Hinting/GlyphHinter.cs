@@ -104,7 +104,7 @@ public sealed class GlyphHinter
                 // TODO: skrifa's automatic hinter; until it is ported, draw as skrifa does unhinted.
                 return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
             }
-            Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, e => Configure(e.Instance, glyf, e.Size));
+            Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, glyf, null);
             if (!entry.Enabled)
             {
                 return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
@@ -118,7 +118,7 @@ public sealed class GlyphHinter
                 return false;
             }
             float? ppem = pixelSize > 0 && cff.UnitsPerEm > 0 ? pixelSize : null;
-            Entry entry = GetEntry(_cffEntries, face, pixelSize > 0 ? pixelSize : 0, e => ConfigureCff(e, cff, ppem));
+            Entry entry = GetEntry(_cffEntries, face, pixelSize > 0 ? pixelSize : 0, null, cff);
             int subfontIndex = cff.SubfontIndex(glyph.Value);
             if (entry.Enabled)
             {
@@ -165,7 +165,7 @@ public sealed class GlyphHinter
         return true;
     }
 
-    private Entry GetEntry(List<Entry> entries, FontFace face, float size, Func<Entry, bool> configure)
+    private Entry GetEntry(List<Entry> entries, FontFace face, float size, TtOutlines? glyf, CffOutlines? cff)
     {
         ulong foundSerial = ulong.MaxValue;
         int foundIndex = 0;
@@ -205,7 +205,7 @@ public sealed class GlyphHinter
             entry.Size = size;
             // skrifa: an instance whose fpgm or prep fails is not created, and one whose prep disables
             // hinting draws unhinted; swash then draws unhinted either way.
-            entry.Enabled = configure(entry);
+            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null);
         }
         return entry;
     }

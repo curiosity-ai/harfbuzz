@@ -312,7 +312,7 @@ public sealed class ColorGlyphRasterizer : IDisposable
         {
             var mask = new byte[width * height];
             coverage.Reset(width, height);
-            var sink = new FlatteningSink<CoverageRasterizer>(coverage, ToOutline(Current));
+            var sink = new FlatteningSink<CoverageLines>(new CoverageLines(coverage), ToOutline(Current));
             face.GetGlyphOutline(new GlyphId((ushort)glyph), ref sink);
             sink.Close();
             coverage.Resolve(mask, width);
@@ -323,7 +323,7 @@ public sealed class ColorGlyphRasterizer : IDisposable
         {
             var mask = new byte[width * height];
             coverage.Reset(width, height);
-            var sink = new FlatteningSink<CoverageRasterizer>(coverage, ToOutline(Current));
+            var sink = new FlatteningSink<CoverageLines>(new CoverageLines(coverage), ToOutline(Current));
             sink.MoveTo(xMin, yMin);
             sink.LineTo(xMax, yMin);
             sink.LineTo(xMax, yMax);

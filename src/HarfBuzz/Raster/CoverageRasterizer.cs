@@ -18,6 +18,9 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
     private float[] _cells = [];
     private int _width, _height, _stride;
 
+    // Cells at and above this index are zero.
+    private int _dirty;
+
     public int Width => _width;
 
     public int Height => _height;
@@ -39,14 +42,21 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
                 ArrayPool<float>.Shared.Return(_cells);
             }
             _cells = ArrayPool<float>.Shared.Rent(needed);
+            // Pooled arrays come back dirty: clear all of it once, so that only cells below _dirty can be non-zero.
+            _cells.AsSpan().Clear();
+            _dirty = 0;
         }
-        _cells.AsSpan(0, needed).Clear();
+        // Resolve clears what it reads, so after a resolved canvas there is nothing left to clear.
+        _cells.AsSpan(0, _dirty).Clear();
+        _dirty = needed;
     }
 
     /// <summary>Adds the signed area of the directed segment (x0,y0)→(x1,y1).</summary>
     public void AddLine(float x0, float y0, float x1, float y1)
     {
-        if (y0 == y1 || float.IsNaN(x0 + y0 + x1 + y1))
+        // Non-finite coordinates (only reachable through a degenerate transform) used to fill cells with NaN; they
+        // are skipped so that the native conversions below always see values in range.
+        if (y0 == y1 || !float.IsFinite(x0) || !float.IsFinite(y0) || !float.IsFinite(x1) || !float.IsFinite(y1))
         {
             return;
         }
@@ -62,28 +72,37 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
             return;
         }
         float dxdy = (x1 - x0) / (y1 - y0);
+        if (!float.IsFinite(dxdy))
+        {
+            // Only for coordinates around 1e30 apart; keeps every x below finite.
+            return;
+        }
         float x = x0;
         if (y0 < 0)
         {
             x -= y0 * dxdy;
             y0 = 0;
         }
-        int yStart = (int)y0;
-        int yEnd = Math.Min(_height, (int)MathF.Ceiling(y1));
+        // Below, every value is finite and every converted value lies in [0, max(width, height)], so
+        // the native min/max and float → int conversions give the same results as MathF.Min/Max, Math.Clamp and
+        // saturating casts (up to the sign of zero, which the area sums do not see) without their NaN and range
+        // fix-ups. Most flattened segments are a fraction of a pixel long, so this per-row work dominates.
+        int yStart = float.ConvertToIntegerNative<int>(y0);
+        int yEnd = Math.Min(_height, float.ConvertToIntegerNative<int>(MathF.Ceiling(float.MinNative(y1, _height))));
         float w = _width;
         var cells = _cells;
         for (int y = yStart; y < yEnd; y++)
         {
             int row = y * _stride;
-            float dy = MathF.Min(y + 1, y1) - MathF.Max(y, y0);
+            float dy = float.MinNative(y + 1, y1) - float.MaxNative(y, y0);
             float xNext = x + dxdy * dy;
             float d = dy * dir;
-            float xa = Math.Clamp(MathF.Min(x, xNext), 0, w);
-            float xb = Math.Clamp(MathF.Max(x, xNext), 0, w);
+            float xa = float.MinNative(float.MaxNative(float.MinNative(x, xNext), 0), w);
+            float xb = float.MinNative(float.MaxNative(float.MaxNative(x, xNext), 0), w);
             float xaFloor = MathF.Floor(xa);
-            int xai = (int)xaFloor;
+            int xai = float.ConvertToIntegerNative<int>(xaFloor);
             float xbCeil = MathF.Ceiling(xb);
-            int xbi = (int)xbCeil;
+            int xbi = float.ConvertToIntegerNative<int>(xbCeil);
             if (xbi <= xai + 1)
             {
                 // The segment stays within one pixel column on this row.
@@ -142,6 +161,7 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
             AccumulateRow(row[.._width], destination.Slice(y * stride, _width));
             row.Clear();
         }
+        _dirty = 0;
     }
 
     /// <summary>Prefix-sums <paramref name="cells"/> and writes clamped |sum| × 255 to <paramref name="alpha"/>.</summary>
@@ -190,6 +210,18 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
         {
             ArrayPool<float>.Shared.Return(_cells);
             _cells = [];
+            _dirty = 0;
         }
     }
+}
+
+/// <summary>
+/// Forwards lines to a <see cref="CoverageRasterizer"/>. A struct, so that <see cref="FlatteningSink{TLines}"/> is
+/// specialized for it and calls <see cref="CoverageRasterizer.AddLine"/> directly: over a class type argument the
+/// generic code is shared and every flattened segment went through interface dispatch.
+/// </summary>
+internal readonly struct CoverageLines(CoverageRasterizer rasterizer) : ILineSink
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void AddLine(float x0, float y0, float x1, float y1) => rasterizer.AddLine(x0, y0, x1, y1);
 }

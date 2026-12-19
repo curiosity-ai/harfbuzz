@@ -70,7 +70,7 @@ public sealed class GlyphRasterizer : IDisposable
             return false;
         }
         _coverage.Reset(bounds.Width, bounds.Height);
-        var sink = new FlatteningSink<CoverageRasterizer>(_coverage, DeviceTransform(face, pixelSize, subpixelOffset, -bounds.X, -bounds.Y));
+        var sink = new FlatteningSink<CoverageLines>(new CoverageLines(_coverage), DeviceTransform(face, pixelSize, subpixelOffset, -bounds.X, -bounds.Y));
         bool ok = face.GetGlyphOutline(glyph, ref sink);
         sink.Close();
         _coverage.Resolve(destination, stride);

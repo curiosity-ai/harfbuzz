@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Package versions used only by test and benchmark projects. HarfBuzzSharp (native HarfBuzz)
+    is the differential-test oracle; it must never be referenced by src/HarfBuzz or its package.
+  -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)../'))" />
+  <ItemGroup>
+    <PackageVersion Include="HarfBuzzSharp" Version="15.0.0.100" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux" Version="15.0.0.100" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.macOS" Version="15.0.0.100" />
+    <PackageVersion Include="HarfBuzzSharp.NativeAssets.Win32" Version="15.0.0.100" />
+  </ItemGroup>
+</Project>

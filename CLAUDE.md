@@ -29,6 +29,8 @@ src/HarfBuzz                  the library (package HarfBuzz.Net), namespace Harf
   Shaping/TextShaper.cs       pixel-space convenience shaper used by GPUI (not HarfBuzz API)
   Collection/                 font discovery and matching (not part of HarfBuzz; used by GPUI)
 tests/HarfBuzz.Tests          xUnit v3 tests (Microsoft Testing Platform), incl. the upstream .tests suites
+tests/HarfBuzz.NativeTests    differential tests against native HarfBuzz (HarfBuzzSharp, tests only)
+benchmarks/HarfBuzz.Benchmarks  managed vs native shaping benchmarks
 tools/HbShape                 hb-shape-like CLI: `--suite in-house [filter]` runs a suite
 scripts/                      generators for the *.Generated.cs tables (run at dev time)
 .references/harfbuzz          upstream C++ HarfBuzz (spec + test data under test/shape/data)
@@ -45,8 +47,18 @@ The container installs the SDK at `/root/.dotnet` (not on PATH by default):
 export PATH=/root/.dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1
 dotnet build HarfBuzz.slnx
 dotnet test --solution HarfBuzz.slnx
+dotnet test --solution HarfBuzz.slnx -c Release   # allocation test and suites; Debug skips the former
 ./pack.sh            # → artifacts/packages/HarfBuzz.Net.<version>.nupkg
+dotnet run -c Release --project benchmarks/HarfBuzz.Benchmarks   # managed vs native µs per shape
 ```
+
+`tests/HarfBuzz.NativeTests` compares the port with native HarfBuzz through the
+HarfBuzzSharp NuGet package (cmap, metrics, outlines, seeded shaping fuzz with minimal
+reproducers in `TestResults/native-*.txt`). HarfBuzzSharp is a **test/benchmark-only**
+dependency: its versions live in `tests/Directory.Packages.props`, which the library never
+imports, and `src/HarfBuzz` must stay pure managed. To tell port bugs from 15.0 → 15.2
+differences, build `scripts/hbref.cc` against `.references` and run
+`scripts/triage-native.py` on the results file.
 
 Until the package is published, GPUI consumes the locally built `.nupkg` from a
 local feed in its repository (see GPUI's `nuget.config`). After changing the

@@ -686,10 +686,11 @@ internal sealed partial class ApplyContext
     /// <summary>Applies the subtables of a lookup at the current position until one applies.</summary>
     public bool ApplyLookupSubtables(LookupInfo l)
     {
+        uint glyph = Buffer.Cur().Codepoint;
         for (int i = 0; i < l.Subtables.Length; i++)
         {
             int sub = l.Subtables[i];
-            if (sub == 0)
+            if (sub == 0 || !l.SubtableDigests[i].MayHave(glyph))
             {
                 continue;
             }
@@ -1046,12 +1047,9 @@ internal sealed partial class ApplyContext
         bool ok = MatchInput(inputCount, input, m.Input, m.InputData, out matchEnd, out _);
         if (ok)
         {
+            // A failed input match keeps end_index at buffer->idx (unsafe_to_concat of nothing).
             endIndex = matchEnd;
             ok = MatchLookahead(lookaheadCount, lookahead, m.Lookahead, m.LookaheadData, matchEnd, out endIndex);
-        }
-        else
-        {
-            endIndex = matchEnd;
         }
         if (!ok)
         {

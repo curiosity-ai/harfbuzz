@@ -278,8 +278,14 @@ internal sealed class CffTable
         return (uint)fd < (uint)_fdLocalSubrs.Length ? _fdLocalSubrs[fd] : default;
     }
 
-    /// <summary>Runs the glyph's charstring, emitting cubic outlines in font units.</summary>
+    /// <summary>
+    /// Runs the glyph's charstring, emitting cubic outlines in font units. Returns false when the
+    /// glyph does not exist or is a seac composite whose components cannot be found (cff1 get_path).
+    /// </summary>
     public bool Decode<TSink>(ReadOnlySpan<byte> cff, ushort glyph, ref TSink sink, in OutlineTransform transform)
+        where TSink : IGlyphOutlineSink => Decode(cff, glyph, ref sink, transform, inSeac: false);
+
+    private bool Decode<TSink>(ReadOnlySpan<byte> cff, ushort glyph, ref TSink sink, in OutlineTransform transform, bool inSeac)
         where TSink : IGlyphOutlineSink
     {
         if (glyph >= _charStrings.Count)
@@ -291,7 +297,60 @@ internal sealed class CffTable
         var interpreter = new Type2Interpreter<TSink>(ref sink, cff, _globalSubrs, LocalSubrsFor(cff, glyph), stack, transform);
         interpreter.Run(code, 0);
         interpreter.Finish();
-        return true;
+        if (!interpreter.HasSeac)
+        {
+            return true;
+        }
+        uint baseGlyph = StdCodeToGlyph(cff, interpreter.SeacBase);
+        uint accent = StdCodeToGlyph(cff, interpreter.SeacAccent);
+        if (inSeac || baseGlyph == 0 || accent == 0)
+        {
+            return false;
+        }
+        OutlineTransform shifted = transform.Compose(new OutlineTransform(1, 0, 0, 1, interpreter.SeacDx, interpreter.SeacDy));
+        return Decode(cff, (ushort)baseGlyph, ref sink, transform, inSeac: true) &&
+            Decode(cff, (ushort)accent, ref sink, shifted, inSeac: true);
+    }
+
+    // standard_encoding_to_sid (hb-ot-cff1-table.cc).
+    private static ReadOnlySpan<byte> StandardEncodingToSid => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 0, 111, 112, 113, 114, 0, 115, 116, 117, 118, 119, 120, 121, 122, 0, 123, 0, 124, 125, 126, 127, 128, 129, 130, 131, 0, 132, 133, 0, 134, 135, 136, 137, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 138, 0, 139, 0, 0, 0, 0, 140, 141, 142, 143, 0, 0, 0, 0, 0, 144, 0, 0, 0, 145, 0, 0, 146, 147, 148, 149, 0, 0, 0, 0];
+
+    private ushort[]? _stdCodeToGlyph;
+
+    /// <summary><c>cff1::accelerator_t::std_code_to_glyph</c>: the first glyph whose charset SID is the code's StandardEncoding SID.</summary>
+    private uint StdCodeToGlyph(ReadOnlySpan<byte> cff, int code)
+    {
+        if ((uint)code >= (uint)StandardEncodingToSid.Length)
+        {
+            return 0;
+        }
+        int sid = StandardEncodingToSid[code];
+        switch (_charset)
+        {
+            case 0: return code <= 228 ? (uint)sid : 0; // ISOAdobe: glyph == SID.
+            case 1 or 2: return 0;
+            default: break;
+        }
+        ushort[]? table = _stdCodeToGlyph;
+        if (table is null)
+        {
+            var sidToGlyph = new ushort[150];
+            for (uint g = (uint)_charStrings.Count; g-- > 0;)
+            {
+                int s = GlyphToSid(cff, g);
+                if ((uint)s < (uint)sidToGlyph.Length)
+                {
+                    sidToGlyph[s] = (ushort)g;
+                }
+            }
+            table = new ushort[256];
+            for (int c = 0; c < table.Length; c++)
+            {
+                table[c] = sidToGlyph[StandardEncodingToSid[c]];
+            }
+            _stdCodeToGlyph = table;
+        }
+        return table[code];
     }
 
     /// <summary>Iterates operator/operand pairs of a CFF DICT.</summary>
@@ -413,6 +472,9 @@ internal sealed class CffTable
         private float _startX, _startY;
         private bool _open;
         private bool _ended;
+        public bool HasSeac;
+        public float SeacDx, SeacDy;
+        public int SeacBase, SeacAccent;
 
         public Type2Interpreter(ref TSink sink, ReadOnlySpan<byte> cff, CffIndex gsubrs, CffIndex lsubrs, Span<float> stack, in OutlineTransform transform)
         {
@@ -692,8 +754,16 @@ internal sealed class CffTable
                     case 11: // return
                         return;
                     case 14: // endchar
-                        // A 4-argument endchar (seac accent composition) is not supported; the base outline is kept.
                         ClosePath();
+                        if (_sp >= 4)
+                        {
+                            // seac: compose StandardEncoding base and accent characters (process_seac).
+                            HasSeac = true;
+                            SeacDx = _stack[_sp - 4];
+                            SeacDy = _stack[_sp - 3];
+                            SeacBase = (int)_stack[_sp - 2];
+                            SeacAccent = (int)_stack[_sp - 1];
+                        }
                         _sp = 0;
                         _ended = true;
                         return;

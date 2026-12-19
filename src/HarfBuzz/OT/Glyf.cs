@@ -393,7 +393,11 @@ internal static class Glyf
     public static float GetVOriginUnscaled(Font font, uint glyph)
     {
         var pts = Scratch;
-        if (glyph >= font.Ot.GlyphCount || !LoadPoints(font, glyph, pts, phantomOnly: true))
+        if (glyph >= font.Ot.GlyfGlyphCount)
+        {
+            return 0;
+        }
+        if (!LoadPoints(font, glyph, pts, phantomOnly: true))
         {
             return font.Face.Upem;
         }
@@ -404,7 +408,7 @@ internal static class Glyf
     {
         _ = fallback;
         var pts = Scratch;
-        if (glyph >= font.Ot.GlyphCount)
+        if (glyph >= font.Ot.GlyfGlyphCount)
         {
             return 0;
         }
@@ -422,7 +426,7 @@ internal static class Glyf
     {
         extents = default;
         var pts = Scratch;
-        if (glyph >= font.Ot.GlyphCount || !LoadPoints(font, glyph, pts))
+        if (glyph >= font.Ot.GlyfGlyphCount || !LoadPoints(font, glyph, pts))
         {
             return false;
         }

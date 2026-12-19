@@ -169,18 +169,91 @@ internal sealed class OtFace
         {
             return false;
         }
-        var sink = new BoundsSink();
+        var sink = new CffExtentsSink();
         try
         {
-            _cff.Decode(Face.Data.Span.Slice(_cffOffset, _cffLength), (ushort)glyph, ref sink, OutlineTransform.Identity);
+            if (!_cff.Decode(Face.Data.Span.Slice(_cffOffset, _cffLength), (ushort)glyph, ref sink, OutlineTransform.Identity))
+            {
+                return false;
+            }
         }
         catch (Exception e) when (e is FontFormatException or ArgumentOutOfRangeException or IndexOutOfRangeException)
         {
             return false;
         }
-        empty = sink.IsEmpty;
-        bounds = sink.Bounds;
+        empty = !sink.Any;
+        // cff1::accelerator_t::get_extents: an axis with no extent collapses to the origin.
+        bool hasX = sink.XMin < sink.XMax, hasY = sink.YMin < sink.YMax;
+        bounds = new GlyphBounds(hasX ? sink.XMin : 0, hasY ? sink.YMin : 0, hasX ? sink.XMax : 0, hasY ? sink.YMax : 0);
         return true;
+    }
+
+    /// <summary>
+    /// <c>cff1_path_procs_extents_t</c>: bounds of every drawn segment including control points; a
+    /// move only sets the current point, so a glyph that only moves has no extents.
+    /// </summary>
+    private struct CffExtentsSink : IGlyphOutlineSink
+    {
+        public float XMin, YMin, XMax, YMax;
+        public bool Any;
+        private float _x, _y;
+        private bool _open;
+
+        private void Update(float x, float y)
+        {
+            if (!Any)
+            {
+                XMin = XMax = x;
+                YMin = YMax = y;
+                Any = true;
+                return;
+            }
+            XMin = MathF.Min(XMin, x);
+            YMin = MathF.Min(YMin, y);
+            XMax = MathF.Max(XMax, x);
+            YMax = MathF.Max(YMax, y);
+        }
+
+        private void Open()
+        {
+            if (!_open)
+            {
+                _open = true;
+                Update(_x, _y);
+            }
+        }
+
+        public void MoveTo(float x, float y)
+        {
+            _open = false;
+            (_x, _y) = (x, y);
+        }
+
+        public void LineTo(float x, float y)
+        {
+            Open();
+            (_x, _y) = (x, y);
+            Update(x, y);
+        }
+
+        public void QuadraticTo(float cx, float cy, float x, float y)
+        {
+            Open();
+            Update(cx, cy);
+            (_x, _y) = (x, y);
+            Update(x, y);
+        }
+
+        public void CubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y)
+        {
+            Open();
+            Update(c1x, c1y);
+            Update(c2x, c2y);
+            (_x, _y) = (x, y);
+            Update(x, y);
+        }
+
+        public void Close() => _open = false;
     }
 
     public string? GetGlyphName(uint glyph) => _post.Get(glyph) ?? CffGlyphName(glyph);

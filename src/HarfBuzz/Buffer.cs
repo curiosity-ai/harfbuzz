@@ -180,6 +180,16 @@ public sealed class Buffer
 
     public int Length => Len;
 
+    /// <summary>
+    /// <c>hb_buffer_set_message_func</c>: called with progress messages while shaping ("start lookup
+    /// 3 feature 'liga'", ...). Return false to skip the step a "start" message announces.
+    /// </summary>
+    public Func<Buffer, Font, string, bool>? MessageFunc { get; set; }
+
+    internal bool Messaging => MessageFunc is not null;
+
+    internal bool Message(Font font, string message) => MessageFunc?.Invoke(this, font, message) ?? true;
+
     /// <summary>False after an allocation or operation limit was hit.</summary>
     public bool Ok => Successful;
 

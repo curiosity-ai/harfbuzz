@@ -236,7 +236,7 @@ internal static class OtLayout
         {
             GlyphInfo[] info = buffer.Info;
             int j = buffer.Idx;
-            while (j < buffer.Len && !((info[j].Mask & c.LookupMask) != 0 && c.CheckGlyphProperty(info[j], c.LookupProps)))
+            while (j < buffer.Len && !(l.Digest.MayHave(info[j].Codepoint) && (info[j].Mask & c.LookupMask) != 0 && c.CheckGlyphProperty(info[j], c.LookupProps)))
             {
                 j++;
             }
@@ -267,7 +267,7 @@ internal static class OtLayout
         do
         {
             ref GlyphInfo cur = ref buffer.Cur();
-            if ((cur.Mask & c.LookupMask) != 0 && c.CheckGlyphProperty(cur, c.LookupProps))
+            if (l.Digest.MayHave(cur.Codepoint) && (cur.Mask & c.LookupMask) != 0 && c.CheckGlyphProperty(cur, c.LookupProps))
             {
                 ret |= c.ApplyLookupSubtables(l);
             }
@@ -346,6 +346,25 @@ internal static class OtLayout
                 {
                     continue;
                 }
+                string? featureName = null;
+                if (buffer.Messaging)
+                {
+                    featureName = new Tag(lookup.FeatureTag).ToString();
+                    if (!buffer.Message(font, $"start lookup {lookup.Index} feature '{featureName}'"))
+                    {
+                        continue;
+                    }
+                }
+                // Only try applying the lookup if some glyph may be covered (hb_ot_map_t::apply).
+                if (!l.Digest.MayIntersect(buffer.Digest))
+                {
+                    if (featureName is not null)
+                    {
+                        buffer.Message(font, $"skipped lookup {lookup.Index} feature '{featureName}' because no glyph matches");
+                        buffer.Message(font, $"end lookup {lookup.Index} feature '{featureName}'");
+                    }
+                    continue;
+                }
                 c.LookupIndex = lookup.Index;
                 c.SetLookupMask(lookup.Mask, init: false);
                 c.AutoZwj = lookup.AutoZwj;
@@ -353,6 +372,10 @@ internal static class OtLayout
                 c.RandomShift = lookup.RandomShift;
                 c.PerSyllable = lookup.PerSyllable;
                 ApplyString(c, l, alwaysInplace: tableIndex == 1);
+                if (featureName is not null)
+                {
+                    buffer.Message(font, $"end lookup {lookup.Index} feature '{featureName}'");
+                }
             }
             if (stage.PauseFunc is not null && stage.PauseFunc(plan, font, buffer))
             {

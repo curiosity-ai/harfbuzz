@@ -22,6 +22,49 @@ baseline; raise the baselines with the numbers here.
 | GPUI reference cases (`tests/HarfBuzz.Tests/HarfBuzzReference.txt`, via `TextShaper`) | all pass |
 | Unicode BidiTest.txt / BidiCharacterTest.txt (`BidiConformanceTests`; full files opt-in) | all pass |
 
+### Differential tests against native HarfBuzz (`tests/HarfBuzz.NativeTests`)
+
+HarfBuzzSharp 15.0.0.100 (native HarfBuzz 15.0) is referenced by the test and benchmark
+projects only (`tests/Directory.Packages.props`). The corpus is the bundled fonts, every font of
+`.references/harfbuzz/test/{shape/data/*,api}/fonts` (904 faces) and the machine's system fonts
+(382 faces here, reported but not counted). Shaping runs 40 seeded random strings per font
+(`HB_NATIVE_SEED`, `HB_NATIVE_ITERATIONS`, `HB_NATIVE_FONTS`) with random direction, language,
+cluster level and features, and prints a minimal reproducer per mismatching font in
+`TestResults/native-*.txt`. Each test fails if more fonts mismatch than its baseline.
+
+| Check (repository fonts) | Fonts matching native 15.0 | Baseline |
+|---|---|---|
+| cmap (U+0000–U+1FFFF, VS) | 901/904 | 3 |
+| metrics (advances, h/v origins, extents) | 807/904 | 97 |
+| outlines (`hb_font_draw_glyph`) | 821/904 (one AAT font not counted) | 82 |
+| shaping fuzz | ~646/904 (92 AAT fonts not counted) | 265 |
+
+Most remaining shaping differences are not port bugs: `scripts/hbref.cc` (HarfBuzz 15.2 from
+`.references`, the spec) agrees with the managed output for ~75% of them
+(`scripts/triage-native.py`), i.e. they are 15.0 → 15.2 changes (dotted-circle insertion after
+spaces, unsafe-to-concat flags, fallback positioning). Native 15.0 also hangs on one in-house
+font (timeout, reported) and its v-origin cache makes some results depend on earlier calls.
+Real gaps behind the rest: glyph extents of CFF2, COLR/CBDT/sbix and VARC glyphs (they feed
+vertical origins and fallback mark positioning), glyf outline/extents rounding and the
+hmtx-lsb shift of glyf points, the HarfBuzz sanitizer (broken fonts such as HarfBust), Mac
+cmap encodings, and feature variations.
+
+### Performance (`benchmarks/HarfBuzz.Benchmarks`, µs per shape call, 4-core container)
+
+| Workload | chars | managed | native 15.0 | ratio |
+|---|---|---|---|---|
+| latin-paragraph (Plex) | 116 | 34.2 | 7.0 | 4.9 |
+| latin-word | 5 | 1.3 | 0.5 | 2.6 |
+| code-ligatures (Lilex) | 88 | 49.5 | 22.7 | 2.2 |
+| cff-latin (Inter) | 44 | 7.5 | 2.6 | 2.9 |
+| arabic (Noto Naskh) | 60 | 12.0 | 4.4 | 2.7 |
+| devanagari (Noto Sans) | 61 | 26.9 | 11.3 | 2.4 |
+| thai (Noto Sans) | 45 | 10.1 | 4.5 | 2.3 |
+
+Per-subtable coverage digests and lookup skipping by buffer digest (as in HarfBuzz's
+accelerators) made this 2–8× faster; HarfBuzz's per-lookup caches (coverage/class caches,
+hot subtable cache) are not ported yet.
+
 Remaining in-house failures by file: aat-kerx 170, aat-morx 22, aat-trak 17,
 color-fonts 14, aat-kern-cross-stream 14, variations 7, nested-mark-filtering-sets 4,
 kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collections 1.
@@ -49,6 +92,10 @@ kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collecti
 - [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store
 - [x] `TextShaper`/`FontFace` convenience front end used by GPUI, now over the full port
       (the earlier simplified engine under `Layout/` is gone)
+- [x] Differential tests against HarfBuzzSharp (cmap, metrics, outlines, seeded shaping fuzz
+      with minimal reproducers) and managed-vs-native benchmarks
+- [x] `Buffer.MessageFunc` (`hb_buffer_set_message_func`) lookup tracing, used with
+      `scripts/hbref.cc` to bisect differences lookup by lookup
 - [x] Steady-state shaping allocates nothing in optimized builds
       (`ShapingTests.SteadyStateShapingDoesNotAllocate`, skipped in Debug because unoptimized
       code allocates a stub per `ReadOnlySpan<T>` static-data read): apply contexts are
@@ -63,9 +110,10 @@ kern-vertical 4, directwrite 2, vertical 1, kern-format1 1, harfbust 1, collecti
 - [ ] Color: COLRv0/v1 paint, CPAL, CBDT/sbix/SVG glyph extents (color-fonts.tests)
 - [ ] Nested mark filtering sets, vertical kerning, dfont resource-fork collections
 - [ ] Arabic fallback `win1256` legacy font path
-- [ ] Differential tests against native HarfBuzz via HarfBuzzSharp (test projects only):
-      seeded fuzzing of glyphs/clusters/advances/offsets/extents/origins/outlines with
-      printed minimal reproducers; benchmarks managed vs native
+- [ ] Close the differential-test gaps listed above (CFF2 outlines/extents, color glyph
+      extents, VARC, glyf lsb shift, sanitizer) and lower the baselines
+- [ ] Shaping speed: port the lookup accelerator caches (coverage/class-def caches, hot
+      subtable), then profile the remaining 2–5× gap to native
 - [ ] Remaining per-call allocations: the shape-plan cache key builds a string when user
       features are given
 - [ ] `[module: SkipLocalsInit]` is on: every `stackalloc` must be fully written before it

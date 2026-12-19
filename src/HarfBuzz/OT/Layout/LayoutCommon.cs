@@ -346,6 +346,11 @@ internal sealed class LookupInfo
     public uint Props;
     public int[] Subtables = [];
     public int[] SubtableTypes = [];
+
+    /// <summary>Glyphs each subtable's first-glyph coverage may contain (<c>hb_accelerate_subtables_context_t</c>).</summary>
+    public SetDigest[] SubtableDigests = [];
+
+    /// <summary>The union of <see cref="SubtableDigests"/>.</summary>
     public SetDigest Digest;
 }
 
@@ -737,8 +742,59 @@ internal sealed class GsubGpos
         }
         info.Subtables = [.. subs];
         info.SubtableTypes = [.. types];
-        info.Digest = SetDigest.Full;
+        info.SubtableDigests = new SetDigest[subs.Count];
+        for (int i = 0; i < subs.Count; i++)
+        {
+            info.SubtableDigests[i] = SubtableDigest(t, subs[i], types[i]);
+            info.Digest.Union(info.SubtableDigests[i]);
+        }
         return info;
+    }
+
+    /// <summary>
+    /// The digest of the coverage that the subtable's first glyph must be in (its <c>get_coverage</c>);
+    /// a glyph outside it cannot start a match, so the subtable is skipped without side effects.
+    /// </summary>
+    private SetDigest SubtableDigest(ReadOnlySpan<byte> t, int sub, int type)
+    {
+        var digest = default(SetDigest);
+        if (sub == 0 || sub + 2 > t.Length)
+        {
+            return digest;
+        }
+        int format = R.U16(t, sub);
+        int coverage;
+        bool contextual = IsGsub ? type is 5 or 6 : type is 7 or 8;
+        bool chain = IsGsub ? type == 6 : type == 8;
+        if (contextual && format == 3)
+        {
+            if (!chain)
+            {
+                // ContextFormat3: format, glyphCount, lookupCount, coverage[glyphCount].
+                coverage = R.U16(t, sub + 2) == 0 ? 0 : R.U16(t, sub + 6);
+            }
+            else
+            {
+                // ChainContextFormat3: format, backtrack[], input[], lookahead[].
+                int backtrackCount = R.U16(t, sub + 2);
+                int inputAt = sub + 4 + (backtrackCount * 2);
+                coverage = R.U16(t, inputAt) == 0 ? 0 : R.U16(t, inputAt + 2);
+            }
+        }
+        else if (contextual && format is not (1 or 2))
+        {
+            return digest;
+        }
+        else
+        {
+            coverage = R.U16(t, sub + 2);
+        }
+        if (coverage == 0)
+        {
+            return digest;
+        }
+        Coverage.CollectDigest(t, sub + coverage, ref digest);
+        return digest;
     }
 
     /// <summary>The <c>rvrn</c>-aware required feature tag of a LangSys.</summary>

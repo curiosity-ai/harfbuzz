@@ -16,7 +16,7 @@ baseline; raise the baselines with the numbers here.
 
 | Suite (`.references/harfbuzz/test/shape/data/…`) | Passing |
 |---|---|
-| in-house | 5732/5736 (99.9%), 153 skipped (unsupported options) |
+| in-house | 5716/5716 (100%), 173 skipped (unsupported options, and lines under `@shapers=` directives without `ot`, as run-tests.py skips them) |
 | aots | 276/276 (100%) |
 | text-rendering-tests | 437/437 (100%) |
 | GPUI reference cases (`tests/HarfBuzz.Tests/HarfBuzzReference.txt`, via `TextShaper`) | all pass |
@@ -26,7 +26,7 @@ baseline; raise the baselines with the numbers here.
 
 HarfBuzzSharp 15.0.0.100 (native HarfBuzz 15.0) is referenced by the test and benchmark
 projects only (`tests/Directory.Packages.props`). The corpus is the bundled fonts, every font of
-`.references/harfbuzz/test/{shape/data/*,api}/fonts` (904 faces) and the machine's system fonts
+`.references/harfbuzz/test/{shape/data/*,api}/fonts` (905 faces) and the machine's system fonts
 (382 faces here, reported but not counted). Shaping runs 40 seeded random strings per font
 (`HB_NATIVE_SEED`, `HB_NATIVE_ITERATIONS`, `HB_NATIVE_FONTS`) with random direction, language,
 cluster level and features, and prints a minimal reproducer per mismatching font in
@@ -38,35 +38,30 @@ result depend on earlier calls. Native timeouts are reported and not counted as 
 
 | Check (repository fonts) | Fonts matching native 15.0 | Baseline |
 |---|---|---|
-| cmap (U+0000–U+1FFFF, VS) | 901/904 | 3 |
-| metrics (advances, h/v origins, extents) | 873/904 | 31 |
-| outlines (`hb_font_draw_glyph`) | 902/904 | 2 |
-| shaping fuzz (seed 1) | 625/904 (1 native timeout) | 278 |
-| color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 896/904 | 8 |
-| variations (`VariableGlyphs`: gvar/CFF2/VARC outlines, advances, extents at named instance 1) | 903/904 | 1 |
+| cmap (U+0000–U+1FFFF, VS) | 903/905 | 2 |
+| metrics (advances, h/v origins, extents) | 880/905 | 25 |
+| outlines (`hb_font_draw_glyph`) | 902/905 | 3 |
+| shaping fuzz (seed 1) | 629/905 (1 native timeout) | 275 |
+| color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 898/905 | 7 |
+| variations (`VariableGlyphs`: gvar/CFF2/VARC outlines, advances, extents at named instance 1) | 904/905 | 1 |
 
-The 8 color differences are all 15.0 → 15.2 changes or the sanitizer: CBDT format 19 images (5 fonts;
-15.2 added them), linear gradients with P1 or P2 at P0 that 15.2 no longer paints (2), and a truncated
-color line that the sanitizer drops (1). The one variation difference is an anchored composite that
-15.0 places differently from 15.2; it and `varc-deep-nesting.ttf` (15.2 stops a too-deep VARC graph by
-spending the budget) are the two outline differences. Variable glyf extents are compared within a
-unit because 15.0 rounds them where 15.2 floors and ceils. Of the 31 metrics differences, 24 are
-15.0 vs 15.2 (`scripts/triage-metrics-native.py`: VARC/COLR v-origins 499 vs 500, CBDT
-format 19, rounding of CFF2 and glyf v-origins); 6 are CFF1 fonts whose extents come from the
-older `Tables/CffTable` decoder (off by one unit, seac components, truncated charstrings): porting
-hb-ot-cff1 onto the CFF2 interpreter in `OT/Cff2.cs` would close them; 1 is the truncated CBLC
-subtable that HarfBuzz's sanitizer neuters.
+Every remaining difference is a 15.0 → 15.2 change (triaged with `scripts/hbref.cc`,
+`scripts/triage-native.py` and `scripts/triage-metrics-native.py`): the managed output equals 15.2.
+Color (7): CBDT format 19 images (4 fonts; 15.2 added them), linear gradients with P1 or P2 at P0 that
+15.2 no longer paints (2), and a truncated color line (`colr-short-colorline`: 15.0 reports paint, 15.2
+does not). Variations (1): an anchored composite that 15.0 places differently from 15.2. Outlines (3):
+that composite, `varc-deep-nesting.ttf` (15.2 stops a too-deep VARC graph by spending the budget) and
+`cff1_seac_dotsection.otf` glyph 3, whose seac components 15.2 draws and 15.0 does not. Variable glyf
+extents are compared within a unit because 15.0 rounds them where 15.2 floors and ceils. Metrics (25):
+VARC/COLR v-origins 499 vs 500, CBDT format 19, rounding of CFF2, CFF and glyf v-origins and extents
+(the 6 CFF1 differences of the old `Tables/CffTable` decoder are gone with the hb-ot-cff1 port). cmap (2):
+Simp/TradArabicTest U+063B, which 15.0 maps through the Arabic PUA tables and 15.2 does not.
 
-Most remaining shaping differences are not port bugs: `scripts/hbref.cc` (HarfBuzz 15.2 from
-`.references`, the spec) agrees with the managed output for ~80% of them
-(`scripts/triage-native.py`), i.e. they are 15.0 → 15.2 changes (dotted-circle insertion after
-spaces, unsafe-to-concat flags, fallback positioning, and every one of the ~73 AAT fonts that
-mismatch: 15.2 changed kerx/morx behavior to match CoreText). AAT fonts are counted since the
-AAT port; that raised the shaping baseline from 258 by those 73 fonts and the outline baseline by
-one (an AAT font whose glyf outline differs, not an AAT issue). Native 15.0 also hangs on one in-house
-font (timeout, reported) and its v-origin cache makes some results depend on earlier calls.
-Real gaps behind the rest: CFF1 extents (old decoder), the HarfBuzz sanitizer (broken fonts such
-as HarfBust and truncated CBLC subtables) and Mac cmap encodings.
+Shaping: `scripts/triage-native.py` finds **no** mismatch left where the managed output differs from
+15.2: all 360 reproducers are 15.0 → 15.2 changes (dotted-circle insertion after spaces,
+unsafe-to-concat flags, fallback positioning, and every AAT font that mismatches: 15.2 changed
+kerx/morx behavior to match CoreText). Native 15.0 also hangs on one in-house font (timeout, reported)
+and its v-origin cache makes some results depend on earlier calls.
 
 ### Performance (`benchmarks/HarfBuzz.Benchmarks`, µs per shape call, 4-core container)
 
@@ -115,8 +110,9 @@ Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mas
 min/max/float→int (its values are in range) and a single-row fast path, curve points are computed four at a
 time, and the canvas is not cleared twice. Most of the time is `AddLine` itself (~250 segments for that glyph at 0.01 px tolerance).
 
-Remaining in-house failures by file: color-fonts 1 (a CBLC index subtable 1 byte short that
-HarfBuzz's sanitizer neuters), directwrite 1, harfbust 1 (sanitizer), collections 1 (dfont).
+No in-house failures remain. directwrite.tests:5 and harfbust.tests:6 are DirectWrite/HarfRust
+expectations under `@shapers=` directives without `ot`, which run-tests.py does not run with the ot
+shaper either.
 
 ### Hinting (`Raster/Hinting/`, `GlyphHinting.Smooth`)
 
@@ -183,7 +179,22 @@ outlines, all equal. Cost (bounds + mask at 32 px, one loop): dehinted Plex 'g'/
       (a failing morx/kerx reads as absent); the subtable glyph sets of the C++ accelerators are
       ported because their skips change results (`AatAccel.cs`). Font contour points are disabled,
       as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false)
-- [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store; FeatureVariations 1.0
+- [x] Sanitizer (`OT/Sanitizer.cs`, hb-sanitize: ops accounting, 64-bit check_struct, visit_subtables)
+      for GSUB/GPOS/GDEF (`OT/Layout/LayoutSanitize.cs`, with `lazy_some_gpos`), CBLC/CBDT, avar and SVG:
+      a failing table reads as empty as in 15.2, which never edits (HarfBust's GSUB, color-fonts.tests:27)
+- [x] dfont (Mac resource fork) collections (`Face`, hb-open-file); plain sfnt data ignores the face index
+- [x] CFF (`OT/Cff1.cs`, hb-ot-cff1 + hb-cff1-interp-cs) on the `OT/Cff2.cs` interpreter: charset/encoding
+      checks, FDSelect 0/3, private DICTs, glyph names, std_code_to_glyph, seac (outlines and extents),
+      dotsection; `Tables/CffTable` is gone and `FontFace` draws CFF through the port
+- [x] Synthetic slant/bold (`SyntheticOutline.cs`, hb-outline: recording pen, slant about the h origin,
+      FreeType's EmboldenXY) in `Font.DrawGlyph`, synthetic extents from paint, then draw, then the OT
+      extents; COLR paints through an unsynthetic sub-font (`Font.Unsynthetic`)
+- [x] SVG table: `OtColor.HasSvg`, `GlyphReferenceSvg`, document index/range, paint_glyph's image call
+- [x] Mac cmap: MacRoman (with unicode_to_macroman's 16-bit truncation) and other Mac subtables (ASCII);
+      Arabic fallback's Windows-1256 path (`ArabicWin1256.Generated.cs`)
+- [x] Nested lookups set and restore the nested lookup's props (mark filtering set) as
+      dispatch_recurse_func does; no corpus difference remains
+- [x] Variations: fvar, avar (v1 and v2), HVAR/VVAR/MVAR, item variation store; FeatureVariations 1.0
       and 1.1 (`LookupVariationRecord`s, their true conditions in the shape-plan key; null conditions
       are true; `OT/Layout/Conditions.cs` is shared with VARC)
 - [x] CFF2 (`OT/Cff2.cs`, hb-ot-cff2 + hb-cff2-interp-cs + the hb-cff charstring interpreter): DICTs,
@@ -235,17 +246,18 @@ outlines, all equal. Cost (bounds + mask at 32 px, one loop): dehinted Plex 'g'/
       `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);
       ankr lookups are bounds-checked per glyph instead of being dropped whole when one GlyphAnchors
       record fails the sanitizer
-- [ ] avar2
-- [ ] CFF1 through the HarfBuzz charstring interpreter (`OT/Cff2.cs` has it; add width/seac/CFF1
-      DICTs) instead of `Tables/CffTable`: 6 metrics differences
-- [ ] Color: SVG glyphs (`hb_ot_color_glyph_reference_svg`), synthetic slant/bold in `Font.DrawGlyph`
-      (hb-outline embolden; synthetic fonts' extents come from paint/draw in HarfBuzz); the paint
-      budget is per paint call, not shared with the extents context's outline budget as in C++
-- [ ] Sanitizer emulation where it changes results: CBLC index subtables (color-fonts.tests:27),
-      HarfBust GSUB, COLR color lines (1 color difference)
-- [ ] Mac cmap encodings (3 cmap differences)
-- [ ] Nested mark filtering sets, vertical kerning, dfont resource-fork collections
-- [ ] Arabic fallback `win1256` legacy font path
+- [ ] Color: the paint budget is per paint call, not shared with the extents context's outline budget
+      as in C++; SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
+      sbix/CBDT are used); a nested PaintColrGlyph in a synthetic font paints through the unsynthetic
+      sub-font without HarfBuzz's second slant (sub-font paint calls the parent with synthetic on);
+      `colr-transform-no-inverse` glyph 7 with synthetic settings: overflowing transforms give NaN
+      paint extents here and the clip box in HarfBuzz
+- [ ] Sanitizer emulation elsewhere: COLR (color lines, 1 color difference), CPAL, sbix, cmap, glyf,
+      hmtx, fvar, the whole sfnt directory (`OpenTypeFontFile::sanitize`). GSUB/GPOS/GDEF, CBLC/CBDT,
+      avar and SVG are sanitized; the beyond-64k (MediumTypes) subtable formats are accepted unchecked
+      (they are not applied either)
+- [ ] VARC leaves (CFF, CFF2) run with their own glyph budget instead of the VARC context's
+- [ ] Vertical kerning
 - [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
       transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);
       the test now warms up three rounds before measuring
@@ -287,7 +299,11 @@ outlines, all equal. Cost (bounds + mask at 32 px, one loop): dehinted Plex 'g'/
 | hb-ot-shape-normalize | `OT/Shape/Normalize.cs` |
 | hb-ot-shape-fallback | `OT/Shape/Fallback.cs` |
 | hb-ot-shaper-* | `OT/Shape/*Shaper*.cs`, `OT/Shape/*Machine*.cs`, `OT/Shape/*.Generated.cs` |
-| glyf/CFF outlines, name, head/hhea/maxp/OS2 | `Tables/*.cs` |
+| hb-ot-cff1-table, hb-cff1-interp-cs | `OT/Cff1.cs` |
+| hb-sanitize | `OT/Sanitizer.cs`, `OT/Layout/LayoutSanitize.cs` |
+| hb-outline | `SyntheticOutline.cs` |
+| OT/Color/svg | `OT/Color/Svg.cs` |
+| glyf outlines (GPUI front end), name, head/hhea/maxp/OS2 | `Tables/*.cs` |
 | hb-draw, hb-raster-draw | `Outline.cs`, `Raster/*.cs` |
 | util/hb-shape | `tools/HbShape`, `tests/HarfBuzz.Tests/ShapeSuite/HbShape.cs` |
 | (not HarfBuzz) pixel-space convenience shaper and font matching for GPUI | `Shaping/TextShaper.cs`, `FontFace.cs`, `Collection/` |

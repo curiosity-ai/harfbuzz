@@ -1,4 +1,4 @@
-# Writes tests/HarfBuzz.Tests/Fonts/win1256/Win1256Test.ttf: 256 box glyphs, the character of each
+# Writes tests/HarfBuzz.Tests/ShapingFonts/Win1256Test.ttf: 256 box glyphs, the character of each
 # Windows-1256 byte (>= 0x20) mapped to the glyph with that byte's number, no GSUB, so HarfBuzz's
 # Arabic fallback takes its Windows-1256 path. Needs fontTools.
 from fontTools.fontBuilder import FontBuilder
@@ -27,4 +27,4 @@ fb.setupHorizontalHeader(ascent=800, descent=-200)
 fb.setupNameTable({'familyName': 'Win1256Test', 'styleName': 'Regular'})
 fb.setupOS2()
 fb.setupPost()
-fb.save(sys.argv[1] if len(sys.argv) > 1 else 'tests/HarfBuzz.Tests/Fonts/win1256/Win1256Test.ttf')
+fb.save(sys.argv[1] if len(sys.argv) > 1 else 'tests/HarfBuzz.Tests/ShapingFonts/Win1256Test.ttf')

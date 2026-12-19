@@ -29,11 +29,11 @@ internal sealed class ShapePlanner
         }
     }
 
-    public void Compile(ShapePlan plan, ReadOnlySpan<Feature> userFeatures, ReadOnlySpan<uint> variationsIndex)
+    public void Compile(ShapePlan plan, ReadOnlySpan<Feature> userFeatures, ReadOnlySpan<uint> variationsIndex, ReadOnlySpan<int> coords = default)
     {
         plan.Props = Props;
         plan.Shaper = Shaper;
-        Map.Compile(plan.Map, variationsIndex);
+        Map.Compile(plan.Map, variationsIndex, coords);
 
         plan.UserGlobalMask = 0;
         foreach (Feature feature in userFeatures)
@@ -150,12 +150,13 @@ internal sealed class ShapePlan
     ];
 
     /// <summary><c>hb_ot_shape_plan_t::init0</c>.</summary>
-    public static ShapePlan Create(Face face, in SegmentProperties props, ReadOnlySpan<Feature> userFeatures, ReadOnlySpan<uint> variationsIndex)
+    public static ShapePlan Create(Face face, in SegmentProperties props, ReadOnlySpan<Feature> userFeatures, ReadOnlySpan<uint> variationsIndex,
+        ReadOnlySpan<int> coords = default)
     {
         var plan = new ShapePlan();
         var planner = new ShapePlanner(face, props, ShapeLangSys.Create(face, props));
         CollectFeatures(planner, userFeatures);
-        planner.Compile(plan, userFeatures, variationsIndex);
+        planner.Compile(plan, userFeatures, variationsIndex, coords);
         plan.Data = plan.Shaper.DataCreate(plan);
         return plan;
     }

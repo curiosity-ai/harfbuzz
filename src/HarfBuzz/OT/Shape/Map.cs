@@ -229,7 +229,10 @@ internal sealed class MapBuilder(Face face, ShapeLangSys langsys)
         int tableLookupCount = g.LookupCount;
         byte randomShift = random ? (byte)System.Numerics.BitOperations.TrailingZeroCount(mask) : (byte)0xFF;
         var indices = new List<int>();
-        g.FeatureLookups(featureIndex, variationsIndex, indices);
+        if (!g.GetLookupVariations(featureIndex, variationsIndex, _coords, Face.Ot.Gdef, indices))
+        {
+            g.FeatureLookups(featureIndex, variationsIndex, indices);
+        }
         foreach (int lookupIndex in indices)
         {
             if (lookupIndex >= tableLookupCount)
@@ -249,8 +252,15 @@ internal sealed class MapBuilder(Face face, ShapeLangSys langsys)
         }
     }
 
-    public void Compile(Map m, ReadOnlySpan<uint> variationsIndex)
+    private int[] _coords = [];
+
+    /// <summary>
+    /// <c>hb_ot_map_builder_t::compile</c>; <paramref name="coords"/> (normalized) select the lookups
+    /// of FeatureVariations 1.1 lookup variation records.
+    /// </summary>
+    public void Compile(Map m, ReadOnlySpan<uint> variationsIndex, ReadOnlySpan<int> coords = default)
     {
+        _coords = coords.ToArray();
         const int globalBitShift = 31;
         const uint globalBitMask = 1u << globalBitShift;
         m.GlobalMask = globalBitMask;

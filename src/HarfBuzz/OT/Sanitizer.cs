@@ -34,6 +34,8 @@ internal ref struct Sanitizer
 
     public readonly long Length => End - Start;
 
+    public readonly byte U8(long p) => (ulong)p <= int.MaxValue ? R.U8(Data, (int)p) : (byte)0;
+
     public readonly ushort U16(long p) => (ulong)p <= int.MaxValue ? R.U16(Data, (int)p) : (ushort)0;
 
     public readonly short I16(long p) => (short)U16(p);

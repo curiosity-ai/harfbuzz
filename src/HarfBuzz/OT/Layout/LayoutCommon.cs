@@ -391,7 +391,7 @@ internal sealed class Gdef
     {
         ReadOnlyMemory<byte> table = face.ReferenceTable(new Tag(OtTags.Gdef));
         ReadOnlySpan<byte> t = table.Span;
-        if (R.U16(t, 0) != 1 || t.Length < 12 || IsBlocklisted(t.Length, face))
+        if (R.U16(t, 0) != 1 || t.Length < 12 || !LayoutSanitize.SanitizeGdef(t) || IsBlocklisted(t.Length, face))
         {
             table = ReadOnlyMemory<byte>.Empty;
             t = default;
@@ -557,9 +557,13 @@ internal sealed class GsubGpos
     private readonly LookupInfo?[] _lookups;
 
     public GsubGpos(Face face, bool gsub)
-        : this(face.ReferenceTable(new Tag(gsub ? OtTags.Gsub : OtTags.Gpos)), gsub)
+        : this(Sanitized(face.ReferenceTable(new Tag(gsub ? OtTags.Gsub : OtTags.Gpos)), gsub), gsub)
     {
     }
+
+    /// <summary><c>GSUBGPOS::accelerator_t</c> sanitizes the table (with <c>lazy_some_gpos</c>); a failing table is empty.</summary>
+    private static ReadOnlyMemory<byte> Sanitized(ReadOnlyMemory<byte> table, bool gsub) =>
+        LayoutSanitize.SanitizeGsubGpos(table.Span, gsub) ? table : ReadOnlyMemory<byte>.Empty;
 
     /// <summary>A GSUB/GPOS table over raw bytes (also used for synthesized fallback lookups).</summary>
     public GsubGpos(ReadOnlyMemory<byte> table, bool gsub)

@@ -127,6 +127,22 @@ internal static class ItemVariationStore
 /// <summary>DeltaSetIndexMap formats 0 and 1.</summary>
 internal static class DeltaSetIndexMap
 {
+    /// <summary><c>DeltaSetIndexMap::sanitize</c>.</summary>
+    public static bool Sanitize(ref Sanitizer c, long p)
+    {
+        if (!c.CheckStruct(p, 1))
+        {
+            return false;
+        }
+        int width = ((c.U8(p + 1) >> 4) & 3) + 1;
+        return c.U8(p) switch
+        {
+            0 => c.CheckStruct(p, 4) && c.CheckRange(p + 4, c.U16(p + 2), width),
+            1 => c.CheckStruct(p, 6) && c.CheckRange(p + 6, c.U32(p + 2), width),
+            _ => true,
+        };
+    }
+
     public static uint Map(ReadOnlySpan<byte> t, int map, uint v)
     {
         if (map <= 0)
@@ -273,9 +289,46 @@ internal readonly ref struct Fvar
 /// <summary>avar segment maps (v1) and the avar2 variation store.</summary>
 internal static class Avar
 {
+    /// <summary><c>avar::sanitize</c>: versions 1 and 2, every segment map, the avar2 tail.</summary>
+    public static bool Sanitize(ReadOnlySpan<byte> t)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t);
+        if (!c.CheckStruct(0, 4) || c.U16(0) is not (1 or 2) || !c.CheckStruct(0, 8))
+        {
+            return false;
+        }
+        long map = 8;
+        int axisCount = c.U16(6);
+        for (int i = 0; i < axisCount; i++)
+        {
+            // SegmentMaps: Array16Of<AxisValueMap>
+            if (!c.CheckStruct(map, 2) || !c.CheckRange(map + 2, c.U16(map) * 4L))
+            {
+                return false;
+            }
+            map += 2 + (c.U16(map) * 4L);
+        }
+        if (c.U16(0) < 2)
+        {
+            return true;
+        }
+        // avarV2Tail: Offset32To<DeltaSetIndexMap> varIdxMap, Offset32To<ItemVariationStore> varStore
+        if (!c.CheckStruct(map, 4) || !c.CheckStruct(map + 4, 4))
+        {
+            return false;
+        }
+        uint varIdxMap = c.U32(map), varStore = c.U32(map + 4);
+        return (varIdxMap == 0 || DeltaSetIndexMap.Sanitize(ref c, varIdxMap))
+            && (varStore == 0 || Layout.LayoutSanitize.ItemVariationStore(ref c, varStore));
+    }
+
     public static void MapCoords16_16(Face face, int[] coords)
     {
-        ReadOnlySpan<byte> t = face.Table(OtTags.Avar);
+        ReadOnlySpan<byte> t = face.Ot.Avar;
         int major = R.U16(t, 0);
         if (major is not (1 or 2))
         {

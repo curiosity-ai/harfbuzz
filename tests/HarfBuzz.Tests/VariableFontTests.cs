@@ -104,4 +104,46 @@ public class VariableFontTests
         Assert.Same(plex, plex.WithVariations([new Variation(Tag.Create("wght"), 700)]));
         Assert.Empty(plex.VariationAxes);
     }
+
+    private static byte[] ApiFontBytes(string name) =>
+        File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ShapeSuite.ShapeTestFiles.ReferenceRoot))!, "api", "fonts", name));
+
+    /// <summary>avar2 (hb-ot-var-avar-table v2): normalized coordinates as HarfBuzz 15.2 computes them.</summary>
+    [Theory]
+    [InlineData(new float[] { 100, 50, -200, 10, 8, 0 }, new[] { -13926, -16384, -16384, -16384, -16384, -16384 })]
+    [InlineData(new float[] { 300, 87.5f, -112.5f, 47.5f, 42, 250 }, new[] { -3208, -4096, -9598, -6311, 3529, -8956 })]
+    [InlineData(new float[] { 700, 162.5f, 62.5f, 122.5f, 110, 750 }, new[] { 8213, 10240, 9186, 10210, 12099, 11731 })]
+    [InlineData(new float[] { 900, 200, 150, 160, 144, 1000 }, new[] { 10650, 16384, 16384, 16384, 16384, 16384 })]
+    public void Avar2Normalization(float[] design, int[] expected)
+    {
+        var fvar = new OT.Var.Fvar(new Face(ApiFontBytes("TestAvar2Instance.ttf")));
+        Assert.Equal(expected, fvar.Normalize(design));
+    }
+
+    /// <summary>An avar table that fails the sanitizer is ignored: coordinates are only fvar-normalized.</summary>
+    [Fact]
+    public void TruncatedAvarIsIgnored()
+    {
+        byte[] data = ApiFontBytes("TestAvar2Instance.ttf");
+        int tables = (data[4] << 8) | data[5];
+        for (int i = 0; i < tables; i++)
+        {
+            int record = 12 + (i * 16);
+            if (data[record] == 'a' && data[record + 1] == 'v' && data[record + 2] == 'a' && data[record + 3] == 'r')
+            {
+                // One byte short: the avar2 ItemVariationStore at the end no longer fits.
+                int length = (data[record + 12] << 24) | (data[record + 13] << 16) | (data[record + 14] << 8) | data[record + 15];
+                length--;
+                (data[record + 12], data[record + 13], data[record + 14], data[record + 15]) = ((byte)(length >> 24), (byte)(length >> 16), (byte)(length >> 8), (byte)length);
+            }
+        }
+        var fvar = new OT.Var.Fvar(new Face(data));
+        float[] design = [300, 87.5f, -112.5f, 47.5f, 42, 250];
+        int[] expected = new int[design.Length];
+        for (int a = 0; a < design.Length; a++)
+        {
+            expected[a] = ((int)MathF.Round(fvar.NormalizeAxisValue(a, design[a]) * 65536f, MidpointRounding.AwayFromZero) + 2) >> 2;
+        }
+        Assert.Equal(expected, fvar.Normalize(design));
+    }
 }

@@ -88,6 +88,20 @@ internal sealed class OtFace
     private Cff2? _cff2;
 
     private int _cblcState; // 0 unknown, 1 sane, 2 rejected
+    private int _avarState;
+
+    /// <summary>The avar table as <c>face->table.avar</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Avar
+    {
+        get
+        {
+            if (_avarState == 0)
+            {
+                _avarState = Var.Avar.Sanitize(Face.Table(OtTags.Avar)) ? 1 : 2;
+            }
+            return _avarState == 1 ? Face.Table(OtTags.Avar) : default;
+        }
+    }
 
     /// <summary>The CBLC and CBDT tables as <c>CBDT::accelerator_t</c> holds them: empty when the sanitizer rejects them.</summary>
     public ReadOnlySpan<byte> Cblc

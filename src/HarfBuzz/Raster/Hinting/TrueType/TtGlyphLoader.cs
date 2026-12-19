@@ -1,6 +1,5 @@
 // Port of skrifa 0.40 outline/glyf/mod.rs (FreeTypeScaler: load, load_simple, load_composite,
-// phantom points), outline/glyf/outline.rs (Outline sizes, ScaledOutline) and outline/glyf/memory.rs.
-// Variation deltas (gvar) are not applied: hinting is only done at the default location.
+// phantom points, gvar deltas), outline/glyf/outline.rs (Outline sizes, ScaledOutline) and outline/glyf/memory.rs.
 using static HarfBuzz.BigEndian;
 
 namespace HarfBuzz.Raster.Hinting.TrueType;
@@ -19,6 +18,9 @@ internal sealed class TtGlyphScratch
     public TtPoint[] TwilightScaled = [];
     public TtPoint[] TwilightOriginal = [];
     public byte[] TwilightFlags = [];
+    public TtPoint[] Deltas = [];
+    public TtPoint[] IupBuffer = [];
+    public TtPoint[] CompositeDeltas = [];
 
     public void Ensure(int points, int otherPoints, int contours, TtHintInstance? hinter)
     {
@@ -31,6 +33,8 @@ internal sealed class TtGlyphScratch
         Array.Clear(Flags, 0, points);
         Array.Clear(Unscaled, 0, otherPoints);
         Array.Clear(OriginalScaled, 0, otherPoints);
+        TtHintInstance.Grow(ref Deltas, otherPoints);
+        TtHintInstance.Grow(ref IupBuffer, otherPoints);
         if (hinter is not null)
         {
             TtHintInstance.Grow(ref Stack, hinter.MaxStack);
@@ -75,6 +79,8 @@ internal sealed class TtGlyphLoader
     private readonly TtPoint[] _phantom = new TtPoint[PhantomCount];
     private readonly TtPoint[] _savedPhantom = new TtPoint[PhantomCount * (RecursionLimit + 2)];
     private short[] _coords = [];
+    private TtGvar? _gvar;
+    private int _componentDeltaCount;
 
     private struct Sizes
     {
@@ -88,14 +94,18 @@ internal sealed class TtGlyphLoader
 
     /// <summary>
     /// Draws <paramref name="glyph"/> at <paramref name="ppem"/> pixels per em into <paramref name="output"/>,
-    /// hinted by <paramref name="hinter"/> when it is not null. Returns false when the glyph cannot be drawn.
+    /// hinted by <paramref name="hinter"/> when it is not null, at the normalized variation
+    /// <paramref name="coords"/> (empty at the default location, as skrifa's effective coordinates). Returns
+    /// false when the glyph cannot be drawn.
     /// </summary>
-    public bool Draw(TtOutlines outlines, int glyph, float? ppem, TtHintInstance? hinter, HintedOutline output)
+    public bool Draw(TtOutlines outlines, int glyph, float? ppem, TtHintInstance? hinter, short[] coords, HintedOutline output)
     {
         output.Clear();
         _outlines = outlines;
         _hinter = hinter;
-        _coords = [];
+        _coords = coords;
+        _gvar = coords.Length != 0 ? outlines.Gvar : null;
+        _componentDeltaCount = 0;
         if (glyph >= outlines.GlyphCount)
         {
             return false;
@@ -229,7 +239,7 @@ internal sealed class TtGlyphLoader
         _ = xMax;
         if (data.IsEmpty)
         {
-            LoadEmpty();
+            LoadEmpty(glyph);
         }
         else if (I16(span, 0) >= 0)
         {
@@ -241,8 +251,30 @@ internal sealed class TtGlyphLoader
         }
     }
 
-    private void LoadEmpty()
+    private void LoadEmpty(int glyph)
     {
+        if (_gvar is { } gvar)
+        {
+            // Only the horizontal phantom points take deltas (rounded to font units).
+            Span<TtPoint> deltas = stackalloc TtPoint[PhantomCount];
+            bool found;
+            try
+            {
+                found = gvar.PhantomPointDeltas(_outlines, _coords, glyph, deltas);
+            }
+            catch (TtVariationException)
+            {
+                found = false;
+            }
+            if (found)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    _phantom[i].X += HintMath.FixedToInt(deltas[i].X);
+                    _phantom[i].Y += HintMath.FixedToInt(deltas[i].Y);
+                }
+            }
+        }
         for (int i = 0; i < PhantomCount; i++)
         {
             TtPoint p = _phantom[i];
@@ -286,18 +318,74 @@ internal sealed class TtGlyphLoader
             unscaled[phantomStart + i] = _phantom[i];
             flags[pointsStart + phantomStart + i] = 0;
         }
+        bool haveDeltas = false;
+        var deltas = Scratch.Deltas;
+        if (_gvar is { } gvar)
+        {
+            try
+            {
+                TtGlyphDeltas.Simple(gvar, glyph, _coords, unscaled.AsSpan(0, otherPointsEnd), flags.AsSpan(pointsStart, otherPointsEnd),
+                    contours.AsSpan(contoursStart, numberOfContours), Scratch.IupBuffer.AsSpan(0, otherPointsEnd), deltas.AsSpan(0, otherPointsEnd));
+                haveDeltas = true;
+            }
+            catch (TtVariationException)
+            {
+            }
+        }
         var instructions = data.Slice(10 + numberOfContours * 2 + 2, instructionLength);
         bool isHinted = _isHinted;
         if (_isScaled)
         {
             int scale = _scale;
-            for (int i = 0; i < otherPointsEnd; i++)
+            if (haveDeltas)
             {
-                scaled[pointsStart + i] = new TtPoint(HintMath.Mul(unscaled[i].X, scale), HintMath.Mul(unscaled[i].Y, scale));
+                // (unscaled + delta as 26.6) * scale, back from 26.6 · 64 to 26.6 with rounding.
+                for (int i = 0; i < otherPointsEnd; i++)
+                {
+                    TtPoint u = unscaled[i], d = deltas[i];
+                    scaled[pointsStart + i] = new TtPoint(
+                        HintMath.F26Dot6ToInt(HintMath.Mul(unchecked((u.X << 6) + HintMath.FixedToF26Dot6(d.X)), scale)),
+                        HintMath.F26Dot6ToInt(HintMath.Mul(unchecked((u.Y << 6) + HintMath.FixedToF26Dot6(d.Y)), scale)));
+                }
+                if (_outlines.HasHvar)
+                {
+                    // FreeType rounds HVAR deltas to font units; skrifa mimics that for the phantom points.
+                    for (int i = phantomStart; i < otherPointsEnd; i++)
+                    {
+                        TtPoint u = unscaled[i], d = deltas[i];
+                        scaled[pointsStart + i] = new TtPoint(
+                            HintMath.F26Dot6ToInt(HintMath.Mul(unchecked((u.X << 6) + (HintMath.FixedToInt(d.X) << 6)), scale)),
+                            HintMath.F26Dot6ToInt(HintMath.Mul(unchecked((u.Y << 6) + (HintMath.FixedToInt(d.Y) << 6)), scale)));
+                    }
+                }
+                if (isHinted)
+                {
+                    // The interpreter's unscaled points get the deltas rounded to font units.
+                    for (int i = 0; i < otherPointsEnd; i++)
+                    {
+                        unscaled[i].X = unchecked(unscaled[i].X + HintMath.FixedToInt(deltas[i].X));
+                        unscaled[i].Y = unchecked(unscaled[i].Y + HintMath.FixedToInt(deltas[i].Y));
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < otherPointsEnd; i++)
+                {
+                    scaled[pointsStart + i] = new TtPoint(HintMath.Mul(unscaled[i].X, scale), HintMath.Mul(unscaled[i].Y, scale));
+                }
             }
         }
         else
         {
+            if (haveDeltas)
+            {
+                for (int i = 0; i < otherPointsEnd; i++)
+                {
+                    unscaled[i].X = unchecked(unscaled[i].X + HintMath.FixedToInt(deltas[i].X));
+                    unscaled[i].Y = unchecked(unscaled[i].Y + HintMath.FixedToInt(deltas[i].Y));
+                }
+            }
             for (int i = 0; i < otherPointsEnd; i++)
             {
                 scaled[pointsStart + i] = new TtPoint(unscaled[i].X << 6, unscaled[i].Y << 6);
@@ -451,6 +539,38 @@ internal sealed class TtGlyphLoader
         int scale = _scale;
         int pointBase = _pointCount;
         int contourBase = _contourCount;
+        // Per-component deltas (offsets) and phantom deltas, on a stack for nested composites.
+        bool haveDeltas = false;
+        int deltaBase = _componentDeltaCount;
+        if (_gvar is { } gvar)
+        {
+            int count = PhantomCount;
+            var counter = new ComponentReader(span);
+            while (counter.Next(out _))
+            {
+                count++;
+            }
+            if (Scratch.CompositeDeltas.Length < deltaBase + count)
+            {
+                Array.Resize(ref Scratch.CompositeDeltas, Math.Max(deltaBase + count, Scratch.CompositeDeltas.Length * 2));
+            }
+            var deltas = Scratch.CompositeDeltas.AsSpan(deltaBase, count);
+            try
+            {
+                TtGlyphDeltas.Composite(gvar, glyph, _coords, deltas);
+                for (int i = 0; i < PhantomCount; i++)
+                {
+                    TtPoint d = deltas[count - PhantomCount + i];
+                    _phantom[i].X = unchecked(_phantom[i].X + HintMath.FixedToInt(d.X));
+                    _phantom[i].Y = unchecked(_phantom[i].Y + HintMath.FixedToInt(d.Y));
+                }
+                haveDeltas = true;
+            }
+            catch (TtVariationException)
+            {
+            }
+            _componentDeltaCount += count;
+        }
         if (_isScaled)
         {
             for (int i = 0; i < PhantomCount; i++)
@@ -468,8 +588,10 @@ internal sealed class TtGlyphLoader
         var scaledPoints = Scratch.Scaled;
         var components = new ComponentReader(span);
         int saveBase = (depth + 1) * PhantomCount;
+        int componentIndex = -1;
         while (components.Next(out var component))
         {
+            componentIndex++;
             Array.Copy(_phantom, 0, _savedPhantom, saveBase, PhantomCount);
             int startPoint = _pointCount;
             if (!_outlines.TryGetGlyphData(component.Glyph, out var componentData))
@@ -516,6 +638,13 @@ internal sealed class TtGlyphLoader
                     x = HintMath.Mul(x, Hypot(xx, xy));
                     y = HintMath.Mul(y, Hypot(yy, yx));
                 }
+                if (haveDeltas)
+                {
+                    // FreeType rounds component offset deltas to font units.
+                    TtPoint d = Scratch.CompositeDeltas[deltaBase + componentIndex];
+                    x = unchecked(x + HintMath.FixedToInt(d.X));
+                    y = unchecked(y + HintMath.FixedToInt(d.Y));
+                }
                 if (_isScaled)
                 {
                     anchorOffset = new TtPoint(HintMath.Mul(x, scale), HintMath.Mul(y, scale));
@@ -548,6 +677,10 @@ internal sealed class TtGlyphLoader
                     scaledPoints[i].Y += anchorOffset.Y;
                 }
             }
+        }
+        if (haveDeltas)
+        {
+            _componentDeltaCount = deltaBase;
         }
         if (_hinter is { } hinter && _isHinted)
         {

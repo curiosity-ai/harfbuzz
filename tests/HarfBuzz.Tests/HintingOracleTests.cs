@@ -39,7 +39,7 @@ public sealed class HintingOracleTests
     public void OutlinesMatchSwash(string fixture)
     {
         string[] lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "Hinting", fixture + ".txt"));
-        FontFace? face = null;
+        FontFace? face = null, baseFace = null;
         float size = 0;
         var hinter = new GlyphHinter();
         var actual = new StringBuilder();
@@ -60,7 +60,17 @@ public sealed class HintingOracleTests
                     {
                         Assert.Skip($"{fields[1]} is not available");
                     }
-                    face = FontFace.Load(File.ReadAllBytes(path), int.Parse(fields[2], CultureInfo.InvariantCulture));
+                    face = baseFace = FontFace.Load(File.ReadAllBytes(path), int.Parse(fields[2], CultureInfo.InvariantCulture));
+                    break;
+                case "var":
+                    // Design-space settings, drawn like GPUI draws a variable face (WithVariations).
+                    Assert.NotNull(baseFace);
+                    face = baseFace.WithVariations(fields[1].Split(',').Select(ParseVariation).ToArray());
+                    break;
+                case "coords":
+                    // swash's normalized coordinates for the settings.
+                    Assert.NotNull(face);
+                    Assert.Equal(fields[1], string.Join(",", GlyphHinter.NormalizedCoords(face)));
                     break;
                 case "size":
                     size = float.Parse(fields[1], CultureInfo.InvariantCulture);
@@ -88,6 +98,12 @@ public sealed class HintingOracleTests
         }
         Assert.True(glyphs > 0);
         Assert.True(mismatches == 0, $"{mismatches} of {glyphs} outlines differ from swash:\n{report}");
+    }
+
+    private static Variation ParseVariation(string setting)
+    {
+        string[] kv = setting.Split('=');
+        return new Variation(Tag.Create(kv[0]), float.Parse(kv[1], CultureInfo.InvariantCulture));
     }
 
     private static string Truncate(string s) => s.Length > 400 ? s[..400] + "…" : s;

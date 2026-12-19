@@ -50,3 +50,14 @@ t=.references/harfbuzz/test
 gen cff1-seac $t/api/fonts/cff1_seac.otf 0 gids:0-6 "8 13 19.5 26 48"
 gen cff1-seac-cid $t/api/fonts/cff1_cid_seac.otf 0 gids:0-6 "13 26"
 gen cff-three $t/shape/data/text-rendering-tests/fonts/TestCFFThree.otf 0 gids:0-6 "11 19.5"
+
+# Variation instances (gvar deltas before interpretation, cvar, HVAR phantom rounding, avar), drawn at
+# GPUI-style normalized coordinates (--var); wght=400 is the default location (no deltas).
+tr=$t/shape/data/text-rendering-tests/fonts
+gen selawik-var-700 $tr/Selawik-variable.ttf 0 "$latin" "8 13 19.5 26" --var wght=700
+gen selawik-var-350-opsz $tr/Selawik-variable.ttf 0 "$latin" "11 19.5" --var wght=350,opsz=60
+gen selawik-var-400 $tr/Selawik-variable.ttf 0 "$latin" "13" --var wght=400
+gen roboto-var-wdth $t/subset/data/fonts/Roboto-Variable.ttf 0 "$latin" "9 13 19.5 26" --var wght=650,wdth=80
+gen comfortaa-var $t/subset/data/fonts/Comfortaa-Regular-new.ttf 0 "$latin" "10 13 19.5" --var wght=567.5
+gen cvar-gvar-one $tr/TestCVARGVAROne.ttf 0 gids:0-4 "12 20 33" --var wght=150,wdth=80,opsz=40
+gen cvar-gvar-two $tr/TestCVARGVARTwo.ttf 0 gids:0-4 "12 20 33" --var wght=60,opsz=72

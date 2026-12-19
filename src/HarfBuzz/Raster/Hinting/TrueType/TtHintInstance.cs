@@ -36,7 +36,7 @@ internal sealed class TtHintInstance
     /// <summary>Runs fpgm and prep for the given 16.16 scale and ppem; false when either fails (skrifa then does not hint).</summary>
     public bool Reconfigure(TtOutlines outlines, int scale, int ppem, HintingTarget target, short[] coords, int coordCount)
     {
-        Setup(outlines, scale);
+        Setup(outlines, scale, coords.AsSpan(0, coordCount));
         Engine.Twilight.Set([], 0, _twilightOriginal, _twilightScaled, _twilightFlags, 0, _twilightCount, _twilightContours, 0, 1);
         _twilightContours[0] = (ushort)_twilightCount;
         Engine.Glyph.Clear();
@@ -114,7 +114,7 @@ internal sealed class TtHintInstance
         return ok;
     }
 
-    private void Setup(TtOutlines outlines, int scale)
+    private void Setup(TtOutlines outlines, int scale, ReadOnlySpan<short> coords)
     {
         _axisCount = outlines.AxisCount;
         _functionCount = outlines.MaxFunctionDefs;
@@ -127,9 +127,22 @@ internal sealed class TtHintInstance
         _cvtCount = outlines.CvtLength;
         Grow(ref _cvt, _cvtCount);
         var cvt = outlines.Cvt.Span;
-        for (int i = 0; i < _cvtCount; i++)
+        if (!outlines.Cvar.IsEmpty)
         {
-            _cvt[i] = BigEndian.I16(cvt, i * 2) * 64;
+            // cvar: accumulate the 16.16 deltas, then add them (as 26.6) to the 26.6 base values.
+            Array.Clear(_cvt, 0, _cvtCount);
+            TtCvar.Deltas(outlines.Cvar.Span, _axisCount, coords, _cvt.AsSpan(0, _cvtCount));
+            for (int i = 0; i < _cvtCount; i++)
+            {
+                _cvt[i] = unchecked(BigEndian.I16(cvt, i * 2) * 64 + ((_cvt[i] + 0x200) >> 10));
+            }
+        }
+        else
+        {
+            for (int i = 0; i < _cvtCount; i++)
+            {
+                _cvt[i] = BigEndian.I16(cvt, i * 2) * 64;
+            }
         }
         int cvtScale = scale >> 6;
         for (int i = 0; i < _cvtCount; i++)

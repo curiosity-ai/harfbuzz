@@ -1,5 +1,5 @@
 // Port of skrifa 0.40 outline/glyf/mod.rs (Outlines::new, compute_scale, compute_hinted_scale) and
-// outline/metrics.rs (GlyphHMetrics without HVAR, which the glyph loader never consults).
+// outline/metrics.rs (GlyphHMetrics: the loader only checks whether HVAR is present).
 using static HarfBuzz.BigEndian;
 
 namespace HarfBuzz.Raster.Hinting.TrueType;
@@ -19,6 +19,12 @@ internal sealed class TtOutlines
     public readonly bool FractionalSizeHinting;
     public readonly bool HasGvar;
     public readonly int AxisCount;
+    /// <summary>The gvar table, or null (skrifa's <c>font.gvar().ok()</c>).</summary>
+    public readonly TtGvar? Gvar;
+    /// <summary>The cvar table (empty when absent or too short to read).</summary>
+    public readonly ReadOnlyMemory<byte> Cvar;
+    /// <summary>True when an HVAR table can be read: skrifa then rounds phantom point deltas like FreeType does HVAR deltas.</summary>
+    public readonly bool HasHvar;
 
     private TtOutlines(SfntTables tables, ReadOnlySpan<byte> head, ReadOnlyMemory<byte> glyf, ReadOnlyMemory<byte> loca, ReadOnlyMemory<byte> hmtx, int numberOfHMetrics)
     {
@@ -62,9 +68,13 @@ internal sealed class TtOutlines
         Cvt = tables.Get("cvt ");
         CvtLength = Cvt.Length / 2;
         PreferInterpreter = !(maxInstructions == 0 && Fpgm.IsEmpty && Prep.IsEmpty);
-        HasGvar = !tables.Get("gvar").IsEmpty;
-        var fvar = tables.Get("fvar").Span;
-        AxisCount = HasGvar && fvar.Length >= 10 ? U16(fvar, 8) : 0;
+        Gvar = TtGvar.TryCreate(tables.Get("gvar"));
+        HasGvar = Gvar is not null;
+        // skrifa's hinting instance takes the axis count from gvar.
+        AxisCount = Gvar?.AxisCount ?? 0;
+        var cvar = tables.Get("cvar");
+        Cvar = TtCvar.IsValid(cvar.Span) ? cvar : default;
+        HasHvar = tables.Get("HVAR").Length >= 20;
     }
 
     /// <summary>The outlines of <paramref name="face"/>, or null when it has no usable glyf/loca/hmtx tables.</summary>

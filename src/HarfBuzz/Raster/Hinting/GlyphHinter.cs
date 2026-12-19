@@ -49,10 +49,21 @@ public sealed class GlyphHinter
 
     private sealed class FaceData(FontFace face)
     {
-        public readonly TtOutlines? Glyf = face.OutlineFormat == OutlineFormat.TrueType && face.Variations.IsEmpty ? TtOutlines.TryCreate(face) : null;
+        public readonly TtOutlines? Glyf = face.OutlineFormat == OutlineFormat.TrueType ? TtOutlines.TryCreate(face) : null;
 
         public readonly CffOutlines? Cff = face.OutlineFormat == OutlineFormat.Cff && face.Variations.IsEmpty ? CffOutlines.TryCreate(face) : null;
+
+        /// <summary>
+        /// The normalized coordinates of the face's variation settings as swash computes them, empty at the
+        /// default location (skrifa's effective coordinates).
+        /// </summary>
+        public readonly short[] Coords = EffectiveCoords(HintingCoords.Compute(face));
+
+        private static short[] EffectiveCoords(short[] coords) => coords.AsSpan().ContainsAnyExcept((short)0) ? coords : [];
     }
+
+    /// <summary>The normalized coordinates the hinter uses for <paramref name="face"/> (all axes; for tests).</summary>
+    internal static short[] NormalizedCoords(FontFace face) => HintingCoords.Compute(face);
 
     private sealed class Entry
     {
@@ -102,14 +113,14 @@ public sealed class GlyphHinter
             if (!glyf.PreferInterpreter)
             {
                 // TODO: skrifa's automatic hinter; until it is ported, draw as skrifa does unhinted.
-                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
+                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, data.Coords, output);
             }
-            Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, glyf, null);
+            Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, glyf, null, data.Coords);
             if (!entry.Enabled)
             {
-                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
+                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, data.Coords, output);
             }
-            return _ttLoader.Draw(glyf, glyph.Value, ppem, entry.Instance, output);
+            return _ttLoader.Draw(glyf, glyph.Value, ppem, entry.Instance, data.Coords, output);
         }
         if (data.Cff is { } cff)
         {
@@ -118,7 +129,7 @@ public sealed class GlyphHinter
                 return false;
             }
             float? ppem = pixelSize > 0 && cff.UnitsPerEm > 0 ? pixelSize : null;
-            Entry entry = GetEntry(_cffEntries, face, pixelSize > 0 ? pixelSize : 0, null, cff);
+            Entry entry = GetEntry(_cffEntries, face, pixelSize > 0 ? pixelSize : 0, null, cff, data.Coords);
             int subfontIndex = cff.SubfontIndex(glyph.Value);
             if (entry.Enabled)
             {
@@ -165,7 +176,7 @@ public sealed class GlyphHinter
         return true;
     }
 
-    private Entry GetEntry(List<Entry> entries, FontFace face, float size, TtOutlines? glyf, CffOutlines? cff)
+    private Entry GetEntry(List<Entry> entries, FontFace face, float size, TtOutlines? glyf, CffOutlines? cff, short[] coords)
     {
         ulong foundSerial = ulong.MaxValue;
         int foundIndex = 0;
@@ -205,18 +216,18 @@ public sealed class GlyphHinter
             entry.Size = size;
             // skrifa: an instance whose fpgm or prep fails is not created, and one whose prep disables
             // hinting draws unhinted; swash then draws unhinted either way.
-            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null);
+            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size, coords) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null);
         }
         return entry;
     }
 
     /// <summary>skrifa's <c>HintingInstance::reconfigure</c> for the interpreter; false when hinting is disabled or fails.</summary>
-    private static bool Configure(TtHintInstance instance, TtOutlines outlines, float size)
+    private static bool Configure(TtHintInstance instance, TtOutlines outlines, float size, short[] coords)
     {
         float? ppem = size > 0 ? size : null;
         int scale = outlines.ComputeHintedScale(ppem).Scale;
         int roundedPpem = (HintMath.Mul(scale, outlines.UnitsPerEm) + 32) >> 6;
-        if (!instance.Reconfigure(outlines, scale, roundedPpem, HintingTarget.Swash, [], 0))
+        if (!instance.Reconfigure(outlines, scale, roundedPpem, HintingTarget.Swash, coords, coords.Length))
         {
             return false;
         }

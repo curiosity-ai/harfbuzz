@@ -802,70 +802,22 @@ internal sealed class GsubGpos
         return true;
     }
 
-    /// <summary><c>Condition::evaluate</c>; <paramref name="c"/> 0 is a null offset (the nil condition, true).</summary>
     private static bool ConditionMatches(ReadOnlySpan<byte> t, int c, ReadOnlySpan<int> coords, Gdef gdef, int depth)
     {
-        if (depth > 64)
-        {
-            return false;
-        }
-        if (c == 0)
-        {
-            // A null condition offset resolves to the nil Condition, whose reserved format 0 is True.
-            return true;
-        }
-        switch (R.U16(t, c))
-        {
-            case 0:
-                return true;
-            case 1:
-            {
-                int axis = R.U16(t, c + 2);
-                int coord = axis < coords.Length ? coords[axis] : 0;
-                return R.I16(t, c + 4) <= coord && coord <= R.I16(t, c + 6);
-            }
-            case 2:
-            {
-                // ConditionValue: default value + delta must be > 0.
-                int value = R.I16(t, c + 2);
-                uint varIdx = R.U32(t, c + 4);
-                float delta = gdef.HasData ? ItemVariationStore.GetDelta(gdef.Table, gdef.VarStore, varIdx, coords) : 0;
-                return value + (double)delta > 0;
-            }
-            case 3:
-            {
-                int n = R.U8(t, c + 2);
-                for (int i = 0; i < n; i++)
-                {
-                    int o = (int)R.U24(t, c + 3 + (i * 3));
-                    if (!ConditionMatches(t, o == 0 ? 0 : c + o, coords, gdef, depth + 1))
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            }
-            case 4:
-            {
-                int n = R.U8(t, c + 2);
-                for (int i = 0; i < n; i++)
-                {
-                    int o = (int)R.U24(t, c + 3 + (i * 3));
-                    if (ConditionMatches(t, o == 0 ? 0 : c + o, coords, gdef, depth + 1))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            case 5:
-            {
-                int o = (int)R.U24(t, c + 2);
-                return !ConditionMatches(t, o == 0 ? 0 : c + o, coords, gdef, depth + 1);
-            }
-            default:
-                return false;
-        }
+        var deltas = new GdefConditionDeltas(gdef, coords);
+        return Conditions.Evaluate(t, c, coords, ref deltas, depth);
+    }
+
+    /// <summary>ConditionValue deltas from the GDEF ItemVariationStore (<c>ItemVarStoreInstancer</c>).</summary>
+    private readonly ref struct GdefConditionDeltas(Gdef gdef, ReadOnlySpan<int> coords) : IConditionDeltas
+    {
+        private readonly Gdef _gdef = gdef;
+        private readonly ReadOnlySpan<int> _coords = coords;
+
+        public double ConditionDelta(uint varIdx) =>
+            _gdef.HasData && !_coords.IsEmpty && varIdx != 0xFFFFFFFF ? ItemVariationStore.GetDelta(_gdef.Table, _gdef.VarStore, varIdx, _coords) : 0;
+
+        public bool ChargeCondition() => true;
     }
 
     /// <summary>The resolved lookup at <paramref name="index"/> (cached).</summary>

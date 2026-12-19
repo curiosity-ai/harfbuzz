@@ -231,7 +231,7 @@ internal static class Colr
     /// <c>hb_decycler_t</c>: Floyd's tortoise and hare over the DFS path. Cycles are detected
     /// eventually, not immediately, exactly as HarfBuzz does (so a cycle is painted a few times).
     /// </summary>
-    private ref struct Decycler(Span<uint> values)
+    internal ref struct Decycler(Span<uint> values)
     {
         private readonly Span<uint> _values = values;
         private int _depth;

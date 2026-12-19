@@ -128,7 +128,7 @@ internal sealed class Cff2
     // ---- INDEX (CFF2Index: 32-bit count).
 
     /// <summary><c>StructAtOffsetOrNull&lt;CFF2Index&gt;</c>: the INDEX at <paramref name="o"/> if it sanitizes, else 0.</summary>
-    private static int IndexOrNull(ReadOnlySpan<byte> t, long o)
+    internal static int IndexOrNull(ReadOnlySpan<byte> t, long o)
     {
         if (o <= 0 || o > int.MaxValue || !R.Has(t, (int)o, 4))
         {
@@ -167,7 +167,7 @@ internal sealed class Cff2
     }
 
     /// <summary><c>CFFIndex::operator []</c>: empty when out of range.</summary>
-    private static bool TryIndexItem(ReadOnlySpan<byte> t, int index, uint i, out int start, out int length)
+    internal static bool TryIndexItem(ReadOnlySpan<byte> t, int index, uint i, out int start, out int length)
     {
         start = length = 0;
         if (index == 0)
@@ -190,7 +190,7 @@ internal sealed class Cff2
         return true;
     }
 
-    private static ReadOnlySpan<byte> IndexItem(ReadOnlySpan<byte> t, int index, uint i) =>
+    internal static ReadOnlySpan<byte> IndexItem(ReadOnlySpan<byte> t, int index, uint i) =>
         TryIndexItem(t, index, i, out int start, out int length) ? R.Slice(t, start, length) : default;
 
     // ---- FDSelect (formats 0, 3, 4).
@@ -533,7 +533,9 @@ internal sealed class Cff2
     // ---- Charstrings.
 
     /// <summary><c>cff2::accelerator_t::get_extents_at</c> (scaled by the font).</summary>
-    public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents)
+    public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents) => TryGetExtents(font, glyph, out extents, font.Coords);
+
+    public bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents, ReadOnlySpan<int> coords)
     {
         extents = default;
         if (!IsValid || glyph >= (uint)GlyphCount)
@@ -541,7 +543,7 @@ internal sealed class Cff2
             return false;
         }
         var param = new ExtentsParam();
-        if (!Interpret(glyph, font.Coords, ref param))
+        if (!Interpret(glyph, coords, ref param))
         {
             return false;
         }
@@ -558,6 +560,11 @@ internal sealed class Cff2
     /// (what was drawn before the failure stays drawn, as with HarfBuzz's draw session).
     /// </summary>
     public bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform)
+        where TSink : IGlyphOutlineSink =>
+        Draw(font, glyph, ref sink, transform, font.HasNonzeroCoords ? font.Coords : default);
+
+    /// <summary><c>get_path_at</c>: the outline at <paramref name="coords"/>.</summary>
+    public bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ReadOnlySpan<int> coords)
         where TSink : IGlyphOutlineSink
     {
         if (!IsValid || glyph >= (uint)GlyphCount)
@@ -565,7 +572,7 @@ internal sealed class Cff2
             return false;
         }
         var param = new PathParam<TSink>(ref sink, transform);
-        bool ok = Interpret(glyph, font.HasNonzeroCoords ? font.Coords : default, ref param);
+        bool ok = Interpret(glyph, coords, ref param);
         param.Session.ClosePath();
         return ok;
     }

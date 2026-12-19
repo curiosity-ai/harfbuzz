@@ -112,6 +112,9 @@ internal struct CffDictValues
     public bool HasSubrs;
     public int SubrsOffset;
     public CffHintParams Hints;
+    public bool HasCharset;
+    public int CharsetOffset;
+    public bool HasRos;
 }
 
 internal struct FixedMatrix
@@ -330,6 +333,15 @@ internal ref struct CffDictParser
                 values.HasSubrs = true;
                 values.SubrsOffset = GetI32(stack, isFixed, Pop(ref top));
                 break;
+            case 15:
+                values.HasCharset = true;
+                values.CharsetOffset = GetI32(stack, isFixed, Pop(ref top));
+                break;
+            case 1230:
+                GetI32(stack, isFixed, 0);
+                GetI32(stack, isFixed, 1);
+                values.HasRos = true;
+                break;
             case 6:
                 values.Hints.BlueCount = Blues(stack, isFixed, top, values.Hints.Blues);
                 break;
@@ -358,13 +370,9 @@ internal ref struct CffDictParser
                 // Entries the scaler ignores; read-fonts still checks their integer operands.
                 switch (op)
                 {
-                    case 0 or 1 or 2 or 3 or 4 or 15 or 16 or 24 or 13 or 1200 or 1201 or 1205 or 1206 or 1220 or 1221 or 1222
+                    case 0 or 1 or 2 or 3 or 4 or 16 or 24 or 13 or 1200 or 1201 or 1205 or 1206 or 1220 or 1221 or 1222
                         or 1233 or 1234 or 1235 or 1238 or 1214 or 1219:
                         GetI32(stack, isFixed, Pop(ref top));
-                        break;
-                    case 1230:
-                        GetI32(stack, isFixed, 0);
-                        GetI32(stack, isFixed, 1);
                         break;
                 }
                 break;

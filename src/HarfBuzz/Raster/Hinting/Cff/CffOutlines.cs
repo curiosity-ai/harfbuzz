@@ -31,6 +31,9 @@ internal sealed class CffOutlines
     private readonly int _topUpem;
     public readonly int UnitsPerEm;
 
+    /// <summary>The Top DICT's charset offset for implied seac, or -1 (no charset entry, or a CID-keyed font).</summary>
+    private readonly int _seacCharset = -1;
+
     private CffOutlines(ReadOnlyMemory<byte> table, int upem)
     {
         Table = table;
@@ -78,6 +81,11 @@ internal sealed class CffOutlines
         {
             _topPrivateStart = top.PrivateStart;
             _topPrivateEnd = top.PrivateEnd;
+        }
+        if (top.HasCharset && !top.HasRos && top.CharstringsOffset >= 0)
+        {
+            // read-fonts' Cff::charset; a negative offset fails like an out-of-bounds one.
+            _seacCharset = top.CharsetOffset >= 0 ? top.CharsetOffset : int.MaxValue;
         }
         if (top.HasFontMatrix)
         {
@@ -265,6 +273,10 @@ internal sealed class CffOutlines
     public (int Start, int Length) Charstring(int glyph) => _charstrings.Get(Table.Span, glyph);
 
     public CffIndex GlobalSubrs => _globalSubrs;
+
+    public CffIndex Charstrings => _charstrings;
+
+    public int SeacCharset => _seacCharset;
 }
 
 /// <summary>Draws CFF glyphs through skrifa's sink chain into a <see cref="HintedOutline"/>.</summary>
@@ -313,7 +325,7 @@ internal sealed class CffGlyphDrawer
                 _scaling.Reset(_filter, default, false, subfont.HasScale, subfont.Scale);
                 head = _scaling;
             }
-            _evaluator.Evaluate(table, outlines.GlobalSubrs, subfont.Subrs, subfont.HasSubrs, table.Slice(start, length), head);
+            _evaluator.Evaluate(table, outlines.Charstrings, outlines.GlobalSubrs, subfont.Subrs, subfont.HasSubrs, outlines.SeacCharset, table.Slice(start, length), head);
             if (applyHinting)
             {
                 _hinting.Finish();

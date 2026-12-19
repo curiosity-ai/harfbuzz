@@ -1,8 +1,11 @@
 // Prints swash's hinted outlines (as GPUI's render_glyph_image gets them) and, optionally, Alpha masks.
-// usage: hint-oracle <font> <face-index> <ppem> <gids: a,b,c or a-b, or text:abc> [--coords c1,c2,...] [--mask ox,oy] [--unhinted]
+// usage: hint-oracle <font> <face-index> <ppem> <gids: a,b,c or a-b, or text:abc> [--coords c1,c2,...] [--var tag=v,...]
+//        [--mask ox,oy] [--unhinted] [--color]
+// --var normalizes design-space values like GPUI (font.variations().normalized_coords); --color prints COLRv0
+// layers as swash's Source::ColorOutline scales them (`c <gid>` then `l <color index or -1>` and the verbs per layer).
 use swash::scale::{outline::Outline, Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Format, Vector, Verb};
-use swash::FontRef;
+use swash::{FontRef, Setting, Tag};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -26,12 +29,24 @@ fn main() {
     let mut coords: Vec<i16> = Vec::new();
     let mut mask: Option<(f32, f32)> = None;
     let mut hint = true;
+    let mut color = false;
     let mut i = 5;
     while i < args.len() {
         match args[i].as_str() {
             "--coords" => { coords = args[i + 1].split(',').map(|c| c.parse().unwrap()).collect(); i += 2; }
             "--mask" => { let (x, y) = args[i + 1].split_once(',').unwrap(); mask = Some((x.parse().unwrap(), y.parse().unwrap())); i += 2; }
             "--unhinted" => { hint = false; i += 1; }
+            "--color" => { color = true; i += 1; }
+            "--var" => {
+                let settings: Vec<Setting<f32>> = args[i + 1].split(',').map(|kv| {
+                    let (k, v) = kv.split_once('=').unwrap();
+                    let b = k.as_bytes();
+                    (Tag::from_be_bytes([b[0], b[1], b[2], b[3]]), v.parse::<f32>().unwrap()).into()
+                }).collect();
+                coords = font.variations().normalized_coords(settings).collect();
+                println!("coords {}", coords.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(","));
+                i += 2;
+            }
             a => panic!("unknown arg {a}"),
         }
     }
@@ -54,18 +69,35 @@ fn main() {
             }
             continue;
         }
+        if color {
+            if !scaler.scale_color_outline_into(gid, &mut outline) {
+                println!("c {gid} none");
+                continue;
+            }
+            let mut s = format!("c {gid}");
+            for li in 0..outline.len() {
+                let layer = outline.get(li).unwrap();
+                s.push_str(&format!(" l {}", layer.color_index().map(|c| c as i32).unwrap_or(-1)));
+                path(&mut s, layer.verbs(), layer.points());
+            }
+            println!("{s}");
+            continue;
+        }
         if !scaler.scale_outline_into(gid, &mut outline) {
             println!("g {gid} none");
             continue;
         }
         let mut s = format!("g {gid}");
-        let pts = outline.points();
-        let mut k = 0;
-        for verb in outline.verbs() {
-            let n = match verb { Verb::MoveTo => { s.push_str(" M"); 1 } Verb::LineTo => { s.push_str(" L"); 1 } Verb::QuadTo => { s.push_str(" Q"); 2 } Verb::CurveTo => { s.push_str(" C"); 3 } Verb::Close => { s.push_str(" Z"); 0 } };
-            for _ in 0..n { s.push_str(&format!(" {} {}", fx(pts[k].x), fx(pts[k].y))); k += 1; }
-        }
+        path(&mut s, outline.verbs(), outline.points());
         println!("{s}");
+    }
+}
+
+fn path(s: &mut String, verbs: &[Verb], pts: &[swash::zeno::Point]) {
+    let mut k = 0;
+    for verb in verbs {
+        let n = match verb { Verb::MoveTo => { s.push_str(" M"); 1 } Verb::LineTo => { s.push_str(" L"); 1 } Verb::QuadTo => { s.push_str(" Q"); 2 } Verb::CurveTo => { s.push_str(" C"); 3 } Verb::Close => { s.push_str(" Z"); 0 } };
+        for _ in 0..n { s.push_str(&format!(" {} {}", fx(pts[k].x), fx(pts[k].y))); k += 1; }
     }
 }
 

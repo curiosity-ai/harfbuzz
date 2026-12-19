@@ -38,8 +38,9 @@ internal sealed class CffCharstringEvaluator
     private int _stemCount;
     private int _x, _y;
 
-    private CffIndex _globalSubrs, _subrs;
+    private CffIndex _globalSubrs, _subrs, _charstrings;
     private bool _hasSubrs;
+    private int _seacCharset;
     private ICffSink _sink = null!;
 
     private static readonly PointMode[] S_DxDy_DxDy_DxDy_DxDy_DxDy_DxDy = [PointMode.DxDy, PointMode.DxDy, PointMode.DxDy, PointMode.DxDy, PointMode.DxDy, PointMode.DxDy];
@@ -63,9 +64,15 @@ internal sealed class CffCharstringEvaluator
         MaybeDxDy,
     }
 
-    /// <summary>Evaluates a glyph's charstring (read-fonts' <c>evaluate</c>); throws <see cref="CffException"/> on errors.</summary>
-    public void Evaluate(ReadOnlySpan<byte> table, CffIndex globalSubrs, CffIndex subrs, bool hasSubrs, ReadOnlySpan<byte> charstring, ICffSink sink)
+    /// <summary>
+    /// Evaluates a glyph's charstring (read-fonts' <c>evaluate</c>); throws <see cref="CffException"/> on errors.
+    /// <paramref name="seacCharset"/> is the Top DICT's charset offset for implied seac, or &lt; 0 when there is none
+    /// (CID-keyed fonts, CFF2).
+    /// </summary>
+    public void Evaluate(ReadOnlySpan<byte> table, CffIndex charstrings, CffIndex globalSubrs, CffIndex subrs, bool hasSubrs, int seacCharset, ReadOnlySpan<byte> charstring, ICffSink sink)
     {
+        _charstrings = charstrings;
+        _seacCharset = seacCharset;
         Array.Clear(_values);
         Array.Clear(_isFixed);
         _top = 0;
@@ -235,8 +242,7 @@ internal sealed class CffCharstringEvaluator
             case 14: // endchar
                 if (_top == 4 || (_top == 5 && !_haveReadWidth))
                 {
-                    // Implied seac (accented glyph made of two standard-encoded components) is not supported.
-                    throw Error;
+                    HandleSeac(table, nestingDepth);
                 }
                 else if (_top != 0 && !_haveReadWidth)
                 {
@@ -500,6 +506,49 @@ internal sealed class CffCharstringEvaluator
                 break;
         }
         return true;
+    }
+
+    /// <summary>
+    /// read-fonts' <c>handle_seac</c> (<c>endchar</c> with four operands, Type 2 appendix C): draws the accent at
+    /// (adx, ady), then the base at the current point, each with fresh stem hints.
+    /// </summary>
+    private void HandleSeac(ReadOnlySpan<byte> table, int nestingDepth)
+    {
+        if (_seacCharset < 0)
+        {
+            throw Error;
+        }
+        int accentCode = PopI32();
+        if (!CffCharset.TryGetSeacGlyph(table, _seacCharset, accentCode, out int accentGlyph))
+        {
+            throw Error;
+        }
+        int baseCode = PopI32();
+        if (!CffCharset.TryGetSeacGlyph(table, _seacCharset, baseCode, out int baseGlyph))
+        {
+            throw Error;
+        }
+        int dy = PopFixed();
+        int dx = PopFixed();
+        if (_top != 0 && !_haveReadWidth)
+        {
+            PopI32();
+            _haveReadWidth = true;
+        }
+        // The accent is evaluated first (as FreeType does) but the base goes at the current point.
+        int x = _x, y = _y;
+        _x = dx;
+        _y = dy;
+        var (start, length) = _charstrings.Get(table, accentGlyph);
+        _sink.ClearHints();
+        _stemCount = 0;
+        Run(table, table.Slice(start, length), nestingDepth + 1);
+        _x = x;
+        _y = y;
+        (start, length) = _charstrings.Get(table, baseGlyph);
+        _sink.ClearHints();
+        _stemCount = 0;
+        Run(table, table.Slice(start, length), nestingDepth + 1);
     }
 
     private void EmitCurves(ReadOnlySpan<PointMode> modes, bool maybeFlag)

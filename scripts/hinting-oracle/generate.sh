@@ -13,16 +13,26 @@ oracle="${CARGO_TARGET_DIR:-$here/target}/release/hinting-oracle"
 latin='Hamburgefonstiv HO0123.,!?@&(/éÅßﬁ'
 sizes="8 13 19.5 26 48"
 
-# name font(relative to the repository root) face text [sizes]
+# name font(relative to the repository root) face glyphs(text, or gids:a-b,c) [sizes] [oracle options: --var tag=v,... --color]
+# A `var tag=v,...` line tells the test to draw WithVariations at those design-space values; the oracle's
+# `coords` lines are swash's normalized coordinates for them (GPUI's normalized_coords), which the hinter must match.
 gen() {
-    local name=$1 font=$2 face=$3 text=$4 sz=${5:-$sizes}
+    local name=$1 font=$2 face=$3 glyphs=$4 sz=${5:-$sizes}
+    shift 5 2>/dev/null || shift $#
+    local spec="text:$glyphs"
+    [[ $glyphs == gids:* ]] && spec=${glyphs#gids:}
     local file="$out/$name.txt"
     {
         echo "# swash 0.2.10 / skrifa 0.40.0 hinted outlines (scripts/hinting-oracle/generate.sh); do not edit"
         echo "font $font $face"
+        local a=("$@")
+        for ((k = 0; k < ${#a[@]}; k++)); do
+            [[ ${a[k]} == --var ]] && echo "var ${a[k+1]}"
+            [[ ${a[k]} == --color ]] && echo "color"
+        done
         for s in $sz; do
             echo "size $s"
-            "$oracle" "$root/$font" "$face" "$s" "text:$text"
+            "$oracle" "$root/$font" "$face" "$s" "$spec" "$@"
         done
     } > "$file"
     echo "wrote $file"
@@ -34,3 +44,9 @@ gen lilex-regular tests/HarfBuzz.Tests/Fonts/lilex/Lilex-Regular.ttf 0 "$latin"
 gen lilex-bold tests/HarfBuzz.Tests/Fonts/lilex/Lilex-Bold.ttf 0 "$latin" "11 19.5"
 gen inter-cff tests/HarfBuzz.Tests/Fonts/inter/Inter-Regular-subset.otf 0 "$latin"
 gen source-han-cid .references/harfbuzz/test/subset/data/fonts/SourceHanSans-Regular_subset.otf 0 '永中文字体渲染测试一二三国あいアイ의한' "9 13 19.5 26"
+
+# Implied seac (endchar with accent/base codes) in CFF: Latin and CID-keyed (fails like skrifa: no charset).
+t=.references/harfbuzz/test
+gen cff1-seac $t/api/fonts/cff1_seac.otf 0 gids:0-6 "8 13 19.5 26 48"
+gen cff1-seac-cid $t/api/fonts/cff1_cid_seac.otf 0 gids:0-6 "13 26"
+gen cff-three $t/shape/data/text-rendering-tests/fonts/TestCFFThree.otf 0 gids:0-6 "11 19.5"

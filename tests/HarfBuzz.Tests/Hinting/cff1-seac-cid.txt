@@ -1,0 +1,18 @@
+# swash 0.2.10 / skrifa 0.40.0 hinted outlines (scripts/hinting-oracle/generate.sh); do not edit
+font .references/harfbuzz/test/api/fonts/cff1_cid_seac.otf 0
+size 13
+g 0
+g 1
+g 2
+g 3 none
+g 4 none
+g 5 none
+g 6 none
+size 26
+g 0
+g 1
+g 2
+g 3 none
+g 4 none
+g 5 none
+g 6 none

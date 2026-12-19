@@ -211,7 +211,12 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       of GPOS, trak with STAT, deleted-glyph removal). Tables are sanitized at load like HarfBuzz
       (a failing morx/kerx reads as absent); the subtable glyph sets of the C++ accelerators are
       ported because their skips change results (`AatAccel.cs`). Font contour points are disabled,
-      as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false)
+      as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false).
+      ankr is sanitized whole (every GlyphAnchors the lookup reaches; one failing record drops the
+      table). The `hb_aat_layout_*` queries are public as `AatLayoutInfo` (has substitution /
+      positioning / tracking, `GetFeatureTypes`, `FeatureTypeGetNameId`,
+      `FeatureTypeGetSelectorInfos`); `AatDifferentialTests` compares them, and shaping with
+      corrupted ankr tables, against native on the corpus AAT fonts
 - [x] Sanitizer (`OT/Sanitizer.cs`, hb-sanitize: ops accounting, 64-bit check_struct, visit_subtables)
       for GSUB/GPOS/GDEF (`OT/Layout/LayoutSanitize.cs`, with `lazy_some_gpos`), CBLC/CBDT, avar and SVG:
       a failing table reads as empty as in 15.2, which never edits (HarfBust's GSUB, color-fonts.tests:27)
@@ -272,11 +277,8 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 
 - [ ] Hinting: the autohinter's `autohint_shaping` (GSUB) style coverage, which swash does not enable; color
       images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
-- [ ] AAT leftovers: the public `hb_aat_layout_get_feature_types` / `feature_type_get_name_id` /
-      `feature_type_get_selector_infos` API; the per-subtable class caches (speed only);
-      `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);
-      ankr lookups are bounds-checked per glyph instead of being dropped whole when one GlyphAnchors
-      record fails the sanitizer
+- [ ] AAT leftovers: the per-subtable class caches (speed only); `hb_aat_layout_select_language`
+      (the plan cache keys on the language, so it is not needed)
 - [ ] Color: SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
       sbix/CBDT are used); a nested PaintColrGlyph in a synthetic font paints through the unsynthetic
       sub-font without HarfBuzz's second slant (sub-font paint calls the parent with synthetic on);
@@ -340,6 +342,7 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 | hb-ot-tag | `OT/OtTag.cs`, `OT/OtTagTable.Generated.cs` |
 | hb-ot-var-*, item variation store | `OT/Var.cs` |
 | hb-ot-glyf-table (accelerator), OT/glyf/path-builder, hb-ot-var-gvar-table | `OT/Glyf.cs` |
+| hb-aat-layout public queries (hb-aat.h) | `AatLayoutInfo.cs` |
 | hb-paint, hb-ot-color, OT/Color/{COLR,CPAL,CBDT,sbix} | `Paint.cs`, `OtColor.cs`, `OT/Color/*.cs` |
 | hb-paint-extents, hb-paint-bounded, hb-geometry | `PaintExtents.cs` |
 | hb-ot-cff2-table, hb-cff2-interp-cs, hb-cff-interp-{common,cs-common} | `OT/Cff2.cs` |

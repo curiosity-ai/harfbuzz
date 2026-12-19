@@ -209,6 +209,34 @@ internal static unsafe partial class OracleNative
     public static partial void hb_buffer_destroy(nint buffer);
 
     [LibraryImport(Lib)]
+    public static partial int hb_aat_layout_has_substitution(nint face);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_aat_layout_has_positioning(nint face);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_aat_layout_has_tracking(nint face);
+
+    [LibraryImport(Lib)]
+    public static partial uint hb_aat_layout_get_feature_types(nint face, uint start, uint* count, uint* features);
+
+    [LibraryImport(Lib)]
+    public static partial uint hb_aat_layout_feature_type_get_name_id(nint face, uint type);
+
+    [LibraryImport(Lib)]
+    public static partial uint hb_aat_layout_feature_type_get_selector_infos(nint face, uint type, uint start, uint* count, AatSelectorInfo* selectors, uint* defaultIndex);
+
+    /// <summary><c>hb_aat_layout_feature_selector_info_t</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AatSelectorInfo
+    {
+        public uint NameId;
+        public uint Enable;
+        public uint Disable;
+        public uint Reserved;
+    }
+
+    [LibraryImport(Lib)]
     public static partial void hb_buffer_add_codepoints(nint buffer, uint* text, int length, uint offset, int itemLength);
 
     [LibraryImport(Lib)]

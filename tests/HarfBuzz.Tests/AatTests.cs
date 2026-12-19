@@ -27,6 +27,82 @@ public sealed class AatTests
         Assert.Equal("1=0|3=1", ShapeGlyphs(font, " B"));
     }
 
+    private static Face ApiFace(string name) =>
+        new(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ShapeTestFiles.ReferenceRoot))!, "api", "fonts", name)));
+
+    [Fact]
+    public void FeatureTypesComeFromTheFeatTable()
+    {
+        // test-aat-layout.c, test_aat_get_feature_types.
+        Face face = ApiFace("aat-feat.ttf");
+        Span<uint> features = stackalloc uint[3];
+        Assert.Equal(11, AatLayoutInfo.GetFeatureTypes(face, 0, features, out int count));
+        Assert.Equal(3, count);
+        Assert.Equal([1u, 3, 6], features.ToArray());
+        Assert.Equal(258u, AatLayoutInfo.FeatureTypeGetNameId(face, 1));
+        Assert.Equal(261u, AatLayoutInfo.FeatureTypeGetNameId(face, 3));
+        Assert.Equal(265u, AatLayoutInfo.FeatureTypeGetNameId(face, 6));
+        Assert.Equal(11, AatLayoutInfo.GetFeatureTypes(face, 12, features, out count));
+        Assert.Equal(0, count);
+        Assert.False(AatLayoutInfo.HasSubstitution(face));
+    }
+
+    [Fact]
+    public void FeatureSelectorsComeFromTheFeatTable()
+    {
+        // test-aat-layout.c, test_aat_get_feature_selectors.
+        Face face = ApiFace("aat-feat.ttf");
+        var settings = new AatFeatureSelectorInfo[3];
+        const uint DesignComplexity = 18, TypographicExtras = 14;
+        Assert.Equal(4, AatLayoutInfo.FeatureTypeGetSelectorInfos(face, DesignComplexity, 0, settings, out int count, out uint defaultIndex));
+        Assert.Equal(3, count);
+        Assert.Equal(0u, defaultIndex);
+        Assert.Equal([new(294, 0, 0), new(295, 1, 0), new(296, 2, 0)], settings);
+
+        Assert.Equal(4, AatLayoutInfo.FeatureTypeGetSelectorInfos(face, DesignComplexity, 3, settings, out count, out defaultIndex));
+        Assert.Equal(1, count);
+        Assert.Equal(0u, defaultIndex);
+        Assert.Equal(new AatFeatureSelectorInfo(297, 3, 0), settings[0]);
+
+        Assert.Equal(1, AatLayoutInfo.FeatureTypeGetSelectorInfos(face, TypographicExtras, 0, settings.AsSpan(0, 1), out count, out defaultIndex));
+        Assert.Equal(1, count);
+        Assert.Equal(AatLayoutInfo.NoSelectorIndex, defaultIndex);
+        Assert.Equal(new AatFeatureSelectorInfo(308, 8, 9), settings[0]);
+
+        Assert.Equal(0, AatLayoutInfo.FeatureTypeGetSelectorInfos(face, 0xFFFF, 0, settings, out count, out _));
+        Assert.Equal(0, count);
+    }
+
+    [Theory]
+    // GlyphAnchors of glyph 2 claims 3 anchors where 2 fit: HarfBuzz drops the whole ankr table, so the
+    // mark attaches at (0, 0) anchors, also for glyph 1, whose record is intact.
+    [InlineData(3u, "1=0+615|2=1@-615,0+150", "1=0+615|2=1@-615,0+150|2=2@-765,0+150")]
+    [InlineData(2u, "1=0+615|2=1@-440,600+150", "1=0+615|2=1@-440,600+150|2=2@-590,800+150")]
+    [InlineData(1u, "1=0+615|2=1@-440,600+150", "1=0+615|2=1@-440,600+150|2=2@-665,600+150")]
+    public void AnkrRecordThatFailsDropsTheTable(uint secondGlyphAnchors, string bx, string bxx)
+    {
+        byte[] data = File.ReadAllBytes(Path.Combine(ShapeTestFiles.ReferenceRoot, "in-house", "fonts", "76945ad2b2303cbdf235f5be45285993eb65694b.ttf"));
+        const int AnkrOffset = 2052, SecondRecord = 32;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(AnkrOffset + SecondRecord), secondGlyphAnchors);
+        var font = new Font(new Face(data));
+        Assert.Equal(bx, ShapePositions(font, "bx"));
+        Assert.Equal(bxx, ShapePositions(font, "bxx"));
+    }
+
+    private static string ShapePositions(Font font, string text)
+    {
+        var buffer = new Buffer();
+        buffer.AddString(text);
+        buffer.GuessSegmentProperties();
+        Shaper.Shape(font, buffer, []);
+        return string.Join("|", Enumerable.Range(0, buffer.GlyphInfos.Length).Select(i =>
+        {
+            GlyphInfo g = buffer.GlyphInfos[i];
+            GlyphPosition p = buffer.GlyphPositions[i];
+            return $"{g.Codepoint}={g.Cluster}" + (p.XOffset != 0 || p.YOffset != 0 ? $"@{p.XOffset},{p.YOffset}" : "") + $"+{p.XAdvance}";
+        }));
+    }
+
     [Fact]
     public void SteadyStateAatShapingDoesNotAllocate()
     {
@@ -43,6 +119,7 @@ public sealed class AatTests
             (LoadFont("text-rendering-tests", "TestMORXTwentynine.ttf"), "PQRMMNO", []),
             (LoadFont("text-rendering-tests", "TestAATMort.ttf"), "ABCDEFG", []),
             (LoadFont("in-house", "TRAK.ttf"), "ABC", []),
+            (LoadFont("in-house", "76945ad2b2303cbdf235f5be45285993eb65694b.ttf"), "bxxb", []),
             (LoadFont("in-house", "a5baedaf2c0f467d6a08701309a177dbd7e6156d.ttf"), "abab", []),
         ];
         var buffer = new Buffer();

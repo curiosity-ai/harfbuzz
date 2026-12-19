@@ -119,6 +119,40 @@ public static class UnicodeProperties
     private const uint SBase = 0xAC00, LBase = 0x1100, VBase = 0x1161, TBase = 0x11A7;
     private const uint LCount = 19, VCount = 21, TCount = 28, NCount = VCount * TCount, SCount = LCount * NCount;
 
+    // Bitmaps of the code points below FilterLimit that have a decomposition, and that are the second
+    // code point of a composition pair, so most characters skip the binary searches (normalization
+    // asks for every character).
+    private const uint FilterLimit = 0x30000;
+    private static readonly ulong[] s_decomposable = CreateDecomposable();
+    private static readonly ulong[] s_composableSecond = CreateComposableSecond();
+
+    private static ulong[] CreateDecomposable()
+    {
+        var bits = new ulong[FilterLimit >> 6];
+        foreach (uint u in UnicodeData.DecompositionCodepoints)
+        {
+            if (u < FilterLimit)
+            {
+                bits[u >> 6] |= 1UL << (int)(u & 63);
+            }
+        }
+        return bits;
+    }
+
+    private static ulong[] CreateComposableSecond()
+    {
+        var bits = new ulong[FilterLimit >> 6];
+        foreach (ulong pair in UnicodeData.CompositionPairs)
+        {
+            uint b = (uint)(pair & 0x1FFFFF);
+            if (b < FilterLimit)
+            {
+                bits[b >> 6] |= 1UL << (int)(b & 63);
+            }
+        }
+        return bits;
+    }
+
     /// <summary>The canonical decomposition of <paramref name="ab"/> into one or two code points (<paramref name="b"/> is 0 for singletons).</summary>
     public static bool Decompose(uint ab, out uint a, out uint b)
     {
@@ -138,6 +172,10 @@ public static class UnicodeProperties
                 b = VBase + (si % NCount / TCount);
             }
             return true;
+        }
+        if (ab < FilterLimit && (s_decomposable[ab >> 6] & (1UL << (int)(ab & 63))) == 0)
+        {
+            return false;
         }
         int i = UnicodeData.DecompositionCodepoints.BinarySearch(ab);
         if (i < 0)
@@ -169,6 +207,10 @@ public static class UnicodeProperties
         {
             ab = SBase + (((li * VCount) + vi) * TCount);
             return true;
+        }
+        if (b < FilterLimit && (s_composableSecond[b >> 6] & (1UL << (int)(b & 63))) == 0)
+        {
+            return false;
         }
         int i = UnicodeData.CompositionPairs.BinarySearch(((ulong)a << 21) | b);
         if (i < 0)
@@ -215,9 +257,32 @@ public static class UnicodeProperties
         return (v & 0x8000_0000) != 0 ? BidiBracketType.Open : BidiBracketType.Close;
     }
 
+    private static readonly ulong[] s_mirrorBlocks = CreateMirrorBlocks();
+
+    private static ulong[] CreateMirrorBlocks()
+    {
+        var blocks = new ulong[0x110000 >> 8 >> 6];
+        foreach (uint u in UnicodeData.MirrorCodepoints)
+        {
+            uint b = u >> 8;
+            if ((b >> 6) < (uint)blocks.Length)
+            {
+                blocks[b >> 6] |= 1UL << (int)(b & 63);
+            }
+        }
+        return blocks;
+    }
+
     /// <summary>The Bidi_Mirroring_Glyph of <paramref name="codepoint"/>, or the code point itself.</summary>
     public static int GetMirror(int codepoint)
     {
+        // Most text (every script but a few symbol blocks) has no mirrored characters: reject by
+        // 256-code-point block before the binary search.
+        uint block = (uint)codepoint >> 8;
+        if (block >= (uint)(s_mirrorBlocks.Length * 64) || (s_mirrorBlocks[block >> 6] & (1UL << (int)(block & 63))) == 0)
+        {
+            return codepoint;
+        }
         int i = UnicodeData.MirrorCodepoints.BinarySearch((uint)codepoint);
         return i < 0 ? codepoint : (int)UnicodeData.MirrorGlyphs[i];
     }

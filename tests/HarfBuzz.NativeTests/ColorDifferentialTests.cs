@@ -6,7 +6,7 @@ public sealed partial class DifferentialTests
     // Color fonts of the corpus that differ from native 15.0. All 8 are known: CBDT format 19
     // images (5 fonts, supported since HarfBuzz 15.2), linear gradients with P1 or P2 at P0 that
     // 15.2 no longer paints (2), and a truncated color line that HarfBuzz's sanitizer drops (1).
-    private const int ColorBaseline = 8;
+    private const int ColorBaseline = 7;
 
     private static readonly Tag[] ColorTables = [Tag.Create("COLR"), Tag.Create("CPAL"), Tag.Create("CBDT"), Tag.Create("sbix")];
 

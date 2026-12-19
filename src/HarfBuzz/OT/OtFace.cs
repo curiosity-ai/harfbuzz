@@ -27,8 +27,6 @@ internal sealed class OtFace
     public readonly int GlyphCount;
     private readonly int _glyf, _glyfLength, _loca, _locaLength;
     private readonly bool _longLoca;
-    private readonly CffTable? _cff;
-    private readonly int _cffOffset = -1, _cffLength;
     private readonly PostNames _post;
 
     public OtFace(Face face)
@@ -60,20 +58,6 @@ internal sealed class OtFace
             _loca = _locaLength > 0 ? face.TableOffset(locaTag) : 0;
             GlyfGlyphCount = Math.Min(Math.Max(1, _locaLength / (_longLoca ? 4 : 2)) - 1, face.GlyphCount);
         }
-        ReadOnlySpan<byte> cff = face.Table(OtTags.Cff);
-        if (cff.Length > 0)
-        {
-            try
-            {
-                _cff = CffTable.Parse(cff);
-                _cffOffset = face.TableOffset(OtTags.Cff);
-                _cffLength = cff.Length;
-            }
-            catch (Exception e) when (e is FontFormatException or ArgumentOutOfRangeException or IndexOutOfRangeException)
-            {
-                _cff = null;
-            }
-        }
     }
 
     public int Os2Version { get; }
@@ -96,7 +80,10 @@ internal sealed class OtFace
         }
     }
 
-    public bool HasCffOutlines => _cff is not null;
+    private Cff1? _cff1;
+
+    /// <summary>The CFF accelerator (<c>IsValid</c> false when the font has no usable CFF table).</summary>
+    public Cff1 Cff1 => _cff1 ?? Interlocked.CompareExchange(ref _cff1, new Cff1(Face), null) ?? _cff1;
 
     private Cff2? _cff2;
 
@@ -126,24 +113,6 @@ internal sealed class OtFace
 
     /// <summary>The CFF2 accelerator (<c>IsValid</c> false when the font has no usable CFF2 table).</summary>
     public Cff2 Cff2 => _cff2 ?? Interlocked.CompareExchange(ref _cff2, new Cff2(Face), null) ?? _cff2;
-
-    /// <summary>Streams a CFF glyph outline (unscaled, y up).</summary>
-    public bool DrawCff<TSink>(uint glyph, ref TSink sink, in OutlineTransform transform)
-        where TSink : IGlyphOutlineSink
-    {
-        if (_cff is null || glyph > ushort.MaxValue)
-        {
-            return false;
-        }
-        try
-        {
-            return _cff.Decode(Face.Data.Span.Slice(_cffOffset, _cffLength), (ushort)glyph, ref sink, transform);
-        }
-        catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or FontFormatException)
-        {
-            return false;
-        }
-    }
 
     /// <summary>glyf_accelerator_t::num_glyphs.</summary>
     public readonly int GlyfGlyphCount;
@@ -207,107 +176,7 @@ internal sealed class OtFace
         return true;
     }
 
-    public bool HasCff => _cff is not null;
-
-    /// <summary>CFF control-point bounds in font units.</summary>
-    public bool TryGetCffBounds(uint glyph, out GlyphBounds bounds, out bool empty)
-    {
-        bounds = default;
-        empty = true;
-        if (_cff is null || glyph >= _cff.GlyphCount)
-        {
-            return false;
-        }
-        var sink = new CffExtentsSink();
-        try
-        {
-            if (!_cff.Decode(Face.Data.Span.Slice(_cffOffset, _cffLength), (ushort)glyph, ref sink, OutlineTransform.Identity))
-            {
-                return false;
-            }
-        }
-        catch (Exception e) when (e is FontFormatException or ArgumentOutOfRangeException or IndexOutOfRangeException)
-        {
-            return false;
-        }
-        empty = !sink.Any;
-        // cff1::accelerator_t::get_extents: an axis with no extent collapses to the origin.
-        bool hasX = sink.XMin < sink.XMax, hasY = sink.YMin < sink.YMax;
-        bounds = new GlyphBounds(hasX ? sink.XMin : 0, hasY ? sink.YMin : 0, hasX ? sink.XMax : 0, hasY ? sink.YMax : 0);
-        return true;
-    }
-
-    /// <summary>
-    /// <c>cff1_path_procs_extents_t</c>: bounds of every drawn segment including control points; a
-    /// move only sets the current point, so a glyph that only moves has no extents.
-    /// </summary>
-    private struct CffExtentsSink : IGlyphOutlineSink
-    {
-        public float XMin, YMin, XMax, YMax;
-        public bool Any;
-        private float _x, _y;
-        private bool _open;
-
-        private void Update(float x, float y)
-        {
-            if (!Any)
-            {
-                XMin = XMax = x;
-                YMin = YMax = y;
-                Any = true;
-                return;
-            }
-            XMin = MathF.Min(XMin, x);
-            YMin = MathF.Min(YMin, y);
-            XMax = MathF.Max(XMax, x);
-            YMax = MathF.Max(YMax, y);
-        }
-
-        private void Open()
-        {
-            if (!_open)
-            {
-                _open = true;
-                Update(_x, _y);
-            }
-        }
-
-        public void MoveTo(float x, float y)
-        {
-            _open = false;
-            (_x, _y) = (x, y);
-        }
-
-        public void LineTo(float x, float y)
-        {
-            Open();
-            (_x, _y) = (x, y);
-            Update(x, y);
-        }
-
-        public void QuadraticTo(float cx, float cy, float x, float y)
-        {
-            Open();
-            Update(cx, cy);
-            (_x, _y) = (x, y);
-            Update(x, y);
-        }
-
-        public void CubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y)
-        {
-            Open();
-            Update(c1x, c1y);
-            Update(c2x, c2y);
-            (_x, _y) = (x, y);
-            Update(x, y);
-        }
-
-        public void Close() => _open = false;
-    }
-
-    public string? GetGlyphName(uint glyph) => _post.Get(glyph) ?? CffGlyphName(glyph);
-
-    private string? CffGlyphName(uint glyph) => _cff?.GetGlyphName(Face.Data.Span.Slice(_cffOffset, _cffLength), glyph);
+    public string? GetGlyphName(uint glyph) => _post.Get(glyph) ?? Cff1.GetGlyphName(glyph);
 
     /// <summary>The glyph with the given name, from post or CFF charset.</summary>
     public bool TryGetGlyphFromName(ReadOnlySpan<char> name, out uint glyph)
@@ -316,16 +185,9 @@ internal sealed class OtFace
         {
             return true;
         }
-        if (_cff is not null)
+        if (Cff1.TryGetGlyphFromName(name, out glyph))
         {
-            for (uint g = 0; g < _cff.GlyphCount; g++)
-            {
-                if (name.SequenceEqual(CffGlyphName(g)))
-                {
-                    glyph = g;
-                    return true;
-                }
-            }
+            return true;
         }
         glyph = 0;
         return false;

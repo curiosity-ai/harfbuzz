@@ -18,7 +18,6 @@ public sealed class FontFace
     private readonly int _glyf, _glyfLength, _loca, _locaLength;
     private readonly bool _longLoca;
     private readonly int _cff, _cffLength;
-    private readonly CffTable? _cffTable;
     private readonly CmapTable _cmap;
     private readonly KernTable _kern;
 
@@ -56,14 +55,9 @@ public sealed class FontFace
         {
             OutlineFormat = OutlineFormat.TrueType;
         }
-        else if (_cffLength > 0)
+        else if (_cffLength > 0 || tables.Find(Tags.Cff2).Length > 0)
         {
-            _cffTable = CffTable.Parse(f.Slice(_cff, _cffLength));
-            OutlineFormat = OutlineFormat.Cff;
-        }
-        else if (tables.Find(Tags.Cff2).Length > 0)
-        {
-            // CFF2 outlines are drawn by the port (hb-ot-cff2), like glyf.
+            // CFF and CFF2 outlines are drawn by the port (hb-ot-cff1, hb-ot-cff2), like glyf.
             OutlineFormat = OutlineFormat.Cff;
         }
         var (cmap, cmapLength) = tables.Find(Tags.Cmap);
@@ -453,26 +447,8 @@ public sealed class FontFace
         {
             return false;
         }
-        if (OutlineFormat == OutlineFormat.TrueType || _cffTable is null)
-        {
-            // hb_font_draw_glyph (OT/glyf, CFF2): glyf points shifted so that xMin = lsb, variations at instances.
-            return HbFont.DrawGlyph(glyph.Value, ref sink, transform);
-        }
-        var f = _data.Span;
-        try
-        {
-            return OutlineFormat switch
-            {
-                OutlineFormat.TrueType => GlyfTable.Decode(f.Slice(_glyf, _glyfLength), f.Slice(_loca, _locaLength), _longLoca, GlyphCount, glyph.Value, ref sink, transform, 0),
-                OutlineFormat.Cff => _cffTable!.Decode(f.Slice(_cff, _cffLength), glyph.Value, ref sink, transform),
-                OutlineFormat.None => false,
-            };
-        }
-        catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or FontFormatException)
-        {
-            // A malformed glyph renders as whatever was emitted before the error.
-            return false;
-        }
+        // hb_font_draw_glyph (OT/glyf, CFF2, CFF): glyf points shifted so that xMin = lsb, variations at instances.
+        return HbFont.DrawGlyph(glyph.Value, ref sink, transform);
     }
 
     /// <summary>

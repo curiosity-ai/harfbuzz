@@ -443,7 +443,7 @@ public sealed class Font
         {
             return true;
         }
-        return Ot.HasCffOutlines && Ot.DrawCff(glyph, ref sink, t);
+        return Ot.Cff1.Draw(glyph, ref sink, t);
     }
 
     // ---- Paint (hb_font_paint_glyph).
@@ -523,16 +523,8 @@ public sealed class Font
         {
             return true;
         }
-        if (Ot.HasCff && Ot.TryGetCffBounds(glyph, out GlyphBounds b, out bool empty))
+        if (Ot.Cff1.TryGetExtents(this, glyph, out e))
         {
-            if (empty)
-            {
-                e = default;
-            }
-            else
-            {
-                ScaleGlyphBounds(b.XMin, b.YMin, b.XMax, b.YMax, ref e);
-            }
             return true;
         }
         return false;

@@ -339,8 +339,7 @@ internal sealed class OtFace
 /// <summary>hmtx/vmtx accelerator (<c>hmtxvmtx::accelerator_t</c>).</summary>
 internal sealed class MetricsAccelerator
 {
-    private readonly Face _face;
-    private readonly uint _tag;
+    private readonly ReadOnlyMemory<byte> _table;
     private readonly int _numLongMetrics;
     private readonly int _numBearings;
     private readonly int _numAdvances;
@@ -349,13 +348,12 @@ internal sealed class MetricsAccelerator
 
     public MetricsAccelerator(Face face, uint tag, uint heaTag, bool horizontal)
     {
-        _face = face;
-        _tag = tag;
         HeaTag = heaTag;
         ReadOnlySpan<byte> hea = face.Table(heaTag);
         int numLong = hea.Length >= 36 && R.U16(hea, 0) == 1 ? R.U16(hea, 34) : 0;
         _defaultAdvance = horizontal ? face.Upem / 2 : face.Upem;
-        int len = face.Table(tag).Length;
+        _table = face.ReferenceTable(new Tag(tag));
+        int len = _table.Length;
         if ((len & 1) != 0)
         {
             len--;
@@ -382,7 +380,7 @@ internal sealed class MetricsAccelerator
 
     public bool HasData => _numBearings != 0;
 
-    private ReadOnlySpan<byte> Table => _face.Table(_tag);
+    private ReadOnlySpan<byte> Table => _table.Span;
 
     public void TryGetLeadingBearing(uint glyph, ref int lsb)
     {
@@ -511,16 +509,28 @@ internal sealed class CmapAccelerator
         Ascii,
     }
 
-    private readonly Face _face;
+    private readonly ReadOnlyMemory<byte> _cmap;
     private readonly int _subtable = -1; // offset within the cmap table
     private readonly int _subtableLength;
     private readonly int _uvs = -1;
     private readonly Mode _mode;
 
+    // Unicode → nominal glyph cache (hb_cache_t<21, 16, 8>, the cmap cache hb-ot-font kept in hb_ot_font_t):
+    // each entry holds the code point's high 13 bits above the glyph; written in one aligned 32-bit store, so
+    // threads sharing the face see either a valid entry or a miss. Only found glyphs are cached.
+    private readonly uint[] _cache = CreateCache();
+
+    private static uint[] CreateCache()
+    {
+        var cache = new uint[256];
+        cache.AsSpan().Fill(uint.MaxValue);
+        return cache;
+    }
+
     public CmapAccelerator(Face face, int fontPage)
     {
-        _face = face;
-        ReadOnlySpan<byte> t = face.Table(OtTags.Cmap);
+        _cmap = face.ReferenceTable(new Tag(OtTags.Cmap));
+        ReadOnlySpan<byte> t = _cmap.Span;
         if (t.Length == 0)
         {
             return;
@@ -595,12 +605,32 @@ internal sealed class CmapAccelerator
 
     public bool GetNominalGlyph(uint unicode, out uint glyph)
     {
+        uint v = _cache[unicode & 0xFF];
+        // An empty entry (all ones) never matches: its tag 0xFFFF is above any 13-bit code point tag.
+        if (((unicode >> 21) | ((v >> 16) ^ (unicode >> 8))) == 0)
+        {
+            glyph = v & 0xFFFF;
+            return true;
+        }
+        if (!GetNominalGlyphUncached(unicode, out glyph))
+        {
+            return false;
+        }
+        if ((unicode >> 21) == 0 && glyph <= 0xFFFF)
+        {
+            _cache[unicode & 0xFF] = ((unicode >> 8) << 16) | glyph;
+        }
+        return true;
+    }
+
+    private bool GetNominalGlyphUncached(uint unicode, out uint glyph)
+    {
         glyph = 0;
         if (_subtable < 0)
         {
             return false;
         }
-        ReadOnlySpan<byte> t = _face.Table(OtTags.Cmap)[_subtable..];
+        ReadOnlySpan<byte> t = _cmap.Span[_subtable..];
         switch (_mode)
         {
             case Mode.Normal:
@@ -662,7 +692,7 @@ internal sealed class CmapAccelerator
         {
             return Variant.NotFound;
         }
-        ReadOnlySpan<byte> t = _face.Table(OtTags.Cmap)[_uvs..];
+        ReadOnlySpan<byte> t = _cmap.Span[_uvs..];
         uint n = R.U32(t, 6);
         int lo = 0, hi = (int)Math.Min(n, (uint)(t.Length / 11)) - 1;
         int rec = -1;

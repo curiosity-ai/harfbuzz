@@ -377,7 +377,41 @@ internal sealed class Gdef
 
     public uint GetGlyphClass(uint glyph) => ClassDef.Get(Table, _glyphClassDef, glyph);
 
+    // glyph → glyph props cache (GDEF::accelerator_t::glyph_props_cache): 256 entries of (glyph << 16) | props
+    // for glyphs below 65536, written in one aligned 32-bit store so threads sharing the face see either a valid
+    // entry or a miss. All ones is empty: props never reach 0xFFFF (the low byte is 0, 2, 4 or 8).
+    private readonly uint[] _propsCache = CreatePropsCache();
+
+    private static uint[] CreatePropsCache()
+    {
+        var cache = new uint[256];
+        cache.AsSpan().Fill(uint.MaxValue);
+        return cache;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ushort GetGlyphProps(uint glyph)
+    {
+        uint v = _propsCache[glyph & 0xFF];
+        if ((v >> 16) == glyph && v != uint.MaxValue)
+        {
+            return (ushort)v;
+        }
+        return GetGlyphPropsAndCache(glyph);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ushort GetGlyphPropsAndCache(uint glyph)
+    {
+        ushort props = GetGlyphPropsUncached(glyph);
+        if (glyph <= 0xFFFF)
+        {
+            _propsCache[glyph & 0xFF] = (glyph << 16) | props;
+        }
+        return props;
+    }
+
+    private ushort GetGlyphPropsUncached(uint glyph)
     {
         ReadOnlySpan<byte> t = Table;
         switch (ClassDef.Get(t, _glyphClassDef, glyph))

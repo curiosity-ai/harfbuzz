@@ -16,7 +16,7 @@ baseline; raise the baselines with the numbers here.
 
 | Suite (`.references/harfbuzz/test/shape/data/…`) | Passing |
 |---|---|
-| in-house | 5726/5736 (99.8%), 153 skipped (unsupported options) |
+| in-house | 5732/5736 (99.9%), 153 skipped (unsupported options) |
 | aots | 276/276 (100%) |
 | text-rendering-tests | 437/437 (100%) |
 | GPUI reference cases (`tests/HarfBuzz.Tests/HarfBuzzReference.txt`, via `TextShaper`) | all pass |
@@ -30,22 +30,32 @@ projects only (`tests/Directory.Packages.props`). The corpus is the bundled font
 (382 faces here, reported but not counted). Shaping runs 40 seeded random strings per font
 (`HB_NATIVE_SEED`, `HB_NATIVE_ITERATIONS`, `HB_NATIVE_FONTS`) with random direction, language,
 cluster level and features, and prints a minimal reproducer per mismatching font in
-`TestResults/native-*.txt`. Each test fails if more fonts mismatch than its baseline.
+`TestResults/native-*.txt`. Each test fails if more fonts mismatch than its baseline. The fuzz is
+deterministic: strings are seeded from a stable hash of the font name (it used `HashCode.Combine`,
+which is seeded randomly per process, so every run shaped different strings), and a mismatch is
+confirmed and minimized on a fresh native font, so native 15.0's v-origin cache cannot make a
+result depend on earlier calls. Native timeouts are reported and not counted as matches.
 
 | Check (repository fonts) | Fonts matching native 15.0 | Baseline |
 |---|---|---|
 | cmap (U+0000–U+1FFFF, VS) | 901/904 | 3 |
-| metrics (advances, h/v origins, extents) | 818/904 | 86 |
-| outlines (`hb_font_draw_glyph`) | 821/904 | 83 |
-| shaping fuzz | ~575/904 (varies by ~15 between runs) | 331 |
+| metrics (advances, h/v origins, extents) | 873/904 | 31 |
+| outlines (`hb_font_draw_glyph`) | 902/904 | 2 |
+| shaping fuzz (seed 1) | 625/904 (1 native timeout) | 278 |
 | color (`ColorFonts`: CPAL palettes, COLRv0 layers, COLRv1 paint traces at the default and a named instance, sbix/CBDT PNGs at 3 ppems) | 896/904 | 8 |
-| variations (`VariableGlyphs`: gvar outlines, advances, extents at named instance 1) | 890/904 | 14 |
+| variations (`VariableGlyphs`: gvar/CFF2/VARC outlines, advances, extents at named instance 1) | 903/904 | 1 |
 
 The 8 color differences are all 15.0 → 15.2 changes or the sanitizer: CBDT format 19 images (5 fonts;
 15.2 added them), linear gradients with P1 or P2 at P0 that 15.2 no longer paints (2), and a truncated
-color line that the sanitizer drops (1). The 14 variation differences are VARC glyphs (10), COLR glyph
-extents (3) and an anchored composite that 15.0 places differently from 15.2 (1). Variable glyf extents
-are compared within a unit because 15.0 rounds them where 15.2 floors and ceils.
+color line that the sanitizer drops (1). The one variation difference is an anchored composite that
+15.0 places differently from 15.2; it and `varc-deep-nesting.ttf` (15.2 stops a too-deep VARC graph by
+spending the budget) are the two outline differences. Variable glyf extents are compared within a
+unit because 15.0 rounds them where 15.2 floors and ceils. Of the 31 metrics differences, 24 are
+15.0 vs 15.2 (`scripts/triage-metrics-native.py`: VARC/COLR v-origins 499 vs 500, CBDT
+format 19, rounding of CFF2 and glyf v-origins); 6 are CFF1 fonts whose extents come from the
+older `Tables/CffTable` decoder (off by one unit, seac components, truncated charstrings): porting
+hb-ot-cff1 onto the CFF2 interpreter in `OT/Cff2.cs` would close them; 1 is the truncated CBLC
+subtable that HarfBuzz's sanitizer neuters.
 
 Most remaining shaping differences are not port bugs: `scripts/hbref.cc` (HarfBuzz 15.2 from
 `.references`, the spec) agrees with the managed output for ~80% of them
@@ -55,10 +65,8 @@ mismatch: 15.2 changed kerx/morx behavior to match CoreText). AAT fonts are coun
 AAT port; that raised the shaping baseline from 258 by those 73 fonts and the outline baseline by
 one (an AAT font whose glyf outline differs, not an AAT issue). Native 15.0 also hangs on one in-house
 font (timeout, reported) and its v-origin cache makes some results depend on earlier calls.
-Real gaps behind the rest: glyph extents of CFF2, COLR/CBDT/sbix and VARC glyphs (they feed
-vertical origins and fallback mark positioning), glyf outline/extents rounding and the
-hmtx-lsb shift of glyf points, the HarfBuzz sanitizer (broken fonts such as HarfBust), Mac
-cmap encodings, and feature variations.
+Real gaps behind the rest: CFF1 extents (old decoder), the HarfBuzz sanitizer (broken fonts such
+as HarfBust and truncated CBLC subtables) and Mac cmap encodings.
 
 ### Performance (`benchmarks/HarfBuzz.Benchmarks`, µs per shape call, 4-core container)
 
@@ -86,8 +94,8 @@ Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mas
 min/max/float→int (its values are in range) and a single-row fast path, curve points are computed four at a
 time, and the canvas is not cleared twice. Most of the time is `AddLine` itself (~250 segments for that glyph at 0.01 px tolerance).
 
-Remaining in-house failures by file: variations 6, color-fonts 1, directwrite 1, harfbust 1,
-collections 1 (none is AAT).
+Remaining in-house failures by file: color-fonts 1 (a CBLC index subtable 1 byte short that
+HarfBuzz's sanitizer neuters), directwrite 1, harfbust 1 (sanitizer), collections 1 (dfont).
 
 ## Done
 
@@ -120,7 +128,17 @@ collections 1 (none is AAT).
       (a failing morx/kerx reads as absent); the subtable glyph sets of the C++ accelerators are
       ported because their skips change results (`AatAccel.cs`). Font contour points are disabled,
       as in HarfBuzz's OpenType font functions (`Font.TryGetGlyphContourPoint` returns false)
-- [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store
+- [x] Variations: fvar, avar (v1), HVAR/VVAR/MVAR, item variation store; FeatureVariations 1.0
+      and 1.1 (`LookupVariationRecord`s, their true conditions in the shape-plan key; null conditions
+      are true; `OT/Layout/Conditions.cs` is shared with VARC)
+- [x] CFF2 (`OT/Cff2.cs`, hb-ot-cff2 + hb-cff2-interp-cs + the hb-cff charstring interpreter): DICTs,
+      CFF2 INDEX, FDSelect 0/3/4, blend/vsindex over the CFF2 ItemVariationStore, op/call/budget
+      limits, `hb_draw_session_t` semantics; outlines and extents at any coordinates
+- [x] VARC (`OT/Varc.cs`): variable composites with MultiItemVariationStore/SparseVarRegionList
+      deltas, TupleValues, conditions, axis/transform variations, decycler and budgets; leaves drawn
+      by glyf, CFF2 or CFF; `hb_ot_draw_glyph_or_fail` and `hb_ot_get_glyph_extents` order
+- [x] `FontFace` draws TrueType and CFF2 outlines through the port (glyf points shifted so that
+      xMin = lsb, as HarfBuzz does; header bounds moved likewise)
 - [x] gvar (`OT/Glyf.cs` `Gvar`, port of `apply_deltas_to_points`: shared/private point numbers,
       packed deltas, intermediate regions, IUP of untouched points): varied glyf outlines, phantom
       points (advances/origins without HVAR) and extents; `Font.DrawGlyph` (`hb_font_draw_glyph`,
@@ -130,7 +148,9 @@ collections 1 (none is AAT).
       (all 32 formats + PaintGlyph 33, variable paints, clip boxes, `hb_decycler_t` cycle detection,
       nesting/edge limits), sbix and CBDT/CBLC PNG glyphs (formats 17/18/19, index formats 1/2/3/5,
       strike choice) and their extents; `Font.PaintGlyph`/`TryPaintGlyph` (`hb_font_paint_glyph`)
-      over a struct `IPaintFuncs`; `hb_ot_color_*` as `OtColor`
+      over a struct `IPaintFuncs`; `hb_ot_color_*` as `OtColor`; COLR glyph extents (`PaintExtents.cs`:
+      hb-paint-extents, hb-paint-bounded and the hb-geometry boxes), the `hb_paint_bounded` check for
+      v1 glyphs without a clip box, the `HB_BUDGET_GLYPH` paint budget
 - [x] `Raster/ColorGlyphRasterizer.cs` (simplified hb-raster-paint + hb-paint-extents): color glyphs to
       premultiplied BGRA — clip masks from glyph outlines and rectangles, solid fills, linear/radial/
       sweep gradients (premultiplied interpolation, pad/repeat/reflect), images through a pluggable
@@ -155,16 +175,20 @@ collections 1 (none is AAT).
       `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);
       ankr lookups are bounds-checked per glyph instead of being dropped whole when one GlyphAnchors
       record fails the sanitizer
-- [ ] avar2; CFF2 blend (variable CFF2 outlines); VARC
-- [ ] Feature-variation condition bug in variations.tests (wrong record chosen at default coords);
-      `FeatureVariations` 1.1 `LookupVariationRecord`
-- [ ] Color: COLR glyph extents (hb-paint-extents for `hb_font_get_glyph_extents`), SVG glyphs,
-      the paint budget (`HB_BUDGET_GLYPH`), the `hb_paint_bounded` check for v1 glyphs without a
-      clip box, synthetic slant/bold in `Font.DrawGlyph`
+- [ ] avar2
+- [ ] CFF1 through the HarfBuzz charstring interpreter (`OT/Cff2.cs` has it; add width/seac/CFF1
+      DICTs) instead of `Tables/CffTable`: 6 metrics differences
+- [ ] Color: SVG glyphs (`hb_ot_color_glyph_reference_svg`), synthetic slant/bold in `Font.DrawGlyph`
+      (hb-outline embolden; synthetic fonts' extents come from paint/draw in HarfBuzz); the paint
+      budget is per paint call, not shared with the extents context's outline budget as in C++
+- [ ] Sanitizer emulation where it changes results: CBLC index subtables (color-fonts.tests:27),
+      HarfBust GSUB, COLR color lines (1 color difference)
+- [ ] Mac cmap encodings (3 cmap differences)
 - [ ] Nested mark filtering sets, vertical kerning, dfont resource-fork collections
 - [ ] Arabic fallback `win1256` legacy font path
-- [ ] Close the differential-test gaps listed above (CFF2 outlines/extents, color glyph
-      extents, VARC, glyf lsb shift, sanitizer) and lower the baselines
+- [ ] `AatTests.SteadyStateAatShapingDoesNotAllocate` sees 88 bytes when run alone (passes with
+      `DOTNET_TieredCompilation=0` and after more warm-up): Tier-0 code still running in the measured
+      loop, most likely a `ReadOnlySpan<T>` static-data read on the AAT path
 - [ ] Shaping speed: port the lookup accelerator caches (coverage/class-def caches, hot
       subtable), then profile the remaining 2–5× gap to native
 - [ ] Remaining per-call allocations: the shape-plan cache key builds a string when user
@@ -188,6 +212,10 @@ collections 1 (none is AAT).
 | hb-ot-var-*, item variation store | `OT/Var.cs` |
 | hb-ot-glyf-table (accelerator), OT/glyf/path-builder, hb-ot-var-gvar-table | `OT/Glyf.cs` |
 | hb-paint, hb-ot-color, OT/Color/{COLR,CPAL,CBDT,sbix} | `Paint.cs`, `OtColor.cs`, `OT/Color/*.cs` |
+| hb-paint-extents, hb-paint-bounded, hb-geometry | `PaintExtents.cs` |
+| hb-ot-cff2-table, hb-cff2-interp-cs, hb-cff-interp-{common,cs-common} | `OT/Cff2.cs` |
+| OT/Var/VARC, MultiItemVariationStore, TupleValues | `OT/Varc.cs` |
+| Condition* (hb-ot-layout-common) | `OT/Layout/Conditions.cs` |
 | hb-raster-paint, hb-paint-extents (simplified) | `Raster/ColorGlyphRasterizer.cs` |
 | hb-ot-layout, hb-ot-layout-common | `OT/Layout/OtLayout.cs`, `OT/Layout/LayoutCommon.cs` |
 | hb-ot-layout-gsubgpos (apply context, skippy iter, context lookups) | `OT/Layout/ApplyContext.cs`, `OT/Layout/WouldApply.cs` |

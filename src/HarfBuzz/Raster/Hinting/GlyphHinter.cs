@@ -1,0 +1,164 @@
+// Port of swash 0.2.10 scale/hinting_cache.rs (the 8-entry LRU of hinting instances) and of the parts of
+// skrifa 0.40 outline/hint.rs (HintingInstance) that swash's options reach: Engine::AutoFallback picks
+// the TrueType interpreter for glyf fonts with hinting instructions, CFF hinting for CFF fonts and the
+// automatic hinter otherwise.
+using System.Runtime.CompilerServices;
+using HarfBuzz.Raster.Hinting.TrueType;
+
+namespace HarfBuzz.Raster.Hinting;
+
+/// <summary>How <see cref="GlyphRasterizer"/> fits glyph outlines to the pixel grid.</summary>
+public enum GlyphHinting : byte
+{
+    /// <summary>Outlines are scaled exactly (the default).</summary>
+    None,
+
+    /// <summary>
+    /// Hinted like swash/skrifa with <c>HintingMode::Smooth { lcd_subpixel: Horizontal, preserve_linear_metrics: true }</c>
+    /// (what GPUI uses on Linux): the font's TrueType instructions in FreeType's v40 backward compatibility mode
+    /// (vertical hinting only), or CFF stem hinting. Fonts with neither are scaled as skrifa does, unhinted.
+    /// </summary>
+    Smooth,
+}
+
+/// <summary>
+/// Produces hinted glyph outlines in pixels, caching up to eight hinting instances per outline format
+/// (font, size, variation) like swash's <c>HintingCache</c>. Not thread-safe; <see cref="GlyphRasterizer"/>
+/// owns one per instance.
+/// </summary>
+public sealed class GlyphHinter
+{
+    private const int MaxCachedInstances = 8;
+
+    private readonly List<Entry> _glyfEntries = new(MaxCachedInstances);
+    private ulong _serial;
+    private readonly TtGlyphLoader _ttLoader = new();
+
+    // The last outline, so that bounds and rasterization of the same glyph hint it once.
+    private readonly HintedOutline _last = new();
+    private FontFace? _lastFace;
+    private ushort _lastGlyph;
+    private float _lastSize;
+    private bool _lastOk;
+
+    private static readonly ConditionalWeakTable<FontFace, FaceData> s_faces = new();
+
+    private sealed class FaceData(FontFace face)
+    {
+        public readonly TtOutlines? Glyf = face.OutlineFormat == OutlineFormat.TrueType && face.Variations.IsEmpty ? TtOutlines.TryCreate(face) : null;
+    }
+
+    private sealed class Entry
+    {
+        public FontFace? Face;
+        public float Size;
+        public ulong Serial;
+        public bool Enabled;
+        public readonly TtHintInstance Instance = new();
+    }
+
+    /// <summary>
+    /// Scales <paramref name="glyph"/> to <paramref name="pixelSize"/> pixels per em and hints it. The outline is
+    /// in pixels with y up, relative to the glyph origin, and stays valid until the next call. Returns false when
+    /// the glyph has no outline or the hinter does not support the font (then <paramref name="outline"/> is empty).
+    /// </summary>
+    public bool TryGetOutline(FontFace face, GlyphId glyph, float pixelSize, out HintedOutline outline)
+    {
+        ArgumentNullException.ThrowIfNull(face);
+        outline = _last;
+        if (ReferenceEquals(face, _lastFace) && glyph.Value == _lastGlyph && pixelSize == _lastSize)
+        {
+            return _lastOk;
+        }
+        _lastFace = face;
+        _lastGlyph = glyph.Value;
+        _lastSize = pixelSize;
+        _lastOk = Draw(face, glyph, pixelSize, _last);
+        return _lastOk;
+    }
+
+    /// <summary>True when <see cref="TryGetOutline"/> supports <paramref name="face"/>; otherwise callers draw it unhinted.</summary>
+    public static bool Supports(FontFace face) => s_faces.GetValue(face, f => new FaceData(f)).Glyf is not null;
+
+    private bool Draw(FontFace face, GlyphId glyph, float pixelSize, HintedOutline output)
+    {
+        FaceData data = s_faces.GetValue(face, f => new FaceData(f));
+        output.Clear();
+        if (data.Glyf is { } glyf)
+        {
+            // swash: a size of 0 (or a font without units per em) means unscaled.
+            float? ppem = pixelSize > 0 ? pixelSize : null;
+            if (!glyf.PreferInterpreter)
+            {
+                // TODO: skrifa's automatic hinter; until it is ported, draw as skrifa does unhinted.
+                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
+            }
+            Entry entry = GetEntry(face, glyf, pixelSize > 0 ? pixelSize : 0);
+            if (!entry.Enabled)
+            {
+                return _ttLoader.Draw(glyf, glyph.Value, ppem, null, output);
+            }
+            return _ttLoader.Draw(glyf, glyph.Value, ppem, entry.Instance, output);
+        }
+        return false;
+    }
+
+    private Entry GetEntry(FontFace face, TtOutlines outlines, float size)
+    {
+        List<Entry> entries = _glyfEntries;
+        ulong foundSerial = ulong.MaxValue;
+        int foundIndex = 0;
+        Entry? entry = null;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            Entry e = entries[i];
+            if (ReferenceEquals(e.Face, face) && e.Size == size)
+            {
+                entry = e;
+                break;
+            }
+            if (e.Serial < foundSerial)
+            {
+                foundSerial = e.Serial;
+                foundIndex = i;
+            }
+        }
+        bool isCurrent = entry is not null;
+        if (entry is null)
+        {
+            if (entries.Count < MaxCachedInstances)
+            {
+                entry = new Entry();
+                entries.Add(entry);
+            }
+            else
+            {
+                entry = entries[foundIndex];
+            }
+        }
+        _serial++;
+        entry.Serial = _serial;
+        if (!isCurrent)
+        {
+            entry.Face = face;
+            entry.Size = size;
+            // skrifa: an instance whose fpgm or prep fails is not created, and one whose prep disables
+            // hinting draws unhinted; swash then draws unhinted either way.
+            entry.Enabled = Configure(entry.Instance, outlines, size);
+        }
+        return entry;
+    }
+
+    /// <summary>skrifa's <c>HintingInstance::reconfigure</c> for the interpreter; false when hinting is disabled or fails.</summary>
+    private static bool Configure(TtHintInstance instance, TtOutlines outlines, float size)
+    {
+        float? ppem = size > 0 ? size : null;
+        int scale = outlines.ComputeHintedScale(ppem).Scale;
+        int roundedPpem = (HintMath.Mul(scale, outlines.UnitsPerEm) + 32) >> 6;
+        if (!instance.Reconfigure(outlines, scale, roundedPpem, HintingTarget.Swash, [], 0))
+        {
+            return false;
+        }
+        return instance.IsEnabled;
+    }
+}

@@ -276,8 +276,7 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);
       ankr lookups are bounds-checked per glyph instead of being dropped whole when one GlyphAnchors
       record fails the sanitizer
-- [ ] Color: the paint budget is per paint call, not shared with the extents context's outline budget
-      as in C++; SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
+- [ ] Color: SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
       sbix/CBDT are used); a nested PaintColrGlyph in a synthetic font paints through the unsynthetic
       sub-font without HarfBuzz's second slant (sub-font paint calls the parent with synthetic on);
       `colr-transform-no-inverse` glyph 7 with synthetic settings: overflowing transforms give NaN
@@ -301,7 +300,16 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       subtable formats are accepted unchecked (they are not applied either)
 - [ ] Sanitizers still missing: VARC (a truncated VARC table is used as is; 15.2 drops it), HVAR/VVAR/MVAR,
       post, name, kern/GPOS-adjacent tables already covered; gvar's own budget charges (tuples, points)
-- [ ] VARC leaves (CFF, CFF2) run with their own glyph budget instead of the VARC context's
+- [x] One live budget per draw session, as `hb_draw_session_t::get_budget`: VARC records and every glyf,
+      CFF2 and CFF leaf they reach spend the VARC context's budget; `Font.DrawGlyph` threads it through
+      VARC, glyf, CFF2 and CFF; glyf charges HarfBuzz's `get_points`/`load_points` costs and gvar's (shared
+      and private point numbers, one per tuple region walk, one per point of an applied tuple), drops
+      all-zero coordinates at the top, and VARC evaluates regions through `hb_scalar_cache_t` (a cached
+      region is not charged again; children share it at the same coordinates). The COLR paint context
+      uses the paint funcs' budget when they have one (`hb_paint_extents`), so color stops, the glyph
+      clips' outline loading and their segments spend one budget. `DrawBudgetTests` compare the spent
+      budget with HarfBuzz 15.2 (draw funcs with `get_budget_remaining`) on every VARC, CFF2 and gvar test
+      font at the default and two other coordinates: all equal
 - [ ] Vertical kerning
 - [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
       transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);

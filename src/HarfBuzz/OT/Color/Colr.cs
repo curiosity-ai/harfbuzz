@@ -2,6 +2,7 @@
 // Paint formats 1–33, ClipList, BaseGlyphList, LayerList, variable paints via the
 // ItemVariationStore and DeltaSetIndexMap).
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using HarfBuzz.OT.Var;
 
 namespace HarfBuzz.OT.Color;
@@ -211,8 +212,11 @@ internal static class Colr
         public int DepthLeft;
         public int EdgeCount;
 
-        /// <summary><c>hb_paint_context_t::local_budget</c> (<c>HB_BUDGET_GLYPH</c>), spent by color lines.</summary>
-        public long Budget;
+        /// <summary>
+        /// <c>hb_paint_context_t::budget</c>: the paint funcs' live budget when they have one (the extents
+        /// context's, which its glyph clips' outlines spend too), else <c>local_budget</c>.
+        /// </summary>
+        public ref long Budget;
 
         public HarfBuzz.Color GetColor(uint colorIndex, float alpha, out bool isForeground)
         {
@@ -339,6 +343,13 @@ internal static class Colr
             return false;
         }
         var cpal = new Cpal(font.Face.Ot.Cpal);
+        // funcs->get_budget_remaining_ptr (data): only hb_paint_extents has one.
+        long localBudget = GlyphBudget;
+        ref long budget = ref localBudget;
+        if (typeof(TPaint) == typeof(PaintExtentsContext))
+        {
+            budget = ref Unsafe.As<TPaint, PaintExtentsContext>(ref funcs).BudgetRemaining;
+        }
         Span<uint> glyphPath = stackalloc uint[MaxNestingLevel + 2];
         Span<uint> layerPath = stackalloc uint[MaxNestingLevel + 2];
         glyphPath.Clear();
@@ -357,7 +368,7 @@ internal static class Colr
             Layers = new Decycler(layerPath),
             DepthLeft = MaxNestingLevel,
             EdgeCount = MaxGraphEdgeCount,
-            Budget = GlyphBudget,
+            Budget = ref budget,
         };
         int root = c.Glyphs.Enter();
         c.Glyphs.Visit(root, glyph);

@@ -1559,6 +1559,18 @@ internal ref struct DrawSession<TSink>
         _y = y;
     }
 
+    public void QuadraticTo(float cx, float cy, float x, float y)
+    {
+        if (!_open)
+        {
+            StartPath();
+        }
+        System.Numerics.Vector2 c = _t.Apply(cx, cy), p = _t.Apply(x, y);
+        _sink.QuadraticTo(c.X, c.Y, p.X, p.Y);
+        _x = x;
+        _y = y;
+    }
+
     public void CubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y)
     {
         if (!_open)

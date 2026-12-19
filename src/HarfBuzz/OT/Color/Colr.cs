@@ -342,7 +342,8 @@ internal static class Colr
         {
             T = t,
             Funcs = ref funcs,
-            Font = font,
+            // hb_paint_context_t: a synthetic font paints through a sub-font without synthetic settings.
+            Font = font.IsSynthetic ? font.Unsynthetic : font,
             // https://github.com/harfbuzz/harfbuzz/issues/5116
             Palette = cpal.PaletteColors(palette < cpal.PaletteCount ? (int)palette : 0),
             Foreground = foreground,
@@ -405,7 +406,7 @@ internal static class Colr
             {
                 int r = layerRecords + ((first + i) * 4);
                 HarfBuzz.Color color = c.GetColor(R.U16(t, r + 2), 1f, out bool isForeground);
-                PaintFuncsExtensions.FillGlyph(ref funcs, R.U16(t, r), font, isForeground, color);
+                PaintFuncsExtensions.FillGlyph(ref funcs, R.U16(t, r), c.Font, isForeground, color);
             }
             return true;
         }

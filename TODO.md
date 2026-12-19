@@ -131,6 +131,27 @@ Lilex ×3, Noto Sans Arabic/Hebrew/Devanagari, DejaVu, Liberation, FreeSans, Dro
 Inter, Noto Sans CJK SC, Source Han Sans subset, URW base35, FDArrayTest257 (CFF) — no differences.
 Cost: Plex 'g'/'h' at 32 px bounds + mask 4.75 → 5.75 µs; CJK 4.72 → 5.08 µs.
 
+Glyf fonts without instructions (maxp `maxSizeOfInstructions` 0, no fpgm/prep) take skrifa's automatic
+hinter (`Raster/Hinting/AutoHint/`, FreeType's autofit as skrifa ports it), as swash's `Engine::AutoFallback`
+does; CFF fonts always take the CFF hinter. Ported: the nominal shaper mode swash gets (skrifa without its
+`autohint_shaping` feature, i.e. FreeType without HarfBuzz: glyph styles from the cmap through skrifa's own
+charmap selection and iterators; GSUB-based style coverage is not used and not ported), the 60 scripts / 90
+styles / coverage ranges (converted by `scripts/extract-autohint-styles.py` from skrifa's generated tables),
+per-style standard widths and blue zones (latin incl. "long" Hebrew zones and neutral zones; cjk fills/flats;
+indic without blues), outline analysis (near/weak points, directions, segments, edges, links, serifs), latin
+and cjk edge hinting (blue snapping, stem widths, lowercase m, serifs, cjk stem centering) and IP/IUP-like
+point interpolation. Unscaled style metrics are computed once per font on first use and shared by all sizes
+and threads (skrifa recomputes them per hinting instance; same results). Fixtures `autohint-*` cover dehinted
+IBM Plex Sans (regular, italic), Noto IKEA Hebrew/Latin, Noto Sans Devanagari/Arabic, Noto Nastaliq, Noto Sans
+Oriya and a Tibetan font (indic), M+ 1 (cjk) and a format 13 cmap font (every glyph falls back to the cjk
+style), 3–13 sizes from 8 to 48 px incl. 19.5/21/28. Swept by hand (`HINTING_SWEEP_DIR`, every glyph, 2–18
+sizes): those fonts plus dehinted Noto Sans/Italic, Noto Serif Bold, DejaVu Sans/Serif Bold, Liberation
+Sans/Mono, Noto Sans Hebrew/Thai/Georgian/Arabic/Devanagari, Noto Naskh Arabic, Droid Sans Fallback (12k
+glyphs), Noto Sans Oriya Bold/Limbu/Syloti Nagri/Yi/Symbols2, Noto Serif Tibetan/Tangut, Mada and Estedad
+(default instance), a 20k-glyph CJK test font and GPUI's tofu/fallback/color test fonts: about 531,000
+outlines, all equal. Cost (bounds + mask at 32 px, one loop): dehinted Plex 'g'/'h' 5.0 → 8.9 µs, M+ 1 '永国'
+4.7 → 9.8 µs (interpreter-hinted Plex in the same loop: 6.9 → 10.7 µs).
+
 ## Done
 
 - [x] `.tests` runner (hb-shape emulation incl. `--features`, `--variations`, `--direction`,
@@ -205,11 +226,10 @@ Cost: Plex 'g'/'h' at 32 px bounds + mask 4.75 → 5.75 µs; CJK 4.72 → 5.08 �
 
 ## Gaps / next
 
-- [ ] Hinting: skrifa's automatic hinter (used by swash for glyf fonts without instructions; those are
-      drawn as skrifa draws them unhinted, 26.6-scaled), implied `seac` in CFF charstrings (such glyphs
-      fail), CFF2, variation instances (gvar/cvar deltas, HVAR phantom rounding: faces from
+- [ ] Hinting: implied `seac` in CFF charstrings (such glyphs fail), CFF2, variation instances (gvar/cvar deltas, HVAR phantom rounding: faces from
       `WithVariations` fall back to the unhinted float path), `Mono`/other targets, hdmx (unused while
-      linear metrics are preserved), hinted advance widths. Color (COLR) layers are drawn unhinted.
+      linear metrics are preserved), hinted advance widths. Color (COLR) layers are drawn unhinted. Autohinter:
+      variation instances (with the rest), the `autohint_shaping` (GSUB) style coverage swash does not enable.
 - [ ] AAT leftovers: the public `hb_aat_layout_get_feature_types` / `feature_type_get_name_id` /
       `feature_type_get_selector_infos` API; the per-subtable class caches (speed only);
       `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);

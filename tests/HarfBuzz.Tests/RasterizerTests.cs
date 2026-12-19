@@ -246,16 +246,20 @@ public sealed class HintedRasterizerTests
     [InlineData("plex")]
     [InlineData("lilex")]
     [InlineData("inter")]
+    [InlineData("plex-autohint")]
+    [InlineData("mplus-autohint")]
     public void SteadyStateHintedRasterizationDoesNotAllocate(string font)
     {
         FontFace face = font switch
         {
             "plex" => TestFonts.PlexRegular,
             "lilex" => TestFonts.LilexRegular,
+            "plex-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "HintingFonts", "IBMPlexSans-Regular-unhinted.ttf"))),
+            "mplus-autohint" => FontFace.Load(File.ReadAllBytes(Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/subset/data/fonts/MPLUS1-Variable.ttf"))),
             _ => TestFonts.InterCff,
         };
         var rasterizer = new GlyphRasterizer();
-        var glyphs = "Hamburgefonstiv@&é".Select(c => face.Glyph(c)).ToArray();
+        var glyphs = "Hamburgefonstiv@&é永国あ".Select(c => face.Glyph(c)).ToArray();
         var canvas = new byte[256 * 256];
         void RenderAll()
         {

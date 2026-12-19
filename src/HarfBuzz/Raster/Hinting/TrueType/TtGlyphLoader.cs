@@ -144,6 +144,70 @@ internal sealed class TtGlyphLoader
         return ToPath(points, Scratch.Flags, Scratch.Contours, _pointCount, _contourCount, output);
     }
 
+    /// <summary>
+    /// skrifa's <c>draw_unscaled</c> for glyf (used by the automatic hinter): loads <paramref name="glyph"/> unscaled. The
+    /// points are left in <see cref="TtGlyphScratch.Scaled"/> in font units × 64, shifted by the first phantom point,
+    /// with their on-curve flags in <see cref="TtGlyphScratch.Flags"/> and the contour end points in
+    /// <see cref="TtGlyphScratch.Contours"/>; <paramref name="advanceWidth"/> is the phantom advance in font units.
+    /// </summary>
+    public bool LoadUnscaled(TtOutlines outlines, int glyph, out int pointCount, out int contourCount, out int advanceWidth)
+    {
+        pointCount = 0;
+        contourCount = 0;
+        advanceWidth = 0;
+        _outlines = outlines;
+        _hinter = null;
+        _coords = [];
+        if (glyph >= outlines.GlyphCount)
+        {
+            return false;
+        }
+        (_isScaled, _scale) = outlines.ComputeScale(null);
+        _isHinted = false;
+        _pointCount = 0;
+        _contourCount = 0;
+        try
+        {
+            if (!outlines.TryGetGlyphData(glyph, out var data))
+            {
+                return false;
+            }
+            var sizes = new Sizes();
+            if (!data.IsEmpty)
+            {
+                Measure(data.Span, ref sizes, 0);
+            }
+            sizes.Points += PhantomCount;
+            if (sizes.Points > MaxPoints)
+            {
+                return false;
+            }
+            Scratch.Ensure(sizes.Points, Math.Max(sizes.MaxOtherPoints, PhantomCount), sizes.Contours, null);
+            Load(data, glyph, 0);
+        }
+        catch (LoadException)
+        {
+            return false;
+        }
+        catch (Exception e) when (e is IndexOutOfRangeException or ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+        int xShift = _phantom[0].X;
+        var points = Scratch.Scaled;
+        if (xShift != 0)
+        {
+            for (int i = 0; i < _pointCount; i++)
+            {
+                points[i].X -= xShift;
+            }
+        }
+        pointCount = _pointCount;
+        contourCount = _contourCount;
+        advanceWidth = unchecked(_phantom[1].X - _phantom[0].X) >> 6;
+        return true;
+    }
+
     // ------------------------------------------------------------------ sizes (glyf::Outlines::outline_rec)
 
     private void Measure(ReadOnlySpan<byte> glyph, ref Sizes sizes, int depth)
@@ -762,7 +826,7 @@ internal sealed class TtGlyphLoader
 
     private static int Mid(int a, int b) => unchecked(a + b) / 2;
 
-    private static void ContourToPath(TtPoint[] points, byte[] flags, int start, int end, HintedOutline output)
+    internal static void ContourToPath(TtPoint[] points, byte[] flags, int start, int end, HintedOutline output)
     {
         bool firstOn = (flags[start] & PointFlag.OnCurve) != 0;
         bool lastOn = (flags[end] & PointFlag.OnCurve) != 0;

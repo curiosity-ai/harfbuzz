@@ -16,9 +16,9 @@ public sealed partial class DifferentialTests
     // Maximum number of bundled and upstream test fonts allowed to mismatch (AAT fonts and the
     // machine's system fonts are reported but not counted); lower these as gaps close (TODO.md).
     private const int CmapBaseline = 3;
-    private const int MetricsBaseline = 62;
-    private const int OutlineBaseline = 45;
-    private const int ShapingBaseline = 240;
+    private const int MetricsBaseline = 31;
+    private const int OutlineBaseline = 15;
+    private const int ShapingBaseline = 214;
 
     private static readonly uint[] Spice =
         [0x0020, 0x00A0, 0x00AD, 0x034F, 0x200B, 0x200C, 0x200D, 0x2060, 0x25CC, 0x0301, 0x0640, 0xFE0F, 0xFE00, 0x0308, 0x093C, 0x0651];

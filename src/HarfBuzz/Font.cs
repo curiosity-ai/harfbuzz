@@ -430,9 +430,14 @@ public sealed class Font
     {
         // Synthetic slant and emboldening are not applied here.
         OutlineTransform t = transform;
-        if (Ot.HasGlyf)
+        // hb_ot_draw_glyph_or_fail: glyf, CFF2, CFF.
+        if (Ot.HasGlyf && OT.Glyf.Draw(this, glyph, ref sink, t))
         {
-            return OT.Glyf.Draw(this, glyph, ref sink, t);
+            return true;
+        }
+        if (Ot.Cff2.IsValid && Ot.Cff2.Draw(this, glyph, ref sink, t))
+        {
+            return true;
         }
         return Ot.HasCffOutlines && Ot.DrawCff(glyph, ref sink, t);
     }
@@ -509,6 +514,10 @@ public sealed class Font
                 ScaleGlyphExtents(ref e);
                 return true;
             }
+        }
+        if (Ot.Cff2.TryGetExtents(this, glyph, out e))
+        {
+            return true;
         }
         if (Ot.HasCff && Ot.TryGetCffBounds(glyph, out GlyphBounds b, out bool empty))
         {

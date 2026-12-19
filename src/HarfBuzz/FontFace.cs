@@ -61,6 +61,11 @@ public sealed class FontFace
             _cffTable = CffTable.Parse(f.Slice(_cff, _cffLength));
             OutlineFormat = OutlineFormat.Cff;
         }
+        else if (tables.Find(Tags.Cff2).Length > 0)
+        {
+            // CFF2 outlines are drawn by the port (hb-ot-cff2), like glyf.
+            OutlineFormat = OutlineFormat.Cff;
+        }
         var (cmap, cmapLength) = tables.Find(Tags.Cmap);
         _cmap = CmapTable.Select(f, cmap, cmapLength);
         var (kern, kernLength) = tables.Find(Tags.Kern);
@@ -448,9 +453,9 @@ public sealed class FontFace
         {
             return false;
         }
-        if (OutlineFormat == OutlineFormat.TrueType)
+        if (OutlineFormat == OutlineFormat.TrueType || _cffTable is null)
         {
-            // hb_font_draw_glyph (OT/glyf): points shifted so that xMin = lsb, gvar at instances.
+            // hb_font_draw_glyph (OT/glyf, CFF2): glyf points shifted so that xMin = lsb, variations at instances.
             return HbFont.DrawGlyph(glyph.Value, ref sink, transform);
         }
         var f = _data.Span;

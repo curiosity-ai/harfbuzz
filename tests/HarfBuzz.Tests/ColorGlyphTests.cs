@@ -88,6 +88,9 @@ public class ColorGlyphTests
     [InlineData("COLRv0.extents.ttf", 10u, true, 197, 569, 721, -749)]
     [InlineData("COLRv0.extents.ttf", 30u, false, 0, 0, 0, 0)]
     [InlineData("colr-clip-rounding.ttf", 1u, true, 50, 500, 450, -450)]
+    [InlineData("noto_handwriting-cff2_colr_1.otf", 5u, true, 0, 0, 0, 0)]
+    [InlineData("noto_handwriting-cff2_colr_1.otf", 10u, true, 64, 928, 1152, -1152)]
+    [InlineData("noto_handwriting-cff2_colr_1.otf", 20u, true, 187, 375, 699, -443)]
     public void ColrGlyphExtents(string font, uint glyph, bool ok, int xBearing, int yBearing, int width, int height)
     {
         var f = new Font(new Face(File.ReadAllBytes(ApiFont(font)), 0));

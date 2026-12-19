@@ -10,10 +10,12 @@ internal static class OtMetrics
     {
         e = default;
         Face face = font.Face;
-        ReadOnlySpan<byte> os2 = face.Table(OtTags.Os2);
+        ReadOnlySpan<byte> os2 = face.Ot.Os2;
         ReadOnlySpan<byte> hhea = face.Table(OtTags.Hhea);
         bool hasHhea = hhea.Length >= 36 && R.U16(hhea, 0) == 1;
-        bool typo = os2.Length >= 78 && (R.U16(os2, 62) & (1 << 7)) != 0;
+        // use_typo_metrics () && OS2::has_data (): a weight, width or first/last character index.
+        bool typo = os2.Length >= 78 && (R.U16(os2, 62) & (1 << 7)) != 0 &&
+            (R.U16(os2, 4) | R.U16(os2, 6) | R.U16(os2, 64) | R.U16(os2, 66)) != 0;
         if (typo)
         {
             e.Ascender = font.EmScalefY(MathF.Abs(R.I16(os2, 68) + Var.Mvar.GetVar(font, Hasc)));

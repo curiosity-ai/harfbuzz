@@ -25,6 +25,16 @@ public sealed class Font
     {
         Face = face;
         _xScale = _yScale = face.Upem;
+        // _hb_font_init_variations: the default (or the face index's named) instance, so a variable font
+        // has one normalized coordinate per axis, as HarfBuzz's font->coords does.
+        if (new OT.Var.Fvar(face).AxisCount != 0)
+        {
+            SetVariations([]);
+            if (face.Index >> 16 != 0)
+            {
+                SetVariationNamedInstance((face.Index >> 16) - 1);
+            }
+        }
         Changed();
     }
 

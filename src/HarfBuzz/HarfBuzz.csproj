@@ -14,6 +14,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="HarfBuzz.Tests" />
     <InternalsVisibleTo Include="HbShape" />
+    <InternalsVisibleTo Include="HarfBuzz.NativeTests" />
     <None Include="../../COPYING" Pack="true" PackagePath="/" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>

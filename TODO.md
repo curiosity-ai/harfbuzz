@@ -152,6 +152,26 @@ glyphs), Noto Sans Oriya Bold/Limbu/Syloti Nagri/Yi/Symbols2, Noto Serif Tibetan
 outlines, all equal. Cost (bounds + mask at 32 px, one loop): dehinted Plex 'g'/'h' 5.0 → 8.9 µs, M+ 1 '永国'
 4.7 → 9.8 µs (interpreter-hinted Plex in the same loop: 6.9 → 10.7 µs).
 
+Also as skrifa: implied `seac` in CFF charstrings (accent then base from the Top DICT charset, fresh stem
+hints for each; CID-keyed fonts fail), CFF2 (32-bit INDEXes, FDSelect format 4, `blend`/`vsindex` in
+charstrings and Private DICTs through read-fonts' BlendState over the item variation store) and variation
+instances: `HintingCoords` normalizes a face's `Variations` exactly as swash's `normalized_coords` (Fixed
+math, avar; GPUI's coordinates), all-zero coordinates are the default location, and glyf outlines get gvar
+deltas before interpretation (dense/sparse tuples, FreeType's interpolation of untouched points, composite
+offsets and phantom points, HVAR-style phantom rounding), the interpreter's unscaled points the rounded
+deltas, the CVT cvar deltas; unhinted and autohinted instances take the same deltas (unscaled, rounded).
+`ColorGlyphRasterizer`'s `GlyphHinting` overloads draw COLRv0 glyphs as swash's `Source::ColorOutline`
+with `hint(true)` (GPUI's emoji path): hinted layers, swash's image placement from the layers' points and its
+8-bit blit. Fixtures: `cff1-seac*`, `cff-three`, `selawik-var-*`, `roboto-var-wdth`, `comfortaa-var`,
+`cvar-gvar-*`, `cff2-*`, `autohint-mplus-var`, `colr-*` (layers point for point; images with exact placement
+and pixels within 32 levels — our coverage rasterizer is not zeno's, which the same masks show for plain text).
+Swept by hand: URW Nimbus Sans/C059/Bookman with accented glyphs rewritten as seac; Selawik, Roboto, Comfortaa,
+Noto Sans Hebrew VF and M+ 1 VF at 2–3 instances; AdobeVFPrototype (default and 3 instances), a 60-axis CFF2
+store; BungeeColor, Twemoji, colr-table, colr-shared-layers, RocherColorGX, GPUI's color and variable test
+fonts (color images) — about 60,000 outlines/images, all equal. Not ported because swash's options never use
+them: `Mono` and other targets, hdmx widths and hinted advances (linear metrics are preserved), COLRv1 (swash
+draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
+
 ## Done
 
 - [x] `.tests` runner (hb-shape emulation incl. `--features`, `--variations`, `--direction`,
@@ -226,10 +246,8 @@ outlines, all equal. Cost (bounds + mask at 32 px, one loop): dehinted Plex 'g'/
 
 ## Gaps / next
 
-- [ ] Hinting: implied `seac` in CFF charstrings (such glyphs fail), CFF2, variation instances (gvar/cvar deltas, HVAR phantom rounding: faces from
-      `WithVariations` fall back to the unhinted float path), `Mono`/other targets, hdmx (unused while
-      linear metrics are preserved), hinted advance widths. Color (COLR) layers are drawn unhinted. Autohinter:
-      variation instances (with the rest), the `autohint_shaping` (GSUB) style coverage swash does not enable.
+- [ ] Hinting: the autohinter's `autohint_shaping` (GSUB) style coverage, which swash does not enable; color
+      images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
 - [ ] AAT leftovers: the public `hb_aat_layout_get_feature_types` / `feature_type_get_name_id` /
       `feature_type_get_selector_infos` API; the per-subtable class caches (speed only);
       `hb_aat_layout_select_language` (the plan cache keys on the language, so it is not needed);

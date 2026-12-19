@@ -13,6 +13,7 @@ public sealed class Face
     private readonly ReadOnlyMemory<byte> _data;
     private readonly (uint Tag, int Offset, int Length)[] _tables;
     private OtFace? _ot;
+    private OT.Aat.AatFace? _aat;
     internal readonly System.Collections.Concurrent.ConcurrentDictionary<ShapePlanKey, OT.Shape.ShapePlan> ShapePlans = new();
 
     /// <summary>Opens face <paramref name="index"/> of an sfnt font or TrueType collection.</summary>
@@ -123,4 +124,6 @@ public sealed class Face
     public IEnumerable<Tag> TableTags => _tables.Select(t => new Tag(t.Tag));
 
     internal OtFace Ot => _ot ?? Interlocked.CompareExchange(ref _ot, new OtFace(this), null) ?? _ot;
+
+    internal OT.Aat.AatFace Aat => _aat ?? Interlocked.CompareExchange(ref _aat, new OT.Aat.AatFace(this), null) ?? _aat;
 }

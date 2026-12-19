@@ -539,21 +539,15 @@ public sealed class Font
 
     // ---- Contour points.
 
+    /// <summary>
+    /// <c>hb_font_get_glyph_contour_point</c>. HarfBuzz's OpenType font functions keep their glyf contour-point
+    /// implementation disabled (hb-ot-font.cc), so this returns false with (0, 0), as HarfBuzz does; GPOS
+    /// anchor format 2 and kerx control-point actions then fall back like they do there.
+    /// </summary>
     public bool TryGetGlyphContourPoint(uint glyph, uint pointIndex, out int x, out int y)
     {
-        bool ret = OT.Glyf.TryGetContourPoint(this, glyph, pointIndex, out x, out y);
-        if (ret)
-        {
-            if (SlantXY != 0)
-            {
-                x = ClampToInt(x + HbMath.RoundF(y * SlantXY));
-            }
-            if (!EmboldenInPlace)
-            {
-                x = Buffer.SaturateAdd(x, _xScale < 0 ? -XStrength : XStrength);
-            }
-        }
-        return ret;
+        x = y = 0;
+        return false;
     }
 
     internal bool GetGlyphContourPointForOrigin(uint glyph, uint pointIndex, Direction direction, out int x, out int y)

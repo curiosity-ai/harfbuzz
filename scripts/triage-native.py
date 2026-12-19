@@ -6,12 +6,11 @@ lines = open(sys.argv[1]).read().split('\n')
 import os
 hbref = os.environ.get('HBREF', './hbref')
 same=0; bug=[]
-section_aat=False
+done=False
 for i,l in enumerate(lines):
-    if l.startswith('# AAT'): section_aat=True
-    if l.startswith('# Native'): section_aat=True
+    if l.startswith('# Native'): done=True
     m = re.match(r'^(\S+)#(\d+) \[[^\]]+\]: ([^;]+);([^;]*);([^;]+);(\[.*\])$', l)
-    if not m or section_aat: continue
+    if not m or done: continue
     path, idx, _, opts, unis, native = m.groups()
     managed = lines[i+1].strip()[len('managed: '):]
     d='-'; lang='-'; cl='0'; feats='-'

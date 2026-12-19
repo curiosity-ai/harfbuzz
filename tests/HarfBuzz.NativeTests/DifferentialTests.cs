@@ -7,18 +7,17 @@ namespace HarfBuzz.NativeTests;
 /// Compares the managed port with native HarfBuzz (HarfBuzzSharp) over the font corpus: cmap,
 /// glyph metrics, outlines and seeded random shaping. Every mismatch is written to
 /// <c>TestResults/native-*.txt</c> with a minimal reproducer in <c>.tests</c> form
-/// (<c>font;options;unicodes;native-output</c>). Fonts with AAT tables are reported separately
-/// (not implemented yet) and do not count. <c>HB_NATIVE_SEED</c> and <c>HB_NATIVE_ITERATIONS</c>
+/// (<c>font;options;unicodes;native-output</c>). <c>HB_NATIVE_SEED</c> and <c>HB_NATIVE_ITERATIONS</c>
 /// select the random strings; the run is deterministic for a given seed.
 /// </summary>
 public sealed partial class DifferentialTests
 {
-    // Maximum number of bundled and upstream test fonts allowed to mismatch (AAT fonts and the
-    // machine's system fonts are reported but not counted); lower these as gaps close (TODO.md).
+    // Maximum number of bundled and upstream test fonts allowed to mismatch (the machine's system
+    // fonts are reported but not counted); lower these as gaps close (TODO.md).
     private const int CmapBaseline = 3;
     private const int MetricsBaseline = 86;
-    private const int OutlineBaseline = 82;
-    private const int ShapingBaseline = 258; // native 15.0 varies by a few between runs (its caches)
+    private const int OutlineBaseline = 83;
+    private const int ShapingBaseline = 331; // native 15.0 varies by ~15 between runs (its caches)
 
     private static readonly uint[] Spice =
         [0x0020, 0x00A0, 0x00AD, 0x034F, 0x200B, 0x200C, 0x200D, 0x2060, 0x25CC, 0x0301, 0x0640, 0xFE0F, 0xFE00, 0x0308, 0x093C, 0x0651];
@@ -315,7 +314,6 @@ public sealed partial class DifferentialTests
     private static void RunPerFont(string name, int baseline, FontCheck check)
     {
         var failures = new List<string>();
-        var aatFailures = new List<string>();
         var nativeHangs = new List<string>();
         var systemFailures = new List<string>();
         int fonts = 0;
@@ -339,7 +337,6 @@ public sealed partial class DifferentialTests
             using (native = new NativeFont(font.Data, font.Index))
             {
                 fonts++;
-                bool aat = font.HasAat(managed.Face);
                 string? failure = null;
                 try
                 {
@@ -356,17 +353,17 @@ public sealed partial class DifferentialTests
                 }
                 if (failure is not null)
                 {
-                    (aat ? aatFailures : font.Group == "system" ? systemFailures : failures).Add($"{font.Path}#{font.Index} [{font.Group}]: {failure}");
+                    (font.Group == "system" ? systemFailures : failures).Add($"{font.Path}#{font.Index} [{font.Group}]: {failure}");
                 }
             }
             font.Unload();
         }
-        string summary = $"{name}: {fonts - failures.Count - aatFailures.Count - systemFailures.Count}/{fonts} fonts match native HarfBuzz {NativeFont.Version}; " +
-            $"{failures.Count} mismatch, {systemFailures.Count} system fonts and {aatFailures.Count} AAT fonts mismatch (not counted), {nativeHangs.Count} native timeouts; " +
+        string summary = $"{name}: {fonts - failures.Count - systemFailures.Count}/{fonts} fonts match native HarfBuzz {NativeFont.Version}; " +
+            $"{failures.Count} mismatch, {systemFailures.Count} system fonts mismatch (not counted), {nativeHangs.Count} native timeouts; " +
             $"seed {Seed}, {Iterations} iterations";
         string dir = Path.Combine(AppContext.BaseDirectory, "TestResults");
         Directory.CreateDirectory(dir);
-        File.WriteAllLines(Path.Combine(dir, $"native-{name}.txt"), [summary, "", .. failures, "", "# System fonts", .. systemFailures, "", "# AAT fonts", .. aatFailures, "", "# Native timeouts", .. nativeHangs]);
+        File.WriteAllLines(Path.Combine(dir, $"native-{name}.txt"), [summary, "", .. failures, "", "# System fonts", .. systemFailures, "", "# Native timeouts", .. nativeHangs]);
         TestContext.Current.SendDiagnosticMessage(summary);
         Assert.True(failures.Count <= baseline, summary + "\n" + string.Join('\n', failures.Take(20)));
     }

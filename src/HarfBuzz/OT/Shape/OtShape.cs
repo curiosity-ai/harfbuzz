@@ -400,6 +400,21 @@ internal static class OtShape
     private static void SubstitutePlan(Context c)
     {
         Buffer buffer = c.Buffer;
+        if (c.Plan.ApplyMorx)
+        {
+            OtLayout.SubstituteStart(c.Font, buffer);
+            if (c.Plan.FallbackGlyphClasses)
+            {
+                SynthesizeGlyphClasses(buffer);
+            }
+            Aat.AatLayout.Substitute(c.Plan, c.Font, buffer, c.UserFeatures);
+            // The buffer digest is only used by the OT lookup-apply loop; without GPOS ahead, nothing consumes it.
+            if (c.Plan.ApplyGpos)
+            {
+                buffer.UpdateDigest();
+            }
+            return;
+        }
         buffer.Digest = default;
         OtLayout.SubstituteStart(c.Font, buffer);
         buffer.UpdateDigest();
@@ -414,10 +429,18 @@ internal static class OtShape
     {
         SubstituteDefault(c);
         SubstitutePlan(c);
+        if (c.Plan.ApplyMorx && c.Plan.ApplyGpos)
+        {
+            Aat.AatLayout.RemoveDeletedGlyphs(c.Buffer);
+        }
     }
 
     private static void SubstitutePost(Context c)
     {
+        if (c.Plan.ApplyMorx && !c.Plan.ApplyGpos)
+        {
+            Aat.AatLayout.RemoveDeletedGlyphs(c.Buffer);
+        }
         DealWithVariationSelectors(c.Buffer);
         HideDefaultIgnorables(c.Buffer, c.Font);
         if (c.Plan.Shaper.HasPostprocessGlyphs)

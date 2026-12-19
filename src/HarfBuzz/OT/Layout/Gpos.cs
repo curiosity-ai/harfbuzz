@@ -499,7 +499,7 @@ internal sealed partial class ApplyContext
 
     // ---- Mark attachment.
 
-    private static int ResolveCrossOffset(Buffer buffer, int glyphPos, Direction direction)
+    internal static int ResolveCrossOffset(Buffer buffer, int glyphPos, Direction direction, bool reversed = false)
     {
         GlyphPosition[] pos = buffer.Pos;
         int len = buffer.Len;
@@ -513,7 +513,8 @@ internal sealed partial class ApplyContext
             {
                 break;
             }
-            int parent = glyphPos + chain;
+            // AAT keeps attachment chains in the original buffer order.
+            int parent = glyphPos + (reversed ? -chain : chain);
             if ((uint)parent >= (uint)len)
             {
                 break;

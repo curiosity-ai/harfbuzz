@@ -1,6 +1,7 @@
 // Port of hb-ot-layout-common.hh (Coverage, ClassDef, Device, ScriptList/LangSys, FeatureList,
 // FeatureVariations, LookupList) and hb-ot-layout-gdef-table.hh / OT/Layout/GDEF/GDEF.hh.
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using HarfBuzz.OT.Var;
 
 namespace HarfBuzz.OT.Layout;
@@ -62,6 +63,41 @@ internal static class MappingCache
             return;
         }
         cache[(block * Size) + (int)(key & (Size - 1))] = (ushort)(((key >> 8) << 8) | value);
+    }
+}
+
+/// <summary>
+/// The bytes of a table, for tables read on every glyph: a span over them costs two loads, where
+/// <see cref="ReadOnlyMemory{T}.Span"/> checks the kind of its backing object on every access.
+/// </summary>
+internal readonly struct TableBytes
+{
+    private readonly byte[] _array;
+    private readonly int _start;
+    public readonly int Length;
+
+    public TableBytes(ReadOnlyMemory<byte> table)
+    {
+        if (MemoryMarshal.TryGetArray(table, out ArraySegment<byte> segment) && segment.Array is not null)
+        {
+            _array = segment.Array;
+            _start = segment.Offset;
+            Length = segment.Count;
+        }
+        else
+        {
+            _array = table.ToArray();
+            _start = 0;
+            Length = _array.Length;
+        }
+    }
+
+    public ReadOnlySpan<byte> Span
+    {
+        // SAFETY: _start and Length describe a range inside _array (an ArraySegment's or the whole copy),
+        // fixed at construction; the array is never resized.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_array), (nint)(uint)_start), Length);
     }
 }
 
@@ -344,7 +380,7 @@ internal static class Device
 /// <summary>GDEF accelerator (<c>GDEF::accelerator_t</c>).</summary>
 internal sealed class Gdef
 {
-    private readonly ReadOnlyMemory<byte> _table;
+    private readonly TableBytes _table;
     private readonly int _glyphClassDef;
     private readonly int _markAttachClassDef;
     private readonly int _markGlyphSets;
@@ -360,7 +396,7 @@ internal sealed class Gdef
             table = ReadOnlyMemory<byte>.Empty;
             t = default;
         }
-        _table = table;
+        _table = new TableBytes(table);
         uint version = R.U32(t, 0);
         _glyphClassDef = R.U16(t, 4);
         _markAttachClassDef = R.U16(t, 10);
@@ -369,9 +405,13 @@ internal sealed class Gdef
         MarkGlyphSetCount = _markGlyphSets > 0 && R.U16(t, _markGlyphSets) == 1 ? R.U16(t, _markGlyphSets + 2) : 0;
     }
 
-    public ReadOnlySpan<byte> Table => _table.Span;
+    public ReadOnlySpan<byte> Table
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _table.Span;
+    }
 
-    public bool HasData => !_table.IsEmpty;
+    public bool HasData => _table.Length != 0;
 
     public bool HasGlyphClasses => _glyphClassDef != 0;
 
@@ -493,7 +533,7 @@ internal sealed class GsubGpos
     public const uint NoVariationsIndex = 0xFFFFFFFF;
 
     public readonly bool IsGsub;
-    private readonly ReadOnlyMemory<byte> _table;
+    private readonly TableBytes _table;
     public readonly uint Version;
     public readonly int ScriptList;
     public readonly int FeatureList;
@@ -516,7 +556,7 @@ internal sealed class GsubGpos
             table = ReadOnlyMemory<byte>.Empty;
             t = default;
         }
-        _table = table;
+        _table = new TableBytes(table);
         Version = R.U32(t, 0);
         ScriptList = R.U16(t, 4);
         FeatureList = R.U16(t, 6);
@@ -525,9 +565,13 @@ internal sealed class GsubGpos
         _lookups = new LookupInfo?[LookupCount];
     }
 
-    public ReadOnlySpan<byte> Table => _table.Span;
+    public ReadOnlySpan<byte> Table
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _table.Span;
+    }
 
-    public bool HasData => !_table.IsEmpty;
+    public bool HasData => _table.Length != 0;
 
     public int LookupCount => LookupList > 0 ? R.U16(Table, LookupList) : 0;
 

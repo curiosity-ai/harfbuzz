@@ -500,7 +500,11 @@ internal sealed partial class ApplyContext
         InitIters();
     }
 
-    public ReadOnlySpan<byte> T => Gsubgpos.Table;
+    public ReadOnlySpan<byte> T
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        get => Gsubgpos.Table;
+    }
 
     public void InitIters()
     {

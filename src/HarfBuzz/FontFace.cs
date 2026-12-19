@@ -448,8 +448,9 @@ public sealed class FontFace
         {
             return false;
         }
-        if (_isInstance && OutlineFormat == OutlineFormat.TrueType)
+        if (OutlineFormat == OutlineFormat.TrueType)
         {
+            // hb_font_draw_glyph (OT/glyf): points shifted so that xMin = lsb, gvar at instances.
             return HbFont.DrawGlyph(glyph.Value, ref sink, transform);
         }
         var f = _data.Span;
@@ -488,8 +489,10 @@ public sealed class FontFace
             {
                 return true;
             }
-            if (GlyfTable.TryGetBounds(data, out bounds))
+            // The glyph header box, moved so that xMin = lsb like the outline (hb glyf get_extents).
+            if (GlyfTable.TryGetBounds(data, out _) && HbFont.Ot.TryGetGlyfExtents(glyph.Value, out int xb, out int yb, out int w, out int h))
             {
+                bounds = new GlyphBounds(xb, yb + h, xb + w, yb);
                 return true;
             }
         }

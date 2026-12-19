@@ -17,7 +17,7 @@ public sealed partial class DifferentialTests
     // machine's system fonts are reported but not counted); lower these as gaps close (TODO.md).
     private const int CmapBaseline = 3;
     private const int MetricsBaseline = 62;
-    private const int OutlineBaseline = 82;
+    private const int OutlineBaseline = 45;
     private const int ShapingBaseline = 240;
 
     private static readonly uint[] Spice =

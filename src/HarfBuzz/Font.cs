@@ -267,6 +267,24 @@ public sealed class Font
         return advance;
     }
 
+    /// <summary>
+    /// Sets the horizontal advance of the first <paramref name="count"/> glyphs (<c>hb_font_get_glyph_h_advances</c>),
+    /// what <see cref="GetGlyphHAdvance(uint)"/> gives for each.
+    /// </summary>
+    internal void GetGlyphHAdvances(GlyphInfo[] info, GlyphPosition[] pos, int count)
+    {
+        MetricsAccelerator hmtx = Ot.Hmtx;
+        if (hmtx.HasData && !HasNonzeroCoords && (XStrength == 0 || EmboldenInPlace))
+        {
+            hmtx.GetAdvances(info.AsSpan(0, count), pos.AsSpan(0, count), XMult, vertical: false);
+            return;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            pos[i].XAdvance = GetGlyphHAdvance(info[i].Codepoint);
+        }
+    }
+
     public int GetGlyphVAdvance(uint glyph) => GetGlyphVAdvance(glyph, synthetic: true);
 
     internal int GetGlyphVAdvance(uint glyph, bool synthetic)

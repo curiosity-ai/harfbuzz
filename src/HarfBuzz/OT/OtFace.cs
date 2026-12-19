@@ -258,7 +258,7 @@ internal sealed class OtFace
 /// <summary>hmtx/vmtx accelerator (<c>hmtxvmtx::accelerator_t</c>).</summary>
 internal sealed class MetricsAccelerator
 {
-    private readonly ReadOnlyMemory<byte> _table;
+    private readonly Layout.TableBytes _table;
     private readonly int _numLongMetrics;
     private readonly int _numBearings;
     private readonly int _numAdvances;
@@ -271,7 +271,7 @@ internal sealed class MetricsAccelerator
         ReadOnlySpan<byte> hea = face.Table(heaTag);
         int numLong = hea.Length >= 36 && R.U16(hea, 0) == 1 ? R.U16(hea, 34) : 0;
         _defaultAdvance = horizontal ? face.Upem / 2 : face.Upem;
-        _table = face.ReferenceTable(new Tag(tag));
+        _table = new Layout.TableBytes(face.ReferenceTable(new Tag(tag)));
         int len = _table.Length;
         if ((len & 1) != 0)
         {
@@ -316,6 +316,7 @@ internal sealed class MetricsAccelerator
         lsb = R.I16(Table, (_numLongMetrics * 4) + (((int)glyph - _numLongMetrics) * 2));
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public int GetAdvance(uint glyph)
     {
         if (glyph < _numBearings)
@@ -323,6 +324,30 @@ internal sealed class MetricsAccelerator
             return R.U16(Table, (int)Math.Min(glyph, (uint)_numLongMetrics - 1) * 4);
         }
         return _numAdvances == 0 ? _defaultAdvance : 0;
+    }
+
+    /// <summary>The scaled advances of <paramref name="count"/> glyphs (<c>get_glyph_h/v_advances</c> without variations).</summary>
+    public void GetAdvances(ReadOnlySpan<GlyphInfo> info, Span<GlyphPosition> pos, long mult, bool vertical)
+    {
+        ReadOnlySpan<byte> table = Table;
+        uint numBearings = (uint)_numBearings;
+        uint lastLong = (uint)_numLongMetrics - 1;
+        int fallback = _numAdvances == 0 ? _defaultAdvance : 0;
+        for (int i = 0; i < info.Length; i++)
+        {
+            uint glyph = info[i].Codepoint;
+            int v = glyph < numBearings ? R.U16(table, (int)Math.Min(glyph, lastLong) * 4) : fallback;
+            int scaled = Font.EmMult(v, mult);
+            ref GlyphPosition p = ref pos[i];
+            if (vertical)
+            {
+                p.YAdvance = scaled;
+            }
+            else
+            {
+                p.XAdvance = scaled;
+            }
+        }
     }
 }
 

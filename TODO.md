@@ -113,9 +113,14 @@ What made shaping fast, in order of effect (all exact: no shaping output changes
 Tried without gain: hoisting the lookup digest/mask/props into locals in `ApplyForward` (2–5% slower
 across processes, reverted).
 
-Remaining ideas: the hb-ot-font advance
-cache for variable fonts, a cheaper GetGlyphHAdvance (`PositionDefault` is 3–5%), and the Indic
-per-shape `would_substitute` calls (2% of devanagari).
+- `PositionDefault` sets the advances in one pass (`Font.GetGlyphHAdvances`, hb's `get_glyph_h_advances`): hmtx
+  read through `TableBytes` with the scale hoisted (latin-paragraph −4%)
+- Indic consonant positions (`consonant_position_from_face`: up to eight would-substitute tests per consonant)
+  cached per plan by (consonant, virama) glyph pair with the operations they charged, used when the buffer
+  still has those operations, so max-ops behavior is unchanged (devanagari −10%; `ContextCacheTests`)
+
+Remaining ideas: the hb-ot-font advance cache for variable fonts (`GetGlyphHAdvances` takes the per-glyph path
+with variations or synthetic bold).
 
 Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mask): 9.1 → 6.6 µs in
 0.1.0-preview.4/5, with bit-identical masks (`RasterizerGoldenTests`): flattened segments reach

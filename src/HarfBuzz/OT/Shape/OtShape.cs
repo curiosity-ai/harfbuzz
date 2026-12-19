@@ -477,10 +477,7 @@ internal static class OtShape
         GlyphPosition[] pos = buffer.Pos;
         if (direction.IsHorizontal())
         {
-            for (int i = 0; i < count; i++)
-            {
-                pos[i].XAdvance = c.Font.GetGlyphHAdvance(info[i].Codepoint);
-            }
+            c.Font.GetGlyphHAdvances(info, pos, count);
         }
         else
         {

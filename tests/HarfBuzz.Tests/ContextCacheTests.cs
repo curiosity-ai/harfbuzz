@@ -6,7 +6,8 @@ namespace HarfBuzz.Tests;
 /// <summary>
 /// The (Chain)ContextFormat2 caches (HarfBuzz's mapping caches for input/lookahead classes, the per-rule-set
 /// first-class digests and the hot subtable's class cache in the syllable byte) must not change shaping:
-/// random strings over each font's characters shape the same with and without them.
+/// random strings over each font's characters shape the same with and without them. Likewise the Indic plan's
+/// consonant position cache.
 /// </summary>
 public sealed class ContextCacheTests
 {
@@ -71,6 +72,76 @@ public sealed class ContextCacheTests
             Run();
         }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    public static TheoryData<string> IndicFonts() =>
+    [
+        "text-rendering-tests/fonts/NotoSansKannada-Regular.ttf",
+        "text-rendering-tests/fonts/TestShapeKndaV3.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
+    ];
+
+    /// <summary>
+    /// The Indic plan's cache of consonant positions (the per-syllable would-substitute tests) answers as the tests
+    /// do: random syllables (consonant, virama + consonant up to twice, a vowel sign) shape the same with and without it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(IndicFonts))]
+    public void ConsonantPositionCacheDoesNotChangeShaping(string relative)
+    {
+        string path = Path.IsPathRooted(relative) ? relative : Path.Combine(Shape, relative);
+        Assert.SkipUnless(File.Exists(path), $"{relative} is not available");
+        var font = new Font(new Face(File.ReadAllBytes(path)));
+        // The Indic block whose virama (block + 0x4D) the font has.
+        uint block = 0;
+        for (uint b = 0x0900; b < 0x0D80; b += 0x80)
+        {
+            if (font.HasGlyph(b + 0x4D) && font.HasGlyph(b + 0x15))
+            {
+                block = b;
+                break;
+            }
+        }
+        Assert.NotEqual(0u, block);
+        List<uint> consonants = [.. Enumerable.Range(0x15, 0x25).Select(i => block + (uint)i).Where(font.HasGlyph)];
+        List<uint> signs = [.. Enumerable.Range(0x3E, 0x0F).Select(i => block + (uint)i).Where(font.HasGlyph)];
+        var random = new Random(77);
+        var buffer = new Buffer();
+        var text = new StringBuilder();
+        for (int n = 0; n < 300; n++)
+        {
+            text.Clear();
+            for (int syllables = random.Next(1, 4); syllables > 0; syllables--)
+            {
+                text.Append((char)consonants[random.Next(consonants.Count)]);
+                for (int k = random.Next(0, 3); k > 0; k--)
+                {
+                    text.Append((char)(block + 0x4D));
+                    if (random.Next(8) == 0)
+                    {
+                        text.Append(random.Next(2) == 0 ? '\u200D' : '\u200C');
+                    }
+                    text.Append((char)consonants[random.Next(consonants.Count)]);
+                }
+                if (signs.Count > 0 && random.Next(2) == 0)
+                {
+                    text.Append((char)signs[random.Next(signs.Count)]);
+                }
+            }
+            string cached = ShapeToString(font, buffer, text.ToString(), BufferFlags.Default, disableCaches: false);
+            HarfBuzz.OT.Shape.IndicShaper.ConsonantPositionCacheDisabled = true;
+            string uncached;
+            try
+            {
+                uncached = ShapeToString(font, buffer, text.ToString(), BufferFlags.Default, disableCaches: false);
+            }
+            finally
+            {
+                HarfBuzz.OT.Shape.IndicShaper.ConsonantPositionCacheDisabled = false;
+            }
+            Assert.True(uncached == cached, $"{relative}: \"{text}\"\n  without the cache: {uncached}\n  with the cache:    {cached}");
+        }
     }
 
     [Theory]

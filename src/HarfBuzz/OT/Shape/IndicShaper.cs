@@ -70,6 +70,13 @@ internal sealed class IndicShapePlan
     public WouldSubstituteFeature Rphf, Pref, Blwf, Pstf, Vatu;
     public readonly uint[] MaskArray = new uint[IndicShaper.NumFeatures];
 
+    /// <summary>
+    /// <c>consonant_position_from_face</c> answers by (consonant, virama) glyph pair, with the operations they charged:
+    /// [consonant:16][virama:16][ops:16][position:8][1:8], 0 when empty. Entries are written in one 64-bit store, so
+    /// threads sharing the plan read whole entries.
+    /// </summary>
+    public readonly ulong[] ConsonantPositions = new ulong[256];
+
     public bool LoadViramaGlyph(Font font, out uint glyph)
     {
         int g = Volatile.Read(ref ViramaGlyph);
@@ -213,7 +220,44 @@ internal sealed class IndicShaper : OtShaper
         return indicPlan;
     }
 
+    /// <summary>
+    /// <see cref="ConsonantPositionFromFaceUncached"/> through the plan's cache. The answer only depends on the glyphs,
+    /// and when the buffer has the operations an earlier call charged, none of its checks can run out, so a cached
+    /// answer with the same charge is what the call would do.
+    /// </summary>
     private static byte ConsonantPositionFromFace(IndicShapePlan indicPlan, uint consonant, uint virama, Face face, Buffer buffer)
+    {
+        if (((consonant | virama) >> 16) != 0 || !buffer.Successful || ConsonantPositionCacheDisabled)
+        {
+            return ConsonantPositionFromFaceUncached(indicPlan, consonant, virama, face, buffer);
+        }
+        ulong key = ((ulong)consonant << 48) | ((ulong)virama << 32);
+        ref ulong slot = ref indicPlan.ConsonantPositions[(int)((consonant ^ (virama * 31)) & 0xFF)];
+        ulong entry = Volatile.Read(ref slot);
+        if (entry != 0 && (entry & 0xFFFFFFFF_00000000UL) == key)
+        {
+            int ops = (int)((entry >> 16) & 0xFFFF);
+            if (buffer.MaxOps >= ops)
+            {
+                buffer.MaxOps -= ops;
+                return (byte)(entry >> 8);
+            }
+        }
+        int before = buffer.MaxOps;
+        byte position = ConsonantPositionFromFaceUncached(indicPlan, consonant, virama, face, buffer);
+        int charged = before - buffer.MaxOps;
+        if (buffer.Successful && charged is >= 0 and <= 0xFFFF)
+        {
+            Volatile.Write(ref slot, key | ((ulong)(uint)charged << 16) | ((ulong)position << 8) | 1);
+        }
+        return position;
+    }
+
+    /// <summary>Turns <see cref="IndicShapePlan.ConsonantPositions"/> off on this thread (for tests).</summary>
+    [ThreadStatic]
+    internal static bool ConsonantPositionCacheDisabled;
+
+    private static byte ConsonantPositionFromFaceUncached(IndicShapePlan indicPlan, uint consonant, uint virama, Face face, Buffer buffer)
     {
         ReadOnlySpan<uint> glyphs = [virama, consonant, virama];
         if (indicPlan.Blwf.WouldSubstitute(glyphs[..2], face, buffer) || indicPlan.Blwf.WouldSubstitute(glyphs[1..], face, buffer) ||

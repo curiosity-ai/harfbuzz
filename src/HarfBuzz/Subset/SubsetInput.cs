@@ -38,9 +38,9 @@ public enum SubsetSets
 }
 
 /// <summary>An axis range for partial instancing (<c>Triple</c>): minimum, default ("middle") and maximum.</summary>
-public readonly record struct AxisRange(double Minimum, double Middle, double Maximum)
+public readonly record struct AxisRange(float Minimum, float Middle, float Maximum)
 {
-    public static AxisRange Pin(double v) => new(v, v, v);
+    public static AxisRange Pin(float v) => new(v, v, v);
     public bool IsPoint => Minimum == Maximum;
 }
 
@@ -178,7 +178,7 @@ public sealed class SubsetInput
     {
         if (!TryFindAxis(face, axisTag.Value, out AxisInfo a)) return false;
         double v = Math.Clamp((double)value, a.Min, a.Max);
-        AxesLocation[a.Tag] = AxisRange.Pin(v);
+        AxesLocation[a.Tag] = AxisRange.Pin((float)v);
         return true;
     }
 

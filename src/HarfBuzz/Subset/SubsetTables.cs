@@ -53,6 +53,10 @@ internal static class SubsetTables
             case "CBDT":
                 handled = true;
                 return null;
+            // hb-subset-table-layout.cc
+            case "GDEF": return Layout.GdefSubset.Subset;
+            case "GSUB": return Layout.GsubSubset.Subset;
+            case "GPOS": return Layout.GposSubset.Subset;
         }
         return LayoutVarColorCff(plan, tag, ref handled, ref result);
     }

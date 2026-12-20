@@ -51,6 +51,7 @@ public static class Subsetter
     public static byte[]? Execute(SubsetPlan plan)
     {
         if (plan.InError) return null;
+        if (s_debug) Console.Error.WriteLine($"plan: glyphs={plan.Glyphset} gsubLookups={plan.GsubLookups.Count} gsubFeatures={plan.GsubFeatures.Count} gposLookups={plan.GposLookups.Count} gposFeatures={plan.GposFeatures.Count} langsys={plan.GsubLangsys.Count}");
         Set pending = new();
         foreach (uint tag in GetTableTags(plan))
         {
@@ -199,6 +200,8 @@ public static class Subsetter
     }
 
     /// <summary><c>_hb_subset_table</c>: serializes one table, growing the buffer and repacking as needed.</summary>
+    private static readonly bool s_debug = Environment.GetEnvironmentVariable("HB_SUBSET_DEBUG") == "1";
+
     internal static bool RunSubset(SubsetPlan plan, uint tag, SubsetTableHandler subset)
     {
         ReadOnlyMemory<byte> source = plan.Source.ReferenceTable(new Tag(tag));
@@ -207,6 +210,7 @@ public static class Subsetter
         Serializer serializer = new(buf, buf.Length);
         SubsetContext c = new(source, plan, serializer, tag);
         bool needed = TryTable(subset, c, ref buf, source.Length);
+        if (s_debug) Console.Error.WriteLine($"subset {new Tag(tag)}: needed={needed} error={serializer.Errors}");
 
         if (serializer.InError && !serializer.OnlyOffsetOverflow) return false;
         if (!needed) return true;

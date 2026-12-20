@@ -72,6 +72,17 @@ public sealed partial class SubsetPlan
     internal readonly Dictionary<uint, uint> GsubFeaturesWDuplicates = [];
     internal readonly Dictionary<uint, uint> GposFeaturesWDuplicates = [];
 
+    internal readonly Dictionary<uint, Set> GsubFeatureRecordCondIdxMap = [];
+    internal readonly Dictionary<uint, Set> GposFeatureRecordCondIdxMap = [];
+    internal readonly Dictionary<uint, int> GsubFeatureSubstitutesMap = [];
+    internal readonly Dictionary<uint, int> GposFeatureSubstitutesMap = [];
+    internal readonly Dictionary<uint, Set> GsubLookupVariations = [];
+    internal readonly Dictionary<uint, Set> GposLookupVariations = [];
+    internal readonly Set GsubOldFeatures = new();
+    internal readonly Set GposOldFeatures = new();
+    internal readonly Dictionary<uint, (int Feature, uint Tag)> GsubOldFeatureIdxTagMap = [];
+    internal readonly Dictionary<uint, (int Feature, uint Tag)> GposOldFeatureIdxTagMap = [];
+
     internal readonly Dictionary<uint, uint> Colrv1Layers = [];
     internal readonly Dictionary<uint, uint> ColrPalettes = [];
 
@@ -80,6 +91,7 @@ public sealed partial class SubsetPlan
     internal readonly Dictionary<uint, AxisRange> AxesLocation = [];
     internal int[] NormalizedCoords = [];
     internal readonly Dictionary<uint, AxisRange> UserAxesLocation = [];
+    internal readonly Dictionary<uint, (double Negative, double Positive)> AxesTripleDistances = [];
     internal readonly Dictionary<uint, uint> AxesIndexMap = [];
     internal readonly Dictionary<uint, uint> AxesOldIndexTagMap = [];
     internal readonly List<uint> AxisTags = [];

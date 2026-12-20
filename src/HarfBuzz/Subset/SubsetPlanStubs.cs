@@ -3,16 +3,6 @@ using HarfBuzz.Subset.Tables;
 
 namespace HarfBuzz.Subset;
 
-internal static partial class SubsetPlanLayout
-{
-    public static void RemapUsedMarkSets(SubsetPlan plan) => _ = plan;
-
-    public static void PopulateGidsToRetain(SubsetPlan plan, Set dropTables)
-    {
-        _ = plan;
-        _ = dropTables;
-    }
-}
 
 internal static partial class SubsetPlanVar
 {
@@ -52,11 +42,6 @@ internal static partial class SubsetClosures
         return true;
     }
 
-    public static void NameIdClosure(SubsetPlan plan, Set dropTables)
-    {
-        _ = plan;
-        _ = dropTables;
-    }
 
     public static bool CffSeacClosure(SubsetPlan plan, Set glyphs, Set output)
     {
@@ -93,5 +78,18 @@ internal static class Repacker
         _ = buf;
         _ = tag;
         return null;
+    }
+}
+
+internal static class GdefVarStore
+{
+    /// <summary>The GDEF ItemVariationStore subset; (subset, objidx of the store).</summary>
+    public static (bool, int) Subset(SubsetContext c, byte[] t, int varStore, int outPos)
+    {
+        _ = c;
+        _ = t;
+        _ = varStore;
+        _ = outPos;
+        return (false, -1);
     }
 }

@@ -50,6 +50,8 @@ internal static class SubsetTables
             // hb-subset-table-color.cc
             case "sbix": return SbixSubset.Subset;
             case "CBLC": return CblcSubset.Subset;
+            case "COLR": return ColrSubset.Subset;
+            case "CPAL": return CpalSubset.Subset;
             case "CBDT":
                 handled = true;
                 return null;

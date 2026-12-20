@@ -453,11 +453,12 @@ internal sealed class IndexMapSubsetPlan
     }
 
     /// <summary><c>DeltaSetIndexMap::serialize (plan)</c> into the current object.</summary>
-    public bool Serialize(Serializer s)
+    public bool Serialize(Serializer s) => SerializeMap(s, OutputMap, Width, InnerBitCount);
+
+    public static bool SerializeMap(Serializer s, uint[] OutputMap, uint width, uint innerBitCount)
     {
         int length = OutputMap.Length;
         bool format1 = length > 0xFFFF;
-        uint width = Width, innerBitCount = InnerBitCount;
         if (length != 0 && (((innerBitCount - 1) & ~0xFu) != 0 || ((width - 1) & ~0x3u) != 0)) return false;
         int hdr = format1 ? 6 : 4;
         int outp = s.AllocateSize(hdr);

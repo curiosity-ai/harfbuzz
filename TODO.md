@@ -369,9 +369,9 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **849 / 1132 byte-identical.** Suites at 100 %: basics, bidi, cmap,
+fallback) with per-suite baselines. **945 / 1132 byte-identical.** Suites at 100 %: basics, bidi, cmap,
 cmap14, cmap4_overflow, cmap_identity_delta, preprocess, full-font, cff-full-font, japanese, cff-japanese,
-cff.notoserifmyanmar, glyf_bug_3131, every layout.* suite except the ones below, no_layout_closure,
+cff.notoserifmyanmar, glyf_bug_3131, colr, colr_glyphs, colrv1, colrv1_subset_varstore, colr_with_components, every layout.* suite except the ones below, no_layout_closure,
 expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_map, post, variable.
 
 - [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
@@ -393,7 +393,8 @@ expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_ma
 - [ ] Instancer (`hb-subset-instancer-*`, partial/full instancing of glyf/gvar/HVAR/MVAR/GDEF/GPOS/
       FeatureVariations/STAT/fvar/avar/cvar/CFF2/COLR): only the solver (`rebase_tent`, `renormalizeValue`)
       is ported; every instancing suite is at 0
-- [ ] COLR/CPAL, MATH, BASE (0 so far), SVG, kern, STAT, VARC subset
+- [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map) and CPAL; COLRv1 instancing not ported
+- [ ] MATH, BASE (0 so far), SVG, kern, STAT, VARC subset
 - [ ] `test/api/test-subset*.c` ports and `repack_tests`
 - [ ] Private readers to unify later with the public table APIs: CFF1 accelerator
       (`Subset/Cff/Cff1Subset.cs`), STAT/fvar/CPAL name id collection (`SubsetPlanLayout.cs`), cmap

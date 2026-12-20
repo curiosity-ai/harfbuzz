@@ -29,11 +29,7 @@ internal static partial class SubsetClosures
         _ = glyphset;
     }
 
-    public static void ColrClosure(SubsetPlan plan, Set glyphset)
-    {
-        _ = plan;
-        _ = glyphset;
-    }
+    public static void ColrClosure(SubsetPlan plan, Set glyphset) => Tables.ColrClosure.Closure(plan, glyphset);
 
     public static bool VarcClosure(SubsetPlan plan, Set glyphset)
     {

@@ -208,7 +208,49 @@ public sealed partial class Buffer
 
     internal bool Messaging => MessageFunc is not null;
 
-    internal bool Message(Font font, string message) => MessageFunc?.Invoke(this, font, message) ?? true;
+    internal bool Message(Font font, string message)
+    {
+        if (MessageFunc is not { } f)
+        {
+            return true;
+        }
+        _messageDepth++;
+        try
+        {
+            return f(this, font, message);
+        }
+        finally
+        {
+            _messageDepth--;
+        }
+    }
+
+    private int _messageDepth;
+
+    /// <summary>The apply context of the lookups running while messages are delivered, whose glyph caches
+    /// <see cref="NotifyChanged"/> refreshes (<c>hb_buffer_t::changed_func</c>).</summary>
+    internal OT.Layout.ApplyContext? MessageApplyContext;
+
+    /// <summary>
+    /// <c>hb_buffer_changed</c>: call from a <see cref="MessageFunc"/> after changing glyph indices, so the shaper's
+    /// caches (the glyph digest, and GDEF glyph classes while lookups run) follow. Does nothing outside a message
+    /// callback.
+    /// </summary>
+    public void NotifyChanged()
+    {
+        if (_messageDepth == 0)
+        {
+            return;
+        }
+        if (MessageApplyContext is { } c && ReferenceEquals(c.Buffer, this))
+        {
+            c.BufferChanged();
+        }
+        else
+        {
+            UpdateDigest();
+        }
+    }
 
     /// <summary>False after an allocation or operation limit was hit.</summary>
     public bool Ok => Successful;

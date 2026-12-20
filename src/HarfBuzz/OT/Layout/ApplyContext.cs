@@ -479,6 +479,11 @@ internal sealed partial class ApplyContext
     /// <summary>Gives a context from <see cref="Rent"/> back to the thread cache, dropping its font and buffer references.</summary>
     public static void Return(ApplyContext c)
     {
+        if (c.Buffer is { } b && ReferenceEquals(b.MessageApplyContext, c))
+        {
+            b.MessageApplyContext = c._origMessageApplyContext;
+        }
+        c._origMessageApplyContext = null;
         c.Font = null!;
         c.Face = null!;
         c.Buffer = null!;
@@ -494,8 +499,31 @@ internal sealed partial class ApplyContext
         }
     }
 
+    private ApplyContext? _origMessageApplyContext;
+
+    /// <summary><c>buffer_changed</c>: a message callback changed glyphs; refresh the digest and the GDEF glyph classes.</summary>
+    public void BufferChanged()
+    {
+        Buffer.UpdateDigest();
+        if (HasGlyphClasses)
+        {
+            Span<GlyphInfo> info = Buffer.Info.AsSpan(0, Buffer.Len);
+            for (int i = 0; i < info.Length; i++)
+            {
+                uint props = info[i].GlyphProps & (uint)GlyphPropsFlags.Preserve;
+                info[i].GlyphProps = (ushort)(props | Gdef.GetGlyphProps(info[i].Codepoint));
+            }
+        }
+    }
+
     private void Reset(int tableIndex, Font font, Buffer buffer, GsubGpos table)
     {
+        if (buffer.Messaging)
+        {
+            // hb_ot_apply_context_t: route hb_buffer_changed to this context while it runs.
+            _origMessageApplyContext = buffer.MessageApplyContext;
+            buffer.MessageApplyContext = this;
+        }
         TableIndex = tableIndex;
         Font = font;
         Face = font.Face;

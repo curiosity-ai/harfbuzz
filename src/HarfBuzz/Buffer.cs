@@ -125,10 +125,9 @@ public enum SerializeFlags : uint
 /// Text to shape and, after shaping, glyphs and positions (<c>hb_buffer_t</c>). Storage is reused,
 /// so a buffer cleared and refilled does not allocate in steady state. Not thread-safe.
 /// </summary>
-public sealed class Buffer
+public sealed partial class Buffer
 {
     public const uint DefaultReplacementCodepoint = 0xFFFD;
-    private static readonly System.Buffers.SearchValues<char> s_nameDelimiters = System.Buffers.SearchValues.Create("\\]=@+,#|<");
     internal const int ContextLength = 5;
     private const int MaxLenFactor = 512;
     private const int MaxLenMin = 65536;
@@ -137,12 +136,23 @@ public sealed class Buffer
     private const int MaxOpsMin = 524288;
     private const int MaxOpsDefault = 0x3FFFFFFF;
 
-    public BufferFlags Flags { get; set; }
-    public ClusterLevel ClusterLevel { get; set; }
-    public uint ReplacementCodepoint { get; set; } = DefaultReplacementCodepoint;
-    public uint InvisibleGlyph { get; set; }
-    public uint NotFoundGlyph { get; set; }
-    public uint NotFoundVariationSelectorGlyph { get; set; } = uint.MaxValue;
+    private BufferFlags _flags;
+    private ClusterLevel _clusterLevel;
+    private uint _replacement = DefaultReplacementCodepoint;
+    private uint _invisible;
+    private uint _notFound;
+    private uint _notFoundVs = uint.MaxValue;
+    private ContentType _contentType;
+
+    /// <summary>Whether this is <see cref="Empty"/>, which ignores every change.</summary>
+    private readonly bool _immutable;
+
+    public BufferFlags Flags { get => _flags; set { if (!_immutable) { _flags = value; } } }
+    public ClusterLevel ClusterLevel { get => _clusterLevel; set { if (!_immutable) { _clusterLevel = value; } } }
+    public uint ReplacementCodepoint { get => _replacement; set { if (!_immutable) { _replacement = value; } } }
+    public uint InvisibleGlyph { get => _invisible; set { if (!_immutable) { _invisible = value; } } }
+    public uint NotFoundGlyph { get => _notFound; set { if (!_immutable) { _notFound = value; } } }
+    public uint NotFoundVariationSelectorGlyph { get => _notFoundVs; set { if (!_immutable) { _notFoundVs = value; } } }
     internal ScratchFlags ScratchFlags;
     internal int MaxLen = MaxLenDefault;
     internal int MaxOps = MaxOpsDefault;
@@ -153,7 +163,7 @@ public sealed class Buffer
     /// </summary>
     internal bool SyllableAllocated;
 
-    public ContentType ContentType { get; set; }
+    public ContentType ContentType { get => _contentType; set { if (!_immutable) { _contentType = value; } } }
     private SegmentProperties _props;
     internal bool Successful = true;
     internal bool HaveOutput;
@@ -170,7 +180,11 @@ public sealed class Buffer
     internal readonly int[] ContextLen = new int[2];
 
     internal byte Serial;
-    internal uint RandomState = 1;
+    private uint _randomState = 1;
+
+    /// <summary>The state of the random number generator the 'rand' feature uses
+    /// (<c>hb_buffer_get_random_state</c> / <c>hb_buffer_set_random_state</c>).</summary>
+    public uint RandomState { get => _randomState; set { if (!_immutable) { _randomState = value; } } }
     internal SetDigest Digest;
 
     public Buffer()
@@ -179,10 +193,10 @@ public sealed class Buffer
         Reset();
     }
 
-    public Direction Direction { get => _props.Direction; set => _props.Direction = value.IsValid() ? value : Direction.Invalid; }
-    public Script Script { get => _props.Script; set => _props.Script = value; }
-    public Language Language { get => _props.Language; set => _props.Language = value; }
-    public SegmentProperties SegmentProperties { get => _props; set => _props = value; }
+    public Direction Direction { get => _props.Direction; set { if (!_immutable) { _props.Direction = value.IsValid() ? value : Direction.Invalid; } } }
+    public Script Script { get => _props.Script; set { if (!_immutable) { _props.Script = value; } } }
+    public Language Language { get => _props.Language; set { if (!_immutable) { _props.Language = value; } } }
+    public SegmentProperties SegmentProperties { get => _props; set { if (!_immutable) { _props = value; } } }
 
     public int Length => Len;
 
@@ -220,6 +234,10 @@ public sealed class Buffer
 
     public void Reset()
     {
+        if (_immutable)
+        {
+            return;
+        }
         Flags = BufferFlags.Default;
         ClusterLevel = ClusterLevel.MonotoneGraphemes;
         ReplacementCodepoint = DefaultReplacementCodepoint;
@@ -231,6 +249,10 @@ public sealed class Buffer
 
     public void ClearContents()
     {
+        if (_immutable)
+        {
+            return;
+        }
         ContentType = ContentType.Invalid;
         _props = default;
         Successful = true;
@@ -244,7 +266,7 @@ public sealed class Buffer
         Array.Clear(Context[1]);
         ContextLen[0] = ContextLen[1] = 0;
         Serial = 0;
-        RandomState = 1;
+        _randomState = 1;
         ScratchFlags = ScratchFlags.Default;
     }
 
@@ -586,6 +608,10 @@ public sealed class Buffer
     /// <summary>Adds one code point (or glyph) with the given cluster value (<c>hb_buffer_add</c>).</summary>
     public void Add(uint codepoint, uint cluster)
     {
+        if (_immutable)
+        {
+            return;
+        }
         if (!Ensure(Len + 1))
         {
             return;
@@ -615,6 +641,10 @@ public sealed class Buffer
     /// </summary>
     public void AddUtf16(ReadOnlySpan<char> text, int itemOffset = 0, int itemLength = -1)
     {
+        if (_immutable)
+        {
+            return;
+        }
         if (itemLength == -1)
         {
             itemLength = text.Length - itemOffset;
@@ -695,6 +725,10 @@ public sealed class Buffer
 
     private void AddUtf32Core(ReadOnlySpan<uint> text, int itemOffset, int itemLength, bool validate)
     {
+        if (_immutable)
+        {
+            return;
+        }
         if (itemLength == -1)
         {
             itemLength = text.Length - itemOffset;
@@ -735,6 +769,10 @@ public sealed class Buffer
     /// <summary>Sets the pre-context (characters before the buffer's text, nearest first).</summary>
     public void SetPreContext(ReadOnlySpan<uint> nearestFirst)
     {
+        if (_immutable)
+        {
+            return;
+        }
         ContextLen[0] = Math.Min(nearestFirst.Length, ContextLength);
         nearestFirst[..ContextLen[0]].CopyTo(Context[0]);
     }
@@ -742,6 +780,10 @@ public sealed class Buffer
     /// <summary>Sets the post-context (characters after the buffer's text, nearest first).</summary>
     public void SetPostContext(ReadOnlySpan<uint> nearestFirst)
     {
+        if (_immutable)
+        {
+            return;
+        }
         ContextLen[1] = Math.Min(nearestFirst.Length, ContextLength);
         nearestFirst[..ContextLen[1]].CopyTo(Context[1]);
     }
@@ -751,6 +793,10 @@ public sealed class Buffer
     /// <summary>Fills unset direction, script and language from the contents (<c>hb_buffer_guess_segment_properties</c>).</summary>
     public void GuessSegmentProperties()
     {
+        if (_immutable)
+        {
+            return;
+        }
         if (_props.Script == Script.Invalid)
         {
             for (int i = 0; i < Len; i++)
@@ -1434,118 +1480,4 @@ public sealed class Buffer
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int SaturateSub(int a, int b) => (int)Math.Clamp((long)a - b, int.MinValue, int.MaxValue);
-
-    /// <summary>Appends <paramref name="source"/>[start, end) (<c>hb_buffer_append</c>).</summary>
-    public void Append(Buffer source, int start = 0, int end = -1)
-    {
-        if (end < 0 || end > source.Len)
-        {
-            end = source.Len;
-        }
-        if (start > end)
-        {
-            start = end;
-        }
-        if (start == end)
-        {
-            return;
-        }
-        int origLen = Len;
-        if (!Resize(Len + (end - start)))
-        {
-            return;
-        }
-        if (origLen == 0)
-        {
-            ContentType = source.ContentType;
-        }
-        if (!HavePositions && source.HavePositions)
-        {
-            HavePositions = true;
-            Array.Clear(Pos, 0, Len);
-        }
-        Array.Copy(source.Info, start, Info, origLen, end - start);
-        if (HavePositions)
-        {
-            Array.Copy(source.Pos, start, Pos, origLen, end - start);
-        }
-    }
-
-    /// <summary>Serializes glyphs like <c>hb_buffer_serialize_glyphs</c> in text format.</summary>
-    public string SerializeGlyphs(Font? font, SerializeFlags flags)
-    {
-        var sb = new StringBuilder();
-        SerializeGlyphs(sb, font, flags);
-        return sb.ToString();
-    }
-
-    public void SerializeGlyphs(StringBuilder sb, Font? font, SerializeFlags flags)
-    {
-        bool positions = (flags & SerializeFlags.NoPositions) == 0 && HavePositions;
-        int x = 0, y = 0;
-        if (Len == 0)
-        {
-            sb.Append("[]");
-            return;
-        }
-        for (int i = 0; i < Len; i++)
-        {
-            sb.Append(i == 0 ? '[' : '|');
-            ref GlyphInfo info = ref Info[i];
-            if ((flags & SerializeFlags.NoGlyphNames) == 0 && font is not null)
-            {
-                string name = font.GlyphToString(info.Codepoint);
-                if (name.AsSpan().IndexOfAny(s_nameDelimiters) < 0)
-                {
-                    sb.Append(name);
-                }
-                else
-                {
-                    sb.Append("gid").Append(info.Codepoint);
-                }
-            }
-            else
-            {
-                sb.Append(info.Codepoint);
-            }
-            if ((flags & SerializeFlags.NoClusters) == 0)
-            {
-                sb.Append('=').Append(info.Cluster);
-            }
-            if (positions)
-            {
-                ref GlyphPosition pos = ref Pos[i];
-                int dx = SaturateAdd(x, pos.XOffset);
-                int dy = SaturateAdd(y, pos.YOffset);
-                if (dx != 0 || dy != 0)
-                {
-                    sb.Append('@').Append(dx).Append(',').Append(dy);
-                }
-                if ((flags & SerializeFlags.NoAdvances) == 0)
-                {
-                    sb.Append('+').Append(pos.XAdvance);
-                    if (pos.YAdvance != 0)
-                    {
-                        sb.Append(',').Append(pos.YAdvance);
-                    }
-                }
-                else
-                {
-                    x = SaturateAdd(x, pos.XAdvance);
-                    y = SaturateAdd(y, pos.YAdvance);
-                }
-            }
-            if ((flags & SerializeFlags.GlyphFlags) != 0 && (info.Mask & (uint)GlyphFlags.Defined) != 0)
-            {
-                sb.Append('#').Append((info.Mask & (uint)GlyphFlags.Defined).ToString("X", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            if ((flags & SerializeFlags.GlyphExtents) != 0)
-            {
-                GlyphExtents e = default;
-                font?.TryGetGlyphExtents(info.Codepoint, out e);
-                sb.Append('<').Append(e.XBearing).Append(',').Append(e.YBearing).Append(',').Append(e.Width).Append(',').Append(e.Height).Append('>');
-            }
-        }
-        sb.Append(']');
-    }
 }

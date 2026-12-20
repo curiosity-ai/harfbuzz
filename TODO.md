@@ -544,3 +544,753 @@ more) are deflated with `ZLibStream` (zlib-ng), whose bytes differ: such documen
 are compared by their inflated streams, with `/Length` and the xref table left out. `RasterImage.SerializeToPngOrFail`
 writes the same pixels as libpng but not the same PNG bytes. `render` returns a new `byte[]`, so there is
 no `recycle_blob`.
+
+## Public API (hb-api)
+
+The public, non-subset `hb_*` API of HarfBuzz 15.2 (every function declared in `src/*.h` except
+hb-subset*, hb-raster*, hb-vector*, hb-gpu* and the native integrations: ft, glib, icu, coretext,
+directwrite, gdi, uniscribe, graphite2, cairo, wasm, fontations, harfrust, gobject).
+
+Ported, by C++ file:
+- hb-ot-layout.cc / hb-ot-layout-base-table.hh / hb-ot-layout-gsubgpos.hh: `OtLayoutInfo` (glyph classes,
+  attach points, ligature carets, script/language/feature enumeration and selection, required feature,
+  feature lookups with variations, collect features/lookups, lookup collect glyphs, would-substitute,
+  substitute closures (`OT/Layout/Closure.cs`), glyph alternates, optical bounds, size params, feature name
+  ids and characters, font extents, BASE baselines with fallback, JSTF extender glyphs, tag conversion).
+- hb-ot-math.cc / hb-ot-math-table.hh: `OtMath` (+ `OT/Layout/MathTable.cs`, sanitized).
+- hb-ot-name.cc / hb-ot-name-table.hh / hb-ot-name-language-static.hh: `OtName`, `OtNameId`
+  (`OT/NameAccelerator.cs`, `OT/NameLanguage*.cs`).
+- hb-ot-meta.cc: `OtMeta`. hb-style.cc (with STAT): `OtStyle`. hb-ot-var.cc: `OtVar`. hb-ot-metrics.cc:
+  `OtMetricsInfo`. hb-ot-fetch.cc: `OtFetch`. hb-version: `HarfBuzzVersion`. hb-common.cc gaps (feature and
+  variation to string, direction strings, `Language.Matches`, the full `Script` list).
+- hb-buffer.cc / hb-buffer-serialize.cc / hb-buffer-deserialize-*.rl: `Buffer` (immutability, `Diff`,
+  `Append`, `AddUtf8`/`AddLatin1`, `CreateSimilar`, serialize to text/JSON, Ragel deserializers ported table
+  for table, `NotifyChanged`).
+- hb-font.cc: `Font` (variations: named instances, design/normalized coords; serial, `NotifyChanged`,
+  immutability of every setter and up the parent lineage; synthetic getters; batch advances/origins;
+  kerning/extents/contour point for direction; glyph names with HarfBuzz's truncation; `SetFuncsUsing`,
+  `CreateWithoutFuncs`), `FontFuncs` (overridable font functions with HarfBuzz's parent forwarding and
+  empty-font answers).
+- hb-face.cc / hb-face-builder.cc: `Face` (create-or-fail, loaders, face for tables, builder with sorting,
+  table tags, collect unicodes / nominal mapping / variation selectors, DMAP union).
+- hb-shape-plan.cc / hb-ot-shape.cc public part / hb-shape.cc: `HarfBuzz.Shaping.ShapePlan` (create,
+  cached with HarfBuzz's key incl. the morx language selector, execute, collect lookups, feature tags,
+  glyphs closure), `Shaper.ShapeJustify` (with `solve_itp`).
+- hb-set.cc / hb-map.cc: `Set`, `Map`.
+- Draw/paint/GPU helpers (`DrawState.cs`, `PaintHelpers.cs`, `HbFloat.cs`, `GpuDraw`, `GpuPaint`) come from
+  the hb-raster/hb-vector/hb-gpu merges and are listed below as ported.
+
+Upstream tests ported (`tests/HarfBuzz.Tests/Upstream`, 348 test cases, all passing): test-baseline,
+test-base-minmax, test-buffer, test-collect-unicodes, test-common, test-version, test-extents, test-face,
+test-font-scale, test-font (22 of 32: the HB_FONT_FUNCS/FreeType, Fontations, user-data and legacy
+trampoline cases do not apply), test-get-table-tags (not the ct/ft cases), test-glyph-names, test-map,
+test-ot-alternates, test-ot-ligature-carets, test-ot-collect-glyphs, test-ot-extents-cff, test-ot-face,
+test-ot-fetch, test-ot-glyphname, test-ot-layout (not the two beyond-64k cases), test-ot-math, test-ot-meta,
+test-ot-metrics, test-ot-metrics-tt-var, test-ot-name, test-ot-nullable-output, test-ot-tag,
+test-paged-getters (not the deprecated hb_ot_var_get_axes), test-set, test-shape-justify,
+test-shape-plan, test-shape (not the HarfRust case), test-style, test-unicode (properties, script round
+trip, normalization; not the unicode-funcs object cases), test-var-coords, test-be-glyph-advance and the
+maxp case of test-be-num-glyphs. Native differential tests against 15.2 (`tests/HarfBuzz.NativeTests`,
+skipped unless `HB_ORACLE_LIB` is 15.2): layout API (`LayoutApiDifferentialTests`), face API on 904 faces
+(name, MATH, meta, var, style, glyph names, classes, carets, metrics, baselines; 0 mismatches), buffer
+serialize/deserialize (~3000 inputs; 0 mismatches).
+
+Left:
+- [ ] Beyond-64k (HB_NO_BEYOND_64K off in 15.2): extended TTC headers, MAXP/GLYF/LOCA, and the 24-bit
+      layout formats (sanitized but not applied). Blocks the rest of test-be-num-glyphs and two test-ot-layout
+      cases; one known layout-API differential mismatch (context format 6 beyond 64k).
+- [ ] `IPaintFuncs` has no push_clip_path_start/end, push_group_for or fill_glyph callbacks of its own
+      (fill_glyph arrives decomposed, push_group_for as push_group); adding them is an interface change for
+      the color owners.
+- [ ] `FontFuncs` and `Face.CreateForTables`: `SetFuncs(null)` means the OpenType functions (HarfBuzz:
+      empty funcs); a face for tables compiles the tables HarfBuzz reads up front and asks the callback
+      lazily only through `ReferenceTable`.
+
+### hb_* coverage
+Totals: 445 ported, 106 n/a, 0 missing (of 551).
+
+#### hb-aat-layout.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_aat_layout_get_feature_types` | `AatLayoutInfo.GetFeatureTypes` | ported |
+| `hb_aat_layout_feature_type_get_name_id` | `AatLayoutInfo.FeatureTypeGetNameId` | ported |
+| `hb_aat_layout_feature_type_get_selector_infos` | `AatLayoutInfo.FeatureTypeGetSelectorInfos` | ported |
+| `hb_aat_layout_has_substitution` | `AatLayoutInfo.HasSubstitution` | ported |
+| `hb_aat_layout_has_positioning` | `AatLayoutInfo.HasPositioning` | ported |
+| `hb_aat_layout_has_tracking` | `AatLayoutInfo.HasTracking` | ported |
+
+#### hb-blob.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_blob_create` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+| `hb_blob_create_or_fail` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+| `hb_blob_create_from_file` | `File.ReadAllBytes / Face.FromFile, Face.TryCreateFromFile` | n/a |
+| `hb_blob_create_from_file_or_fail` | `File.ReadAllBytes / Face.FromFile, Face.TryCreateFromFile` | n/a |
+| `hb_blob_create_sub_blob` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+| `hb_blob_copy_writable_or_fail` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+| `hb_blob_get_empty` | `ReadOnlyMemory<byte>.Empty` | n/a: blobs are ReadOnlyMemory<byte> |
+| `hb_blob_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_blob_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_blob_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_blob_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_blob_make_immutable` | `ReadOnlyMemory<byte>` | n/a: read-only by type |
+| `hb_blob_is_immutable` | `ReadOnlyMemory<byte>` | n/a: read-only by type |
+| `hb_blob_get_length` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+| `hb_blob_get_data` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+| `hb_blob_get_data_writable` | `ReadOnlyMemory<byte> / Memory<byte>` | n/a: blobs are ReadOnlyMemory<byte> (slicing, Length, Span) |
+
+#### hb-buffer.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_glyph_info_get_glyph_flags` | `GlyphInfo.Flags` | ported |
+| `hb_segment_properties_equal` | `SegmentProperties (record struct equality / GetHashCode)` | ported |
+| `hb_segment_properties_hash` | `SegmentProperties (record struct equality / GetHashCode)` | ported |
+| `hb_segment_properties_overlay` | `SegmentPropertiesExtensions.Overlay` | ported |
+| `hb_buffer_create` | `new Buffer()` | ported |
+| `hb_buffer_create_similar` | `Buffer.CreateSimilar` | ported |
+| `hb_buffer_reset` | `Buffer.Reset` | ported |
+| `hb_buffer_get_empty` | `Buffer.Empty` | ported |
+| `hb_buffer_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_buffer_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_buffer_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_buffer_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_buffer_set_content_type` | `Buffer.ContentType` | ported |
+| `hb_buffer_get_content_type` | `Buffer.ContentType` | ported |
+| `hb_buffer_set_unicode_funcs` |  | n/a: Unicode functions are the static UnicodeFuncs |
+| `hb_buffer_get_unicode_funcs` |  | n/a: Unicode functions are the static UnicodeFuncs |
+| `hb_buffer_set_direction` | `Buffer.Direction` | ported |
+| `hb_buffer_get_direction` | `Buffer.Direction` | ported |
+| `hb_buffer_set_script` | `Buffer.Script` | ported |
+| `hb_buffer_get_script` | `Buffer.Script` | ported |
+| `hb_buffer_set_language` | `Buffer.Language` | ported |
+| `hb_buffer_get_language` | `Buffer.Language` | ported |
+| `hb_buffer_set_segment_properties` | `Buffer.SegmentProperties` | ported |
+| `hb_buffer_get_segment_properties` | `Buffer.SegmentProperties` | ported |
+| `hb_buffer_guess_segment_properties` | `Buffer.GuessSegmentProperties` | ported |
+| `hb_buffer_set_flags` | `Buffer.Flags` | ported |
+| `hb_buffer_get_flags` | `Buffer.Flags` | ported |
+| `hb_buffer_set_cluster_level` | `Buffer.ClusterLevel` | ported |
+| `hb_buffer_get_cluster_level` | `Buffer.ClusterLevel` | ported |
+| `hb_buffer_set_replacement_codepoint` | `Buffer.ReplacementCodepoint` | ported |
+| `hb_buffer_get_replacement_codepoint` | `Buffer.ReplacementCodepoint` | ported |
+| `hb_buffer_set_invisible_glyph` | `Buffer.InvisibleGlyph` | ported |
+| `hb_buffer_get_invisible_glyph` | `Buffer.InvisibleGlyph` | ported |
+| `hb_buffer_set_not_found_glyph` | `Buffer.NotFoundGlyph` | ported |
+| `hb_buffer_get_not_found_glyph` | `Buffer.NotFoundGlyph` | ported |
+| `hb_buffer_set_not_found_variation_selector_glyph` | `Buffer.NotFoundVariationSelectorGlyph` | ported |
+| `hb_buffer_get_not_found_variation_selector_glyph` | `Buffer.NotFoundVariationSelectorGlyph` | ported |
+| `hb_buffer_set_random_state` | `Buffer.RandomState` | ported |
+| `hb_buffer_get_random_state` | `Buffer.RandomState` | ported |
+| `hb_buffer_clear_contents` | `Buffer.ClearContents` | ported |
+| `hb_buffer_pre_allocate` | `Buffer.PreAllocate` | ported |
+| `hb_buffer_allocation_successful` | `Buffer.Ok` | ported |
+| `hb_buffer_reverse` | `Buffer.Reverse()` | ported |
+| `hb_buffer_reverse_range` | `Buffer.Reverse(start, end)` | ported |
+| `hb_buffer_reverse_clusters` | `Buffer.ReverseClusters` | ported |
+| `hb_buffer_add` | `Buffer.Add` | ported |
+| `hb_buffer_add_utf8` | `Buffer.AddUtf8` | ported |
+| `hb_buffer_add_utf16` | `Buffer.AddUtf16` | ported |
+| `hb_buffer_add_utf32` | `Buffer.AddUtf32` | ported |
+| `hb_buffer_add_latin1` | `Buffer.AddLatin1` | ported |
+| `hb_buffer_add_codepoints` | `Buffer.AddCodepoints` | ported |
+| `hb_buffer_append` | `Buffer.Append` | ported |
+| `hb_buffer_set_length` | `Buffer.SetLength` | ported |
+| `hb_buffer_get_length` | `Buffer.Length` | ported |
+| `hb_buffer_get_glyph_infos` | `Buffer.GlyphInfos` | ported |
+| `hb_buffer_get_glyph_positions` | `Buffer.GlyphPositions` | ported |
+| `hb_buffer_has_positions` | `Buffer.HasPositions` | ported |
+| `hb_buffer_normalize_glyphs` | `Buffer.NormalizeGlyphs` | ported |
+| `hb_buffer_serialize_format_from_string` | `Buffer.ParseSerializeFormat` | ported |
+| `hb_buffer_serialize_format_to_string` | `Buffer.SerializeFormatToString` | ported |
+| `hb_buffer_serialize_list_formats` | `Buffer.SerializeFormats` | ported |
+| `hb_buffer_serialize_glyphs` | `Buffer.SerializeGlyphs` | ported |
+| `hb_buffer_serialize_unicode` | `Buffer.SerializeUnicode` | ported |
+| `hb_buffer_serialize` | `Buffer.Serialize` | ported |
+| `hb_buffer_deserialize_glyphs` | `Buffer.DeserializeGlyphs` | ported |
+| `hb_buffer_deserialize_unicode` | `Buffer.DeserializeUnicode` | ported |
+| `hb_buffer_deserialize_glyphs2` | `Buffer.DeserializeGlyphs (out consumed)` | ported |
+| `hb_buffer_deserialize_unicode2` | `Buffer.DeserializeUnicode (out consumed)` | ported |
+| `hb_buffer_diff` | `Buffer.Diff` | ported |
+| `hb_buffer_set_message_func` | `Buffer.MessageFunc` | ported |
+| `hb_buffer_changed` | `Buffer.NotifyChanged` | ported |
+
+#### hb-common.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_tag_from_string` | `Tag.FromString` | ported |
+| `hb_tag_to_string` | `Tag.ToString` | ported |
+| `hb_direction_from_string` | `DirectionExtensions.Parse` | ported |
+| `hb_direction_to_string` | `DirectionExtensions.ToHbString` | ported |
+| `hb_language_from_string` | `Language.FromString` | ported |
+| `hb_language_to_string` | `Language.ToString` | ported |
+| `hb_language_get_default` | `Language.Default` | ported |
+| `hb_language_matches` | `Language.Matches` | ported |
+| `hb_script_from_iso15924_tag` | `Script.FromIso15924Tag` | ported |
+| `hb_script_from_string` | `Script.Parse` | ported |
+| `hb_script_to_iso15924_tag` | `Script.Tag` | ported |
+| `hb_script_get_horizontal_direction` | `Script.HorizontalDirection` | ported |
+| `hb_feature_from_string` | `Feature.TryParse` | ported |
+| `hb_feature_to_string` | `Feature.ToString` | ported |
+| `hb_variation_from_string` | `Variation.TryParse` | ported |
+| `hb_variation_to_string` | `Variation.ToString` | ported |
+| `hb_color_get_alpha` | `Color.Alpha` | ported |
+| `hb_color_get_red` | `Color.Red` | ported |
+| `hb_color_get_green` | `Color.Green` | ported |
+| `hb_color_get_blue` | `Color.Blue` | ported |
+| `hb_malloc` |  | n/a: managed memory |
+| `hb_calloc` |  | n/a: managed memory |
+| `hb_realloc` |  | n/a: managed memory |
+| `hb_free` |  | n/a: managed memory |
+
+#### hb-deprecated.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_font_funcs_set_glyph_func` | `FontFuncs.GetNominalGlyph / GetVariationGlyph` | n/a: deprecated; override the FontFuncs methods |
+| `hb_unicode_funcs_set_eastasian_width_func` |  | n/a: deprecated, unused by HarfBuzz |
+| `hb_unicode_eastasian_width` |  | n/a: deprecated, unused by HarfBuzz |
+| `hb_unicode_funcs_set_decompose_compatibility_func` |  | n/a: deprecated, unused by HarfBuzz |
+| `hb_unicode_decompose_compatibility` |  | n/a: deprecated, unused by HarfBuzz |
+| `hb_font_funcs_set_glyph_v_kerning_func` |  | n/a: deprecated; vertical kerning is always 0 (Font.GetGlyphKerningForDirection) |
+| `hb_font_get_glyph_v_kerning` |  | n/a: deprecated; vertical kerning is always 0 (Font.GetGlyphKerningForDirection) |
+| `hb_font_funcs_set_glyph_shape_func` | `FontFuncs.DrawGlyph / Font.DrawGlyph` | n/a: deprecated aliases of draw_glyph |
+| `hb_font_funcs_set_draw_glyph_func` | `FontFuncs.DrawGlyph / Font.DrawGlyph` | n/a: deprecated aliases of draw_glyph |
+| `hb_font_funcs_set_paint_glyph_func` | `FontFuncs.PaintGlyph` | n/a: deprecated alias of paint_glyph_or_fail |
+| `hb_font_get_glyph_shape` | `FontFuncs.DrawGlyph / Font.DrawGlyph` | n/a: deprecated aliases of draw_glyph |
+| `hb_font_set_face` |  | n/a: deprecated no-op; Font.Face is read-only |
+
+#### hb-draw.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_draw_funcs_set_move_to_func` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_set_line_to_func` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_set_quadratic_to_func` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_set_cubic_to_func` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_set_close_path_func` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_set_set_budget_func` | `GpuDraw / DrawSession budgets (hb-gpu merge)` | ported |
+| `hb_draw_funcs_set_get_budget_func` | `GpuDraw / DrawSession budgets (hb-gpu merge)` | ported |
+| `hb_draw_funcs_set_get_budget_remaining_func` | `GpuDraw / DrawSession budgets (hb-gpu merge)` | ported |
+| `hb_draw_funcs_create` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_get_empty` | `IGlyphOutlineSink (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_draw_funcs_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_draw_funcs_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_draw_funcs_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_draw_funcs_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_draw_funcs_make_immutable` |  | n/a: interface implementations have no mutable state of HarfBuzz's |
+| `hb_draw_funcs_is_immutable` |  | n/a: interface implementations have no mutable state of HarfBuzz's |
+| `hb_draw_set_budget` | `GpuDraw.SetBudget / Budget / BudgetRemaining (hb-gpu merge)` | ported |
+| `hb_draw_get_budget` | `GpuDraw.SetBudget / Budget / BudgetRemaining (hb-gpu merge)` | ported |
+| `hb_draw_get_budget_remaining` | `GpuDraw.SetBudget / Budget / BudgetRemaining (hb-gpu merge)` | ported |
+| `hb_draw_move_to` | `DrawSession / DrawStateMachine (DrawState.cs, hb-raster merge)` | ported |
+| `hb_draw_line_to` | `DrawSession / DrawStateMachine (DrawState.cs, hb-raster merge)` | ported |
+| `hb_draw_quadratic_to` | `DrawSession / DrawStateMachine (DrawState.cs, hb-raster merge)` | ported |
+| `hb_draw_cubic_to` | `DrawSession / DrawStateMachine (DrawState.cs, hb-raster merge)` | ported |
+| `hb_draw_close_path` | `DrawSession / DrawStateMachine (DrawState.cs, hb-raster merge)` | ported |
+| `hb_draw_line` | `DrawShapes.Line / Rectangle / Circle (hb-raster merge)` | ported |
+| `hb_draw_rectangle` | `DrawShapes.Line / Rectangle / Circle (hb-raster merge)` | ported |
+| `hb_draw_circle` | `DrawShapes.Line / Rectangle / Circle (hb-raster merge)` | ported |
+
+#### hb-face.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_face_count` | `Face.Count` | ported |
+| `hb_face_create` | `new Face(data, index)` | ported |
+| `hb_face_create_or_fail` | `Face.TryCreate` | ported |
+| `hb_face_create_or_fail_using` | `Face.TryCreate(data, index, loader)` | ported |
+| `hb_face_create_from_file_or_fail` | `Face.TryCreateFromFile(path, index, null)` | ported |
+| `hb_face_create_from_file_or_fail_using` | `Face.TryCreateFromFile(path, index, loader)` | ported |
+| `hb_face_list_loaders` | `Face.Loaders` | ported |
+| `hb_face_create_for_tables` | `Face.CreateForTables` | ported |
+| `hb_face_get_empty` | `new Face(ReadOnlyMemory<byte>.Empty)` | ported |
+| `hb_face_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_face_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_face_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_face_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_face_make_immutable` | `Face.MakeImmutable` | ported |
+| `hb_face_is_immutable` | `Face.IsImmutable` | ported |
+| `hb_face_reference_table` | `Face.ReferenceTable` | ported |
+| `hb_face_reference_blob` | `Face.ReferenceBlob / Face.Data` | ported |
+| `hb_face_set_index` | `Face.SetIndex` | ported |
+| `hb_face_get_index` | `Face.Index` | ported |
+| `hb_face_set_upem` | `Face.SetUpem` | ported |
+| `hb_face_get_upem` | `Face.Upem` | ported |
+| `hb_face_set_glyph_count` | `Face.SetGlyphCount` | ported |
+| `hb_face_get_glyph_count` | `Face.GlyphCount` | ported |
+| `hb_face_set_get_table_tags_func` | `Face.CreateForTables(referenceTable, tableTags)` | ported: tags given up front |
+| `hb_face_get_table_tags` | `Face.GetTableTags` | ported |
+| `hb_face_collect_unicodes` | `Face.CollectUnicodes` | ported |
+| `hb_face_collect_nominal_glyph_mapping` | `Face.CollectNominalGlyphMapping` | ported |
+| `hb_face_collect_variation_selectors` | `Face.CollectVariationSelectors` | ported |
+| `hb_face_collect_variation_unicodes` | `Face.CollectVariationUnicodes` | ported |
+| `hb_face_builder_create` | `Face.CreateBuilder` | ported |
+| `hb_face_builder_add_table` | `Face.BuilderAddTable` | ported |
+| `hb_face_builder_sort_tables` | `Face.BuilderSortTables` | ported |
+
+#### hb-font.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_font_funcs_create` | `new FontFuncs() / subclass of FontFuncs` | ported: unset methods forward to the parent or answer like the empty font |
+| `hb_font_funcs_get_empty` | `new FontFuncs() / subclass of FontFuncs` | ported: unset methods forward to the parent or answer like the empty font |
+| `hb_font_funcs_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_font_funcs_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_font_funcs_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_font_funcs_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_font_funcs_make_immutable` |  | n/a: a FontFuncs subclass has no HarfBuzz-owned state to freeze |
+| `hb_font_funcs_is_immutable` |  | n/a: a FontFuncs subclass has no HarfBuzz-owned state to freeze |
+| `hb_font_funcs_set_font_h_extents_func` | `override FontFuncs.GetFontHExtents` | ported |
+| `hb_font_funcs_set_font_v_extents_func` | `override FontFuncs.GetFontVExtents` | ported |
+| `hb_font_funcs_set_nominal_glyph_func` | `override FontFuncs.GetNominalGlyph` | ported |
+| `hb_font_funcs_set_nominal_glyphs_func` | `override FontFuncs.GetNominalGlyphs` | ported |
+| `hb_font_funcs_set_variation_glyph_func` | `override FontFuncs.GetVariationGlyph` | ported |
+| `hb_font_funcs_set_glyph_h_advance_func` | `override FontFuncs.GetGlyphHAdvance` | ported |
+| `hb_font_funcs_set_glyph_v_advance_func` | `override FontFuncs.GetGlyphVAdvance` | ported |
+| `hb_font_funcs_set_glyph_h_advances_func` | `override FontFuncs.GetGlyphHAdvances` | ported |
+| `hb_font_funcs_set_glyph_v_advances_func` | `override FontFuncs.GetGlyphVAdvances` | ported |
+| `hb_font_funcs_set_glyph_h_origin_func` | `override FontFuncs.GetGlyphHOrigin` | ported |
+| `hb_font_funcs_set_glyph_v_origin_func` | `override FontFuncs.GetGlyphVOrigin` | ported |
+| `hb_font_funcs_set_glyph_h_origins_func` | `override FontFuncs.GetGlyphHOrigin / GetGlyphVOrigin` | ported: the batch getters loop over the single ones |
+| `hb_font_funcs_set_glyph_v_origins_func` | `override FontFuncs.GetGlyphHOrigin / GetGlyphVOrigin` | ported: the batch getters loop over the single ones |
+| `hb_font_funcs_set_glyph_h_kerning_func` | `override FontFuncs.GetGlyphHKerning` | ported |
+| `hb_font_funcs_set_glyph_extents_func` | `override FontFuncs.GetGlyphExtents` | ported |
+| `hb_font_funcs_set_glyph_contour_point_func` | `override FontFuncs.GetGlyphContourPoint` | ported |
+| `hb_font_funcs_set_glyph_name_func` | `override FontFuncs.GetGlyphName` | ported |
+| `hb_font_funcs_set_glyph_from_name_func` | `override FontFuncs.GetGlyphFromName` | ported |
+| `hb_font_funcs_set_draw_glyph_or_fail_func` | `override FontFuncs.DrawGlyph` | ported |
+| `hb_font_funcs_set_paint_glyph_or_fail_func` | `override FontFuncs.PaintGlyph` | ported |
+| `hb_font_get_h_extents` | `Font.TryGetHExtents` | ported |
+| `hb_font_get_v_extents` | `Font.TryGetVExtents` | ported |
+| `hb_font_get_nominal_glyph` | `Font.TryGetNominalGlyph` | ported |
+| `hb_font_get_variation_glyph` | `Font.TryGetVariationGlyph` | ported |
+| `hb_font_get_nominal_glyphs` | `Font.GetNominalGlyphs` | ported |
+| `hb_font_get_glyph_h_advance` | `Font.GetGlyphHAdvance` | ported |
+| `hb_font_get_glyph_v_advance` | `Font.GetGlyphVAdvance` | ported |
+| `hb_font_get_glyph_h_advances` | `Font.GetGlyphHAdvances` | ported |
+| `hb_font_get_glyph_v_advances` | `Font.GetGlyphVAdvances` | ported |
+| `hb_font_get_glyph_h_origin` | `Font.TryGetGlyphHOrigin` | ported |
+| `hb_font_get_glyph_v_origin` | `Font.TryGetGlyphVOrigin` | ported |
+| `hb_font_get_glyph_h_origins` | `Font.TryGetGlyphHOrigins` | ported |
+| `hb_font_get_glyph_v_origins` | `Font.TryGetGlyphVOrigins` | ported |
+| `hb_font_get_glyph_h_kerning` | `Font.GetGlyphHKerning` | ported |
+| `hb_font_get_glyph_extents` | `Font.TryGetGlyphExtents` | ported |
+| `hb_font_get_glyph_contour_point` | `Font.TryGetGlyphContourPoint` | ported |
+| `hb_font_get_glyph_name` | `Font.TryGetGlyphName` | ported |
+| `hb_font_get_glyph_from_name` | `Font.TryGetGlyphFromName` | ported |
+| `hb_font_draw_glyph_or_fail` | `Font.DrawGlyph` | ported |
+| `hb_font_paint_glyph_or_fail` | `Font.TryPaintGlyph` | ported |
+| `hb_font_get_glyph` | `Font.TryGetGlyph` | ported |
+| `hb_font_get_extents_for_direction` | `Font.GetExtentsForDirection` | ported |
+| `hb_font_get_glyph_advance_for_direction` | `Font.GetGlyphAdvanceForDirection` | ported |
+| `hb_font_get_glyph_advances_for_direction` | `Font.GetGlyphAdvancesForDirection` | ported |
+| `hb_font_get_glyph_origin_for_direction` | `Font.GetGlyphOriginForDirection` | ported |
+| `hb_font_add_glyph_origin_for_direction` | `Font.AddGlyphOriginForDirection` | ported |
+| `hb_font_subtract_glyph_origin_for_direction` | `Font.SubtractGlyphOriginForDirection` | ported |
+| `hb_font_get_glyph_kerning_for_direction` | `Font.GetGlyphKerningForDirection` | ported |
+| `hb_font_get_glyph_extents_for_origin` | `Font.TryGetGlyphExtentsForOrigin` | ported |
+| `hb_font_get_glyph_contour_point_for_origin` | `Font.TryGetGlyphContourPointForOrigin` | ported |
+| `hb_font_glyph_to_string` | `Font.GlyphToString` | ported |
+| `hb_font_glyph_from_string` | `Font.TryGlyphFromString` | ported |
+| `hb_font_draw_glyph` | `Font.DrawGlyph` | ported |
+| `hb_font_paint_glyph` | `Font.PaintGlyph` | ported |
+| `hb_font_create` | `new Font(face)` | ported |
+| `hb_font_create_without_funcs_or_fail` | `Font.CreateWithoutFuncs` | ported |
+| `hb_font_create_sub_font` | `Font.CreateSubFont` | ported |
+| `hb_font_get_empty` | `new Font(new Face(ReadOnlyMemory<byte>.Empty))` | ported: no shared singleton |
+| `hb_font_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_font_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_font_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_font_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_font_make_immutable` | `Font.MakeImmutable` | ported |
+| `hb_font_is_immutable` | `Font.IsImmutable` | ported |
+| `hb_font_get_serial` | `Font.Serial` | ported |
+| `hb_font_changed` | `Font.NotifyChanged` | ported |
+| `hb_font_set_parent` | `Font.SetParent` | ported |
+| `hb_font_get_parent` | `Font.Parent (null for the empty font)` | ported |
+| `hb_font_get_face` | `Font.Face` | ported |
+| `hb_font_set_funcs` | `Font.SetFuncs (null: OpenType funcs)` | ported |
+| `hb_font_set_funcs_data` |  | n/a: font data lives in the FontFuncs subclass |
+| `hb_font_set_funcs_using` | `Font.SetFuncsUsing` | ported |
+| `hb_font_list_funcs` | `Font.FuncsList` | ported |
+| `hb_font_set_scale` | `Font.SetScale / Font.Scale` | ported |
+| `hb_font_get_scale` | `Font.SetScale / Font.Scale` | ported |
+| `hb_font_set_ppem` | `Font.SetPpem` | ported |
+| `hb_font_get_ppem` | `Font.XPpem, YPpem` | ported |
+| `hb_font_set_ptem` | `Font.Ptem` | ported |
+| `hb_font_get_ptem` | `Font.Ptem` | ported |
+| `hb_font_is_synthetic` | `Font.IsSynthetic` | ported |
+| `hb_font_set_synthetic_bold` | `Font.SetSyntheticBold` | ported |
+| `hb_font_get_synthetic_bold` | `Font.SyntheticBold` | ported |
+| `hb_font_set_synthetic_slant` | `Font.SetSyntheticSlant` | ported |
+| `hb_font_get_synthetic_slant` | `Font.SyntheticSlant` | ported |
+| `hb_font_set_variations` | `Font.SetVariations` | ported |
+| `hb_font_set_variation` | `Font.SetVariation` | ported |
+| `hb_font_set_var_coords_design` | `Font.SetVariationCoordsDesign` | ported |
+| `hb_font_get_var_coords_design` | `Font.VarCoordsDesign` | ported |
+| `hb_font_set_var_coords_normalized` | `Font.SetVariationCoordsNormalized` | ported |
+| `hb_font_get_var_coords_normalized` | `Font.VarCoordsNormalized` | ported |
+| `hb_font_set_var_named_instance` | `Font.SetVariationNamedInstance` | ported |
+| `hb_font_get_var_named_instance` | `Font.VarNamedInstance` | ported |
+
+#### hb-map.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_map_create` | `new Map()` | ported |
+| `hb_map_get_empty` | `new Map()` | ported |
+| `hb_map_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_map_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_map_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_map_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_map_allocation_successful` | `Map (always true)` | n/a: managed allocation throws instead |
+| `hb_map_copy` | `Map.Copy` | ported |
+| `hb_map_clear` | `Map.Clear` | ported |
+| `hb_map_is_empty` | `Map.IsEmpty` | ported |
+| `hb_map_get_population` | `Map.Population` | ported |
+| `hb_map_is_equal` | `Map.IsEqual` | ported |
+| `hb_map_hash` | `Map.Hash` | ported |
+| `hb_map_set` | `Map.Set` | ported |
+| `hb_map_get` | `Map.Get` | ported |
+| `hb_map_del` | `Map.Remove` | ported |
+| `hb_map_has` | `Map.Has` | ported |
+| `hb_map_update` | `Map.Update` | ported |
+| `hb_map_next` | `Map.Next` | ported |
+| `hb_map_keys` | `Map.Keys` | ported |
+| `hb_map_values` | `Map.Values` | ported |
+
+#### hb-ot-color.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_color_has_palettes` | `OtColor.HasPalettes` | ported |
+| `hb_ot_color_palette_get_count` | `OtColor.PaletteCount` | ported |
+| `hb_ot_color_palette_get_name_id` | `OtColor.PaletteNameId` | ported |
+| `hb_ot_color_palette_color_get_name_id` | `OtColor.PaletteColorNameId` | ported |
+| `hb_ot_color_palette_get_flags` | `OtColor.PaletteFlags` | ported |
+| `hb_ot_color_palette_get_colors` | `OtColor.GetPaletteColors` | ported |
+| `hb_ot_color_has_layers` | `OtColor.HasLayers` | ported |
+| `hb_ot_color_glyph_get_layers` | `OtColor.GetGlyphLayers` | ported |
+| `hb_ot_color_has_paint` | `OtColor.HasPaint` | ported |
+| `hb_ot_color_glyph_has_paint` | `OtColor.GlyphHasPaint` | ported |
+| `hb_ot_color_has_svg` | `OtColor.HasSvg` | ported |
+| `hb_ot_color_get_svg_document_count` | `OtColor.GetSvgDocumentCount` | ported |
+| `hb_ot_color_glyph_get_svg_document_index` | `OtColor.TryGetGlyphSvgDocumentIndex` | ported |
+| `hb_ot_color_get_svg_document_glyph_range` | `OtColor.TryGetSvgDocumentGlyphRange` | ported |
+| `hb_ot_color_glyph_reference_svg` | `OtColor.GlyphReferenceSvg` | ported |
+| `hb_ot_color_has_png` | `OtColor.HasPng` | ported |
+| `hb_ot_color_glyph_reference_png` | `OtColor.GlyphReferencePng` | ported |
+
+#### hb-ot-deprecated.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_layout_table_choose_script` | `OtLayoutInfo.TableSelectScript` | n/a: deprecated |
+| `hb_ot_layout_script_find_language` | `OtLayoutInfo.ScriptSelectLanguage` | n/a: deprecated |
+| `hb_ot_tags_from_script` | `OtLayoutInfo.TagsFromScriptAndLanguage` | n/a: deprecated |
+| `hb_ot_tag_from_language` | `OtLayoutInfo.TagsFromScriptAndLanguage` | n/a: deprecated |
+| `hb_ot_var_get_axes` | `OtVar.GetAxisInfos / TryFindAxisInfo` | n/a: deprecated |
+| `hb_ot_var_find_axis` | `OtVar.GetAxisInfos / TryFindAxisInfo` | n/a: deprecated |
+
+#### hb-ot-fetch.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_fetch_bits` | `OtFetch.GetBits` | ported |
+| `hb_ot_fetch_number` | `OtFetch.GetNumber` | ported |
+
+#### hb-ot-font.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_font_set_funcs` | `Font.SetOpenTypeFuncs` | ported |
+
+#### hb-ot-layout.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_tags_from_script_and_language` | `OtLayoutInfo.TagsFromScriptAndLanguage` | ported |
+| `hb_ot_tag_to_script` | `OtLayoutInfo.TagToScript` | ported |
+| `hb_ot_tag_to_language` | `OtLayoutInfo.TagToLanguage` | ported |
+| `hb_ot_tags_to_script_and_language` | `OtLayoutInfo.TagsToScriptAndLanguage` | ported |
+| `hb_ot_layout_has_glyph_classes` | `OtLayoutInfo.HasGlyphClasses` | ported |
+| `hb_ot_layout_get_glyph_class` | `OtLayoutInfo.GetGlyphClass` | ported |
+| `hb_ot_layout_get_glyphs_in_class` | `OtLayoutInfo.GetGlyphsInClass` | ported |
+| `hb_ot_layout_get_attach_points` | `OtLayoutInfo.GetAttachPoints` | ported |
+| `hb_ot_layout_get_ligature_carets` | `OtLayoutInfo.GetLigatureCarets` | ported |
+| `hb_ot_layout_table_get_script_tags` | `OtLayoutInfo.GetScriptTags` | ported |
+| `hb_ot_layout_table_find_script` | `OtLayoutInfo.TableFindScript` | ported |
+| `hb_ot_layout_table_select_script` | `OtLayoutInfo.TableSelectScript` | ported |
+| `hb_ot_layout_table_get_feature_tags` | `OtLayoutInfo.GetFeatureTags` | ported |
+| `hb_ot_layout_script_get_language_tags` | `OtLayoutInfo.GetLanguageTags` | ported |
+| `hb_ot_layout_script_select_language` | `OtLayoutInfo.ScriptSelectLanguage` | ported |
+| `hb_ot_layout_script_select_language2` | `OtLayoutInfo.ScriptSelectLanguage` | ported |
+| `hb_ot_layout_language_get_required_feature_index` | `OtLayoutInfo.TryGetRequiredFeature` | ported |
+| `hb_ot_layout_language_get_required_feature` | `OtLayoutInfo.TryGetRequiredFeature` | ported |
+| `hb_ot_layout_language_get_feature_indexes` | `OtLayoutInfo.GetFeatureIndexes` | ported |
+| `hb_ot_layout_language_get_feature_tags` | `OtLayoutInfo.GetFeatureTags` | ported |
+| `hb_ot_layout_language_find_feature` | `OtLayoutInfo.LanguageFindFeature` | ported |
+| `hb_ot_layout_feature_get_lookups` | `OtLayoutInfo.GetFeatureLookups` | ported |
+| `hb_ot_layout_table_get_lookup_count` | `OtLayoutInfo.GetLookupCount` | ported |
+| `hb_ot_layout_collect_features` | `OtLayoutInfo.CollectFeatures` | ported |
+| `hb_ot_layout_collect_features_map` | `OtLayoutInfo.CollectFeaturesMap` | ported |
+| `hb_ot_layout_collect_lookups` | `OtLayoutInfo.CollectLookups` | ported |
+| `hb_ot_layout_lookup_collect_glyphs` | `OtLayoutInfo.LookupCollectGlyphs` | ported |
+| `hb_ot_layout_table_find_feature_variations` | `OtLayoutInfo.TableFindFeatureVariations` | ported |
+| `hb_ot_layout_feature_with_variations_get_lookups` | `OtLayoutInfo.GetFeatureWithVariationsLookups` | ported |
+| `hb_ot_layout_has_substitution` | `OtLayoutInfo.HasSubstitution` | ported |
+| `hb_ot_layout_lookup_get_glyph_alternates` | `OtLayoutInfo.GetGlyphAlternates` | ported |
+| `hb_ot_layout_lookup_collect_glyph_alternates` | `OtLayoutInfo.CollectGlyphAlternates` | ported |
+| `hb_ot_layout_lookup_would_substitute` | `OtLayoutInfo.LookupWouldSubstitute` | ported |
+| `hb_ot_layout_lookup_substitute_closure` | `OtLayoutInfo.LookupSubstituteClosure` | ported |
+| `hb_ot_layout_lookups_substitute_closure` | `OtLayoutInfo.LookupsSubstituteClosure` | ported |
+| `hb_ot_layout_has_positioning` | `OtLayoutInfo.HasPositioning` | ported |
+| `hb_ot_layout_get_size_params` | `OtLayoutInfo.TryGetSizeParams` | ported |
+| `hb_ot_layout_lookup_get_optical_bound` | `OtLayoutInfo.GetOpticalBound` | ported |
+| `hb_ot_layout_feature_get_name_ids` | `OtLayoutInfo.TryGetFeatureNameIds` | ported |
+| `hb_ot_layout_feature_get_characters` | `OtLayoutInfo.GetFeatureCharacters` | ported |
+| `hb_ot_layout_get_font_extents` | `OtLayoutInfo.GetFontExtents` | ported |
+| `hb_ot_layout_get_font_extents2` | `OtLayoutInfo.GetFontExtents` | ported |
+| `hb_ot_layout_get_horizontal_baseline_tag_for_script` | `OtLayoutInfo.GetHorizontalBaselineTagForScript` | ported |
+| `hb_ot_layout_get_baseline` | `OtLayoutInfo.TryGetBaseline` | ported |
+| `hb_ot_layout_get_baseline2` | `OtLayoutInfo.TryGetBaseline` | ported |
+| `hb_ot_layout_get_baseline_with_fallback` | `OtLayoutInfo.GetBaselineWithFallback` | ported |
+| `hb_ot_layout_get_baseline_with_fallback2` | `OtLayoutInfo.GetBaselineWithFallback` | ported |
+| `hb_ot_layout_get_extender_glyphs` | `OtLayoutInfo.GetExtenderGlyphs` | ported |
+
+#### hb-ot-math.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_math_has_data` | `OtMath.HasData` | ported |
+| `hb_ot_math_get_constant` | `OtMath.GetConstant` | ported |
+| `hb_ot_math_get_glyph_italics_correction` | `OtMath.GetGlyphItalicsCorrection` | ported |
+| `hb_ot_math_get_glyph_top_accent_attachment` | `OtMath.GetGlyphTopAccentAttachment` | ported |
+| `hb_ot_math_is_glyph_extended_shape` | `OtMath.IsGlyphExtendedShape` | ported |
+| `hb_ot_math_get_glyph_kerning` | `OtMath.GetGlyphKerning` | ported |
+| `hb_ot_math_get_glyph_kernings` | `OtMath.GetGlyphKernings` | ported |
+| `hb_ot_math_get_glyph_variants` | `OtMath.GetGlyphVariants` | ported |
+| `hb_ot_math_get_min_connector_overlap` | `OtMath.GetMinConnectorOverlap` | ported |
+| `hb_ot_math_get_glyph_assembly` | `OtMath.GetGlyphAssembly` | ported |
+
+#### hb-ot-meta.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_meta_get_entry_tags` | `OtMeta.GetEntryTags` | ported |
+| `hb_ot_meta_reference_entry` | `OtMeta.ReferenceEntry` | ported |
+
+#### hb-ot-metrics.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_metrics_get_position` | `OtMetricsInfo.TryGetPosition` | ported |
+| `hb_ot_metrics_get_position_with_fallback` | `OtMetricsInfo.GetPositionWithFallback` | ported |
+| `hb_ot_metrics_get_variation` | `OtMetricsInfo.GetVariation` | ported |
+| `hb_ot_metrics_get_x_variation` | `OtMetricsInfo.GetXVariation` | ported |
+| `hb_ot_metrics_get_y_variation` | `OtMetricsInfo.GetYVariation` | ported |
+
+#### hb-ot-name.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_name_list_names` | `OtName.ListNames` | ported |
+| `hb_ot_name_get_utf8` | `OtName.GetUtf8` | ported |
+| `hb_ot_name_get_utf16` | `OtName.GetUtf16` | ported |
+| `hb_ot_name_get_utf32` | `OtName.GetUtf32` | ported |
+
+#### hb-ot-shape.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_shape_glyphs_closure` | `ShapePlan.GlyphsClosure` | ported |
+| `hb_ot_shape_plan_collect_lookups` | `ShapePlan.CollectLookups` | ported |
+| `hb_ot_shape_plan_get_feature_tags` | `ShapePlan.GetFeatureTags` | ported |
+| `hb_ot_shape_get_buffer_format_serial` | `ShapePlan.BufferFormatSerial` | ported |
+
+#### hb-ot-var.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_ot_var_has_data` | `OtVar.HasData` | ported |
+| `hb_ot_var_get_axis_count` | `OtVar.GetAxisCount` | ported |
+| `hb_ot_var_get_axis_infos` | `OtVar.GetAxisInfos` | ported |
+| `hb_ot_var_find_axis_info` | `OtVar.TryFindAxisInfo` | ported |
+| `hb_ot_var_get_named_instance_count` | `OtVar.GetNamedInstanceCount` | ported |
+| `hb_ot_var_named_instance_get_subfamily_name_id` | `OtVar.GetNamedInstanceSubfamilyNameId` | ported |
+| `hb_ot_var_named_instance_get_postscript_name_id` | `OtVar.GetNamedInstancePostscriptNameId` | ported |
+| `hb_ot_var_named_instance_get_design_coords` | `OtVar.GetNamedInstanceDesignCoords` | ported |
+| `hb_ot_var_normalize_variations` | `OtVar.NormalizeVariations` | ported |
+| `hb_ot_var_normalize_coords` | `OtVar.NormalizeCoords` | ported |
+
+#### hb-paint.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_paint_funcs_set_set_budget_func` | `GpuPaint budgets; internal IPaintBudget` | ported |
+| `hb_paint_funcs_set_get_budget_func` | `GpuPaint budgets; internal IPaintBudget` | ported |
+| `hb_paint_funcs_set_get_budget_remaining_func` | `GpuPaint budgets; internal IPaintBudget` | ported |
+| `hb_paint_funcs_create` | `IPaintFuncs (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_paint_funcs_get_empty` | `IPaintFuncs (implement on a struct)` | ported: callbacks are interface methods |
+| `hb_paint_funcs_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_paint_funcs_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_paint_funcs_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_paint_funcs_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_paint_funcs_make_immutable` |  | n/a: interface implementations have no HarfBuzz-owned state |
+| `hb_paint_funcs_is_immutable` |  | n/a: interface implementations have no HarfBuzz-owned state |
+| `hb_paint_set_budget` | `GpuPaint.SetBudget / Budget / BudgetRemaining (hb-gpu merge)` | ported |
+| `hb_paint_get_budget` | `GpuPaint.SetBudget / Budget / BudgetRemaining (hb-gpu merge)` | ported |
+| `hb_paint_get_budget_remaining` | `GpuPaint.SetBudget / Budget / BudgetRemaining (hb-gpu merge)` | ported |
+| `hb_color_line_get_color_stops` | `ColorLine.GetColorStops` | ported |
+| `hb_color_line_get_extend` | `ColorLine.Extend` | ported |
+| `hb_paint_funcs_set_push_transform_func` | `IPaintFuncs.PushTransform` | ported |
+| `hb_paint_funcs_set_pop_transform_func` | `IPaintFuncs.PopTransform` | ported |
+| `hb_paint_funcs_set_color_glyph_func` | `IPaintFuncs.ColorGlyph` | ported |
+| `hb_paint_funcs_set_fill_glyph_func` | `IPaintFuncs: decomposed into PushClipGlyph, Color, PopClip` | ported: as HarfBuzz's default fill_glyph; hb-raster/hb-vector use the internal IPaintFillGlyph |
+| `hb_paint_funcs_set_push_clip_glyph_func` | `IPaintFuncs.PushClipGlyph` | ported |
+| `hb_paint_funcs_set_push_clip_rectangle_func` | `IPaintFuncs.PushClipRectangle` | ported |
+| `hb_paint_funcs_set_push_clip_path_start_func` |  | n/a: the C# COLR walk clips to glyphs and rectangles; hb-raster/hb-vector handle clip paths internally |
+| `hb_paint_funcs_set_push_clip_path_end_func` |  | n/a: the C# COLR walk clips to glyphs and rectangles; hb-raster/hb-vector handle clip paths internally |
+| `hb_paint_funcs_set_pop_clip_func` | `IPaintFuncs.PopClip` | ported |
+| `hb_paint_funcs_set_color_func` | `IPaintFuncs.Color` | ported |
+| `hb_paint_funcs_set_image_func` | `IPaintFuncs.Image` | ported |
+| `hb_paint_funcs_set_linear_gradient_func` | `IPaintFuncs.LinearGradient` | ported |
+| `hb_paint_funcs_set_radial_gradient_func` | `IPaintFuncs.RadialGradient` | ported |
+| `hb_paint_funcs_set_sweep_gradient_func` | `IPaintFuncs.SweepGradient` | ported |
+| `hb_paint_funcs_set_push_group_func` | `IPaintFuncs.PushGroup` | ported |
+| `hb_paint_funcs_set_push_group_for_func` | `IPaintFuncs.PushGroup` | ported: the default push_group_for calls push_group; no separate callback |
+| `hb_paint_funcs_set_pop_group_func` | `IPaintFuncs.PopGroup` | ported |
+| `hb_paint_funcs_set_custom_palette_color_func` | `IPaintFuncs.CustomPaletteColor` | ported |
+| `hb_paint_push_transform` | `IPaintFuncs.PushTransform` | ported |
+| `hb_paint_push_font_transform` |  | n/a: the walk passes font-scaled values (y up) and pushes its own transforms |
+| `hb_paint_push_inverse_font_transform` |  | n/a: the walk passes font-scaled values (y up) and pushes its own transforms |
+| `hb_paint_pop_transform` | `IPaintFuncs.PopTransform` | ported |
+| `hb_paint_color_glyph` | `IPaintFuncs.ColorGlyph` | ported |
+| `hb_paint_fill_glyph` | `IPaintFuncs: decomposed into PushClipGlyph, Color, PopClip` | ported: as HarfBuzz's default fill_glyph; hb-raster/hb-vector use the internal IPaintFillGlyph |
+| `hb_paint_push_clip_glyph` | `IPaintFuncs.PushClipGlyph` | ported |
+| `hb_paint_push_clip_rectangle` | `IPaintFuncs.PushClipRectangle` | ported |
+| `hb_paint_push_clip_path_start` | `RasterPaint / VectorPaint (internal)` | n/a: see above |
+| `hb_paint_push_clip_path_end` | `RasterPaint / VectorPaint (internal)` | n/a: see above |
+| `hb_paint_pop_clip` | `IPaintFuncs.PopClip` | ported |
+| `hb_paint_color` | `IPaintFuncs.Color` | ported |
+| `hb_paint_image` | `IPaintFuncs.Image` | ported |
+| `hb_paint_linear_gradient` | `IPaintFuncs.LinearGradient` | ported |
+| `hb_paint_radial_gradient` | `IPaintFuncs.RadialGradient` | ported |
+| `hb_paint_sweep_gradient` | `IPaintFuncs.SweepGradient` | ported |
+| `hb_paint_push_group` | `IPaintFuncs.PushGroup` | ported |
+| `hb_paint_push_group_for` | `IPaintFuncs.PushGroup` | ported: the default push_group_for calls push_group; no separate callback |
+| `hb_paint_pop_group` | `IPaintFuncs.PopGroup` | ported |
+| `hb_paint_custom_palette_color` | `IPaintFuncs.CustomPaletteColor` | ported |
+| `hb_paint_reduce_linear_anchors` | `PaintHelpers (hb-raster merge)` | ported |
+| `hb_paint_normalize_color_line` | `PaintHelpers (hb-raster merge)` | ported |
+| `hb_paint_sweep_gradient_tiles` | `PaintHelpers (hb-raster merge)` | ported |
+
+#### hb-set.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_set_create` | `new Set()` | ported |
+| `hb_set_get_empty` | `new Set()` | ported |
+| `hb_set_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_set_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_set_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_set_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_set_allocation_successful` | `Set (always true)` | n/a: managed allocation throws instead |
+| `hb_set_copy` | `Set.Copy` | ported |
+| `hb_set_clear` | `Set.Clear` | ported |
+| `hb_set_is_empty` | `Set.IsEmpty` | ported |
+| `hb_set_invert` | `Set.Invert` | ported |
+| `hb_set_is_inverted` | `Set.IsInverted` | ported |
+| `hb_set_has` | `Set.Contains` | ported |
+| `hb_set_add` | `Set.Add` | ported |
+| `hb_set_add_range` | `Set.AddRange` | ported |
+| `hb_set_add_sorted_array` | `Set.AddSorted` | ported |
+| `hb_set_del` | `Set.Remove` | ported |
+| `hb_set_del_range` | `Set.RemoveRange` | ported |
+| `hb_set_is_equal` | `Set.IsEqual` | ported |
+| `hb_set_intersects` | `Set.Intersects` | ported |
+| `hb_set_hash` | `Set.Hash` | ported |
+| `hb_set_is_subset` | `Set.IsSubset` | ported |
+| `hb_set_set` | `Set.SetFrom` | ported |
+| `hb_set_union` | `Set.Union` | ported |
+| `hb_set_intersect` | `Set.Intersect` | ported |
+| `hb_set_subtract` | `Set.Subtract` | ported |
+| `hb_set_symmetric_difference` | `Set.SymmetricDifference` | ported |
+| `hb_set_get_population` | `Set.Population` | ported |
+| `hb_set_get_min` | `Set.Min` | ported |
+| `hb_set_get_max` | `Set.Max` | ported |
+| `hb_set_next` | `Set.Next` | ported |
+| `hb_set_previous` | `Set.Previous` | ported |
+| `hb_set_next_range` | `Set.NextRange` | ported |
+| `hb_set_previous_range` | `Set.PreviousRange` | ported |
+| `hb_set_next_many` | `Set.NextMany` | ported |
+
+#### hb-shape-plan.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_shape_plan_create` | `ShapePlan.Create` | ported |
+| `hb_shape_plan_create_cached` | `ShapePlan.CreateCached` | ported |
+| `hb_shape_plan_create2` | `ShapePlan.Create (coords)` | ported |
+| `hb_shape_plan_create_cached2` | `ShapePlan.CreateCached (coords)` | ported |
+| `hb_shape_plan_get_empty` | `ShapePlan.Empty` | ported |
+| `hb_shape_plan_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_shape_plan_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_shape_plan_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_shape_plan_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_shape_plan_execute` | `ShapePlan.Execute` | ported |
+| `hb_shape_plan_get_shaper` | `ShapePlan.Shaper` | ported |
+
+#### hb-shape.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_shape` | `Shaper.Shape` | ported |
+| `hb_shape_full` | `Shaper.ShapeFull` | ported |
+| `hb_shape_justify` | `Shaper.ShapeJustify` | ported |
+| `hb_shape_list_shapers` | `Shaper.ListShapers` | ported |
+
+#### hb-style.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_style_get_value` | `OtStyle.GetValue` | ported |
+
+#### hb-unicode.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_unicode_funcs_get_default` | `UnicodeFuncs (static)` | ported |
+| `hb_unicode_funcs_create` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_get_empty` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_reference` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_unicode_funcs_destroy` |  | n/a: object lifetime is managed by the GC (no reference/destroy) |
+| `hb_unicode_funcs_set_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_unicode_funcs_get_user_data` |  | n/a: no user data: attach state to your own objects |
+| `hb_unicode_funcs_make_immutable` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_is_immutable` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_get_parent` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_set_combining_class_func` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_set_general_category_func` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_set_mirroring_func` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_set_script_func` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_set_compose_func` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_funcs_set_decompose_func` |  | n/a: the Unicode functions are static data (UnicodeFuncs); no overriding |
+| `hb_unicode_combining_class` | `UnicodeFuncs.CombiningClass` | ported |
+| `hb_unicode_general_category` | `UnicodeFuncs.GeneralCategory` | ported |
+| `hb_unicode_mirroring` | `UnicodeFuncs.Mirroring` | ported |
+| `hb_unicode_script` | `UnicodeFuncs.Script` | ported |
+| `hb_unicode_compose` | `UnicodeFuncs.Compose` | ported |
+| `hb_unicode_decompose` | `UnicodeFuncs.Decompose` | ported |
+
+#### hb-version.h
+
+| hb function | C# | status |
+|---|---|---|
+| `hb_version` | `HarfBuzzVersion.Major / Minor / Micro` | ported |
+| `hb_version_string` | `HarfBuzzVersion.String` | ported |
+| `hb_version_atleast` | `HarfBuzzVersion.AtLeast` | ported |

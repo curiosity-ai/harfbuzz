@@ -449,6 +449,7 @@ internal static class KerxTable
             }
             AatSubtableAccel? accel = i < accels.Length ? accels[i] : null;
             c.FirstSet = accel?.FirstSet;
+            c.ClassCache = accel?.ClassCache;
             c.SecondSet = accel?.SecondSet;
             c.SecondSetGates = accel?.SecondSetGates ?? false;
             if (!c.BufferIntersectsMachine())

@@ -4,6 +4,8 @@
 // hb-aat-layout-common.hh). HarfBuzz skips a subtable when the buffer has none of its initial glyphs, and,
 // when the completer set gates it, none of its completer glyphs: that changes results (an end-of-text action
 // does not run), so the sets are part of the behavior, not only a speed-up.
+using HarfBuzz.OT.Layout;
+
 namespace HarfBuzz.OT.Aat;
 
 /// <summary>A set of 16-bit glyph ids in 512-bit pages allocated on demand (for <c>hb_bit_set_t</c>).</summary>
@@ -372,6 +374,9 @@ internal sealed class AatSubtableAccel
     public readonly GlyphSet FirstSet = new();
     public readonly GlyphSet SecondSet = new();
     public bool SecondSetGates;
+
+    /// <summary>The state machine's glyph classes (<c>class_cache</c>, an <c>hb_aat_class_cache_t</c>), shared by the face's users.</summary>
+    public readonly ushort[] ClassCache = MappingCache.Create(1);
 }
 
 /// <summary>

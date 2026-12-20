@@ -27,6 +27,24 @@ public sealed class AatTests
         Assert.Equal("1=0|3=1", ShapeGlyphs(font, " B"));
     }
 
+    // The state machines' class caches (hb_aat_class_cache_t) live with the face: a second shaping call reads the
+    // classes the first one stored. Expected output from HarfBuzz 15.2.
+    [Fact]
+    public void ClassCachesGiveTheSameOutputWarm()
+    {
+        Font font = LoadFont("in-house", "e6185e88b04432fbf373594d5971686bb7dd698d.ttf");
+        var buffer = new Buffer();
+        const string expected = "[ka-tamil+825|nna-tamil+1648|iMatra-tamil+262|nnna-tamil+1234|iMatra-tamil+262|space+260|ta-tamil+825|ma-tamil+858|iMatra-tamil+262|llla-tamil+858|pulli-tamil@-475,0+0|space+260|eMatra-tamil+901|ma-tamil+858|aaMatra-tamil+640|llla-tamil+858|iMatra-tamil+262|space+260|va-tamil+1044|nna-tamil+1603|ka-tamil+825#1|pulli-tamil@-392,0+0#1|ka-tamil+825|ma-tamil+858|pulli-tamil@-515,0+0|space+260|u-tamil+1067#1|la-tamil+1013|ka-tamil+825|ma-tamil+858|pulli-tamil@-515,0+0|space+260|k_ssa-tamil+1851|space+260|sh_ra_iiMatra-tamil+1514#1|space+260|eMatra-tamil+901|ka-tamil+825|aaMatra-tamil+640|space+260|eeMatra-tamil+720|ka-tamil+825|aaMatra-tamil+640|space+260|eMatra-tamil+901|ka-tamil+825|auLength-tamil+1070]";
+        for (int i = 0; i < 3; i++)
+        {
+            buffer.ClearContents();
+            buffer.AddUtf16("கணினி தமிழ் மொழி வணக்கம் உலகம் க்ஷ ஸ்ரீ கொ கோ கௌ");
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer);
+            Assert.Equal(expected, buffer.SerializeGlyphs(font, SerializeFlags.NoClusters | SerializeFlags.GlyphFlags));
+        }
+    }
+
     private static Face ApiFace(string name) =>
         new(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ShapeTestFiles.ReferenceRoot))!, "api", "fonts", name)));
 

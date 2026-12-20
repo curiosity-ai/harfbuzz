@@ -522,15 +522,24 @@ internal readonly struct StateTable
         Extended ? (int)newState : NClasses == 0 ? 0 : ((int)newState - StateArrayOffset) / (int)NClasses;
 
     /// <summary><c>get_class</c>.</summary>
-    public uint GetClass(ReadOnlySpan<byte> t, uint glyph, uint numGlyphs)
+    public uint GetClass(ReadOnlySpan<byte> t, uint glyph, uint numGlyphs, ushort[]? cache = null)
     {
+        if (cache is not null && MappingCache.TryGet(cache, 0, glyph, out uint cached))
+        {
+            return cached;
+        }
         if (glyph == AatConst.DeletedGlyph)
         {
             return AatConst.ClassDeletedGlyph;
         }
-        return Extended
+        uint klass = Extended
             ? AatLookup.GetClass(t, ClassTable, glyph, numGlyphs, AatConst.ClassOutOfBounds)
             : AatClassTable.GetClass(t, ClassTable, glyph, AatConst.ClassOutOfBounds, 1);
+        if (cache is not null)
+        {
+            MappingCache.Set(cache, 0, glyph, klass);
+        }
+        return klass;
     }
 
     /// <summary><c>get_entry</c>: the byte position of the entry for (<paramref name="state"/>, <paramref name="klass"/>).</summary>
@@ -671,6 +680,8 @@ internal ref struct AatApplyContext
     public AatBufferGlyphs? BufferGlyphs;
     public GlyphSet? FirstSet;
     public GlyphSet? SecondSet;
+    /// <summary>The subtable's <see cref="AatSubtableAccel.ClassCache"/>, or null.</summary>
+    public ushort[]? ClassCache;
     public bool SecondSetGates;
 
     public AatApplyContext(ShapePlan plan, Font font, Buffer buffer, ReadOnlySpan<byte> table)
@@ -870,7 +881,7 @@ internal static class StateTableDriver
         bool startStateSafeToBreakEot = !dc.IsActionable(t, machine.GetEntry(t, AatConst.StateStartOfText, AatConst.ClassEndOfText));
         for (buffer.Idx = 0; buffer.Successful;)
         {
-            uint klass = buffer.Idx < buffer.Len ? machine.GetClass(t, buffer.Cur().Codepoint, numGlyphs) : AatConst.ClassEndOfText;
+            uint klass = buffer.Idx < buffer.Len ? machine.GetClass(t, buffer.Cur().Codepoint, numGlyphs, ac.ClassCache) : AatConst.ClassEndOfText;
         resume:
             int entry = machine.GetEntry(t, state, klass);
             ushort flags = StateTable.Flags(t, entry);
@@ -914,7 +925,7 @@ internal static class StateTableDriver
                             break;
                         }
                         buffer.NextGlyph();
-                        klass = buffer.Idx < buffer.Len ? machine.GetClass(t, buffer.Cur().Codepoint, numGlyphs) : AatConst.ClassEndOfText;
+                        klass = buffer.Idx < buffer.Len ? machine.GetClass(t, buffer.Cur().Codepoint, numGlyphs, ac.ClassCache) : AatConst.ClassEndOfText;
                     }
                     while (klass == oldKlass);
                     if (buffer.Idx == buffer.Len || !buffer.Successful)

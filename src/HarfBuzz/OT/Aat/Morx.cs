@@ -434,6 +434,7 @@ internal readonly struct MortMorx
             c.SubtableFlags = subtableFlags;
             AatSubtableAccel? sa = accel is not null && i < accel.Length ? accel[i] : null;
             c.FirstSet = sa?.FirstSet;
+            c.ClassCache = sa?.ClassCache;
             c.SecondSet = sa?.SecondSet;
             c.SecondSetGates = sa?.SecondSetGates ?? false;
             if (!c.BufferIntersectsMachine())

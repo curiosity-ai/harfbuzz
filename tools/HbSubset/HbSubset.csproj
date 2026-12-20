@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsExample>true</IsExample>
+    <RootNamespace>HarfBuzz.Tools</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/HarfBuzz/HarfBuzz.csproj" />
+    <Compile Include="../../tests/HarfBuzz.Tests/SubsetSuite/SubsetSuiteRunner.cs" />
+  </ItemGroup>
+</Project>

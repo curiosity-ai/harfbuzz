@@ -359,6 +359,73 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       is read (a missing `Clear()` in the map builder made required features flaky)
 - [ ] Subsetting (hb-subset) — out of scope unless needed
 
+## Subsetting (hb-subset) — `src/HarfBuzz/Subset/`
+
+Public API: `SubsetInput` (unicodes, glyphs, name ids/languages, layout features/scripts, drop and
+no-subset tables, `SubsetFlags`, axis pinning: `PinAxisLocation`, `PinAxisToDefault`, `PinAllAxesToDefault`,
+`SetAxisRange`), `SubsetPlan.Create`, `Subsetter.Subset(face, input)` → font bytes, `Subsetter.SubsetFace`.
+`tools/HbSubset` is an hb-subset-like CLI (`--suite name|all`, `--dump suite index dir` writes actual and
+expected fonts for ttx diffs).
+
+Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
+(1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
+fallback) with per-suite baselines. **1116 / 1132 byte-identical.** Every suite is at 100 % except:
+downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (the CFF2→CFF1 downgrade), avar2_region_endpoints (0/6),
+avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
+
+- [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
+      virtual links, snapshots, zerocopy, repack_last), plan (`hb_subset_plan_t`: unicode/gid closure,
+      cmap UVS, glyf composites, CFF seac, layout closure through the api branch's `LayoutClosure`,
+      pruning features/langsys, duplicate features, name id closure), driver (`hb-subset.cc` table order,
+      dependencies, buffer growth, face builder with checksums)
+- [x] Tables: glyf/loca, cmap (4/12/14, format 4 overflow retry), hmtx/vmtx + hhea/vhea, maxp, head, OS/2
+      (unicode ranges), post, name, hdmx, sbix, CBLC/CBDT, GSUB/GPOS/GDEF (every lookup type, extension,
+      context/chain context, ClassDef/Coverage format selection, FeatureVariations format-1 conditions,
+      GDEF var store), HVAR/VVAR, gvar/GVAR, fvar/avar/MVAR/cvar passthrough, CFF (subroutine subsetting,
+      desubroutinize, hint dropping, charset/encoding/FDSelect), VORG
+- [x] Repacker (`hb-repacker.hh`, `graph/graph.hh`, `graph/serialize.hh`): shortest-distance sort with
+      priorities, 32-bit spaces, isolation, duplication of shared children, GSUB/GPOS extension promotion;
+      `RepackSuiteTests` runs upstream's `repack_tests` (6 of 7 succeed with valid GSUB/GPOS)
+- [ ] Repacker subtable splitting (`graph/pairpos-graph.hh`, `markbasepos-graph.hh`, `ligature-graph.hh`):
+      repack_tests/duplicate_before_mutation needs it (skipped)
+- [x] CFF2 without instancing (`Cff/Cff2Subset.cs`: blend operands, vsindex prefixes, subroutine subsetting,
+      desubroutinize, hint dropping, FDSelect 3/4, var store copy); the instantiate_cff2*/downgrade_cff2
+      suites and the CFF2→CFF1 downgrade need the instancer
+- [x] CFF charstring work budget shared by the plan (`cff_budget`: seac closure, flattening, subroutine
+      subsetting), subroutine-count limit, DMAP subsetting and DMAP-aware plan cmap
+- [x] Instancer: axis normalization (fvar + avar v1, 2.14 rounding), `rebase_tent` solver, tuple variations
+      (`Var/TupleInstancer.cs`: change_axis_limits, merge, inferred deltas, IUP optimization
+      `Instancer/Iup.cs`, shared points/tuples compile), `item_variations_t` (`Var/ItemVariations.cs`: region
+      tuples, instancing, optimized re-encoding with VarIdx map, region list/VarData serialize); full and partial
+      instancing of glyf/gvar (`Tables/GlyfInstancer.cs`, `Var/GvarSubset.cs`), cvar→cvt, HVAR/VVAR, MVAR, GDEF
+      var store + GPOS/GDEF device deltas, FeatureVariations (collect_feature_substitutes_with_variations,
+      condition formats 1-5 classified/evaluated), COLRv1 (paint value deltas, scale→transform rewrites,
+      non-negative radial gradients, instanced var store and delta-set index map), CFF2 full and partial
+      instancing (`Cff/Cff2Instancing.cs`: per-VarData region transforms, folded defaults, rewritten
+      charstring and Private DICT blends, instanced CFF2 var store; full instances resolve blends
+      at the instance; absolute-coordinate rounding `cff2_cs_rounding_t` with deltas, Private DICT blends,
+      `update_instance_metrics_map_from_cff2`), STAT, fvar, avar v1,
+      OS/2/hhea/post metrics, head bbox
+- [ ] Instancer still missing: the CFF2→CFF1 downgrade (`hb-subset-cff2-to-cff1.hh`, `hb-cff-specializer.hh`,
+      `hb-cff-width-optimizer.hh`), avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
+      (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
+      variation records (`_collect_instanced_lookup_variations`)
+- [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL
+- [x] MATH (closure, variation indices), BASE (variation indices; instancing not ported)
+- [ ] SVG, kern, VARC subset
+- [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim
+      (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
+      hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, colr (4 of
+      test-subset-colr.c; the rest is parked unported): 0 failing,
+      7 skipped with reasons (2 need CFF2 partial instancing / the CFF1 downgrade, 4 beyond-64k tables, 1 non-lazy GPOS sanitize)
+- [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
+      instancer); `hb_subset_depend_from_face_or_fail`
+- [ ] Beyond-64k tables (GLYF/LOCA/HMTX/HHEA/MAXP, cmap 15), non-lazy GPOS sanitize before subsetting
+- [ ] Private readers to unify later with the public table APIs: CFF1 accelerator
+      (`Subset/Cff/Cff1Subset.cs`), STAT/fvar/CPAL name id collection (`SubsetPlanLayout.cs`), cmap
+      (`Tables/CmapSubset.cs`), GDEF helpers (`Layout/GdefSubset.cs`), ItemVariationStore/DeltaSetIndexMap
+      (`Var/VarStoreSubset.cs`)
+
 ### Gaps closed on hb-gaps (supersedes the matching items above)
 
 - [x] Every differential suite runs against native **15.2** too: with `HB_ORACLE_LIB` set to a shared build of

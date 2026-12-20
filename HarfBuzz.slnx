@@ -11,5 +11,6 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/HbShape/HbShape.csproj" />
+    <Project Path="tools/HbSubset/HbSubset.csproj" />
   </Folder>
 </Solution>

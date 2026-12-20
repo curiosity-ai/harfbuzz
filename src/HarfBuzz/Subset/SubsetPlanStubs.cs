@@ -1,0 +1,52 @@
+// Parts of the plan not yet ported (hb-subset-plan-layout.cc, hb-subset-plan-var.cc, closures).
+using HarfBuzz.OT;
+using HarfBuzz.Subset.Tables;
+
+namespace HarfBuzz.Subset;
+
+
+internal static partial class SubsetPlanVar
+{
+    public static void CollectBaseVariationIndices(SubsetPlan plan) => Tables.BaseSubset.CollectVariationIndices(plan);
+
+    public static void CollectLayoutVariationIndices(SubsetPlan plan) => Var.LayoutVarIndices.Collect(plan);
+
+}
+
+internal static partial class SubsetClosures
+{
+    public static void MathClosure(SubsetPlan plan, Set glyphset) => Tables.MathSubset.Closure(plan, glyphset);
+
+    public static void ColrClosure(SubsetPlan plan, Set glyphset) => Tables.ColrClosure.Closure(plan, glyphset);
+
+    public static bool VarcClosure(SubsetPlan plan, Set glyphset)
+    {
+        _ = plan;
+        _ = glyphset;
+        return true;
+    }
+
+
+    /// <summary>The seac part of <c>_populate_gids_to_retain</c> (<c>_add_cff_seac_components</c>).</summary>
+    public static bool CffSeacClosure(SubsetPlan plan, Set glyphs, Set output)
+    {
+        ReadOnlySpan<byte> table = plan.Source.Table(OtTags.T("CFF "));
+        if (table.Length == 0) return false;
+        Cff.Cff1Accelerator cff = new(table.ToArray(), (uint)plan.Source.GlyphCount);
+        if (!cff.IsValid) return false;
+        bool hasSeac = false;
+        ref long budget = ref plan.CffBudget(Cff.Cff1CsOpset.GetSubsetBudget(table.Length));
+        foreach (uint gid in glyphs)
+        {
+            if (cff.GetSeacComponents(gid, out uint baseGlyph, out uint accent, ref budget))
+            {
+                output.Add(baseGlyph);
+                output.Add(accent);
+                hasSeac = true;
+            }
+        }
+        // Exhaustion saturates the interpreter budget at exactly 0, not below.
+        plan.CheckSuccess(budget > 0);
+        return hasSeac;
+    }
+}

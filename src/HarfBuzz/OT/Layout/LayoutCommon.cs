@@ -430,6 +430,9 @@ internal sealed class Gdef
 
     public bool HasGlyphClasses => _glyphClassDef != 0;
 
+    /// <summary>The glyph ClassDef's offset in <see cref="Table"/> (0 = none).</summary>
+    public int GlyphClassDef => _glyphClassDef;
+
     public uint GetGlyphClass(uint glyph) => ClassDef.Get(Table, _glyphClassDef, glyph);
 
     // glyph → glyph props cache (GDEF::accelerator_t::glyph_props_cache): 256 entries of (glyph << 16) | props

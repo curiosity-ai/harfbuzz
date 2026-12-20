@@ -546,7 +546,7 @@ internal sealed class PostNames
 }
 
 /// <summary>cmap accelerator: best subtable plus the variation selector subtable (<c>cmap::accelerator_t</c>).</summary>
-internal sealed class CmapAccelerator
+internal sealed partial class CmapAccelerator
 {
     private enum Mode : byte
     {

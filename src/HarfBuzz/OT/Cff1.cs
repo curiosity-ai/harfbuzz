@@ -861,7 +861,7 @@ internal sealed class Cff1
 
     // ---- Tables (hb-ot-cff1-table.cc).
 
-    private static ReadOnlySpan<byte> StandardEncodingToCode =>
+    internal static ReadOnlySpan<byte> StandardEncodingToCode =>
     [
         0, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
         47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
@@ -875,7 +875,7 @@ internal sealed class Cff1
         241, 245, 248, 249, 250, 251,
     ];
 
-    private static ReadOnlySpan<byte> StandardEncodingToSid =>
+    internal static ReadOnlySpan<byte> StandardEncodingToSid =>
     [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -895,7 +895,7 @@ internal sealed class Cff1
         0, 144, 0, 0, 0, 145, 0, 0, 146, 147, 148, 149, 0, 0, 0, 0,
     ];
 
-    private static ReadOnlySpan<ushort> ExpertCharsetToSid =>
+    internal static ReadOnlySpan<ushort> ExpertCharsetToSid =>
     [
         0, 1, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 13, 14, 15, 99,
         239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 27, 28, 249, 250, 251, 252,
@@ -910,7 +910,7 @@ internal sealed class Cff1
         373, 374, 375, 376, 377, 378,
     ];
 
-    private static ReadOnlySpan<ushort> ExpertSubsetCharsetToSid =>
+    internal static ReadOnlySpan<ushort> ExpertSubsetCharsetToSid =>
     [
         0, 1, 231, 232, 235, 236, 237, 238, 13, 14, 15, 99, 239, 240, 241, 242,
         243, 244, 245, 246, 247, 248, 27, 28, 249, 250, 251, 253, 254, 255, 256, 257,

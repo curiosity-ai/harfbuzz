@@ -74,6 +74,9 @@ internal static class SubsetTables
                     result = Subsetter.Passthrough(plan, tag);
                 }
                 return null; // TODO(instancer)
+            // hb-subset-table-cff.cc
+            case "CFF ": return Cff.Cff1Subset.Subset;
+            case "VORG": return VorgSubset.Subset;
             // hb-subset-table-layout.cc
             case "GDEF": return Layout.GdefSubset.Subset;
             case "GSUB": return Layout.GsubSubset.Subset;

@@ -495,6 +495,72 @@ internal sealed class Gdef
             _markGlyphSets = Offset2(t, 34, _markGlyphSets);
         }
         MarkGlyphSetCount = _markGlyphSets > 0 && R.U16(t, _markGlyphSets) == 1 ? R.U16(t, _markGlyphSets + 2) : 0;
+        _markSetBits = new ulong[MarkGlyphSetCount][];
+        _markSetMin = new uint[MarkGlyphSetCount];
+        for (int i = 0; i < MarkGlyphSetCount; i++)
+        {
+            int cov = (int)R.U32(t, _markGlyphSets + 4 + (i * 4));
+            _markSetBits[i] = BuildMarkSetBits(t, cov == 0 ? 0 : _markGlyphSets + cov, out _markSetMin[i]);
+        }
+    }
+
+    // GDEF::accelerator_t::mark_glyph_set_bitmaps: each set's coverage collected into a bit vector over its
+    // [min, max] glyph extent when that is under 512 glyphs wide (hb_min_max_t, then hb_bit_vector_t), else
+    // null and the coverage is searched (the digest pre-filter never changes that answer). Collection ignores
+    // ranges with first > last and does not require sorted records, so on broken tables this differs from a
+    // binary search exactly as upstream's does. A set with no glyphs gets an empty vector.
+    private readonly ulong[]?[] _markSetBits;
+    private readonly uint[] _markSetMin;
+
+    private static ulong[]? BuildMarkSetBits(ReadOnlySpan<byte> t, int cov, out uint min)
+    {
+        min = 0;
+        if (cov == 0)
+        {
+            return [];
+        }
+        uint format = R.U16(t, cov);
+        int w = format is 3 or 4 ? 3 : 2;
+        if (format is not (1 or 2 or 3 or 4))
+        {
+            return [];
+        }
+        bool ranges = format is 2 or 4;
+        int count = (int)(w == 3 ? R.U24(t, cov + 2) : R.U16(t, cov + 2));
+        int start = cov + 2 + w, stride = ranges ? (w * 2) + w : w;
+        uint lo = uint.MaxValue, hi = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int at = start + (i * stride);
+            uint a = w == 3 ? R.U24(t, at) : R.U16(t, at);
+            uint b = !ranges ? a : w == 3 ? R.U24(t, at + 3) : R.U16(t, at + 2);
+            if (a <= b)
+            {
+                lo = Math.Min(lo, a);
+                hi = Math.Max(hi, b);
+            }
+        }
+        if (lo == uint.MaxValue)
+        {
+            return [];
+        }
+        if (hi - lo >= 512)
+        {
+            return null;
+        }
+        min = lo;
+        var bits = new ulong[((hi - lo) / 64) + 1];
+        for (int i = 0; i < count; i++)
+        {
+            int at = start + (i * stride);
+            uint a = w == 3 ? R.U24(t, at) : R.U16(t, at);
+            uint b = !ranges ? a : w == 3 ? R.U24(t, at + 3) : R.U16(t, at + 2);
+            for (uint g = a; g <= b && g >= a; g++)
+            {
+                bits[(g - lo) >> 6] |= 1UL << (int)((g - lo) & 63);
+            }
+        }
+        return bits;
     }
 
     public ReadOnlySpan<byte> Table
@@ -568,6 +634,12 @@ internal sealed class Gdef
         if (setIndex >= MarkGlyphSetCount)
         {
             return false;
+        }
+        ulong[]? bits = _markSetBits[setIndex];
+        if (bits is not null)
+        {
+            uint d = glyph - _markSetMin[setIndex];
+            return d < (uint)bits.Length * 64 && (bits[d >> 6] & (1UL << (int)(d & 63))) != 0;
         }
         int cov = (int)R.U32(t, _markGlyphSets + 4 + ((int)setIndex * 4));
         return cov != 0 && Coverage.Get(t, _markGlyphSets + cov, glyph) != Coverage.NotCovered;

@@ -59,6 +59,15 @@ public sealed partial class SubsetPlan
     internal int Colrv1ConstantAfterPinning = -1;
     internal bool HasAvar2;
 
+    /// <summary><c>old_intermediates</c>: avar2 old-intermediate (avar v1 mapped) coordinates of the restricted axes.</summary>
+    internal readonly Dictionary<uint, AxisRange> OldIntermediates = [];
+
+    /// <summary><c>avar2_reachable_ranges</c>: reachable old-space final-coordinate range per axis.</summary>
+    internal readonly Dictionary<uint, AxisRange> Avar2ReachableRanges = [];
+
+    /// <summary><c>avar2_self_contained</c>: self-contained pinned axes and their constant final coordinate.</summary>
+    internal readonly Dictionary<uint, double> Avar2SelfContained = [];
+
     // hb-subset-plan-member-list.hh
     internal readonly Set Unicodes = new();
     internal readonly List<(uint Cp, uint Gid)> UnicodeToNewGidList = [];

@@ -416,6 +416,10 @@ internal sealed class TupleVariations
 {
     public List<TupleDelta> TupleVars = [];
 
+    /// <summary><c>cull_unreachable</c>: drops tuples whose region a partial avar2 instance can never reach.</summary>
+    public void CullUnreachable(Dictionary<uint, AxisRange> reachableRanges) =>
+        TupleVars.RemoveAll(t => Avar2Culling.RegionIsDead(t.AxisTuples, reachableRanges));
+
     // Compiled point sets, deduplicated by content (point_data_map / point_set_count_map), in first-use order.
     private readonly Dictionary<string, (byte[] Data, int Count, int Order)> _pointData = [];
     private string? _sharedPointsKey;

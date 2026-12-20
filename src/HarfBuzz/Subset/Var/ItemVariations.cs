@@ -138,6 +138,9 @@ internal sealed class ItemVariations
     public bool Instantiate(byte[] t, int ivs, SubsetPlan plan, bool optimize = true, bool useNoVariationIdx = true, IncBimap[]? innerMaps = null)
     {
         if (!CreateFromItemVarStore(t, ivs, plan.AxesOldIndexTagMap, innerMaps)) return false;
+        // avar2 partial instancing: cull unreachable regions.
+        if (plan.HasAvar2 && plan.Avar2ReachableRanges.Count != 0)
+            foreach (TupleVariations vt in _vars) vt.CullUnreachable(plan.Avar2ReachableRanges);
         if (!InstantiateTupleVars(plan.AxesLocation, plan.AxesTripleDistances)) return false;
         return AsItemVarStore(optimize, useNoVariationIdx);
     }
@@ -239,8 +242,43 @@ internal sealed class ItemVariations
         return r >= int.MaxValue ? int.MaxValue : r <= int.MinValue ? int.MinValue : (int)r;
     }
 
+    /// <summary><c>add_vardata</c>: a new VarData subtable; its outer index.</summary>
+    public int AddVardata(int itemCount)
+    {
+        _vars.Add(new TupleVariations());
+        _varDataNumRows.Add(itemCount);
+        return _vars.Count - 1;
+    }
+
+    /// <summary><c>get_item_count</c>.</summary>
+    public int GetItemCount(int outer) => outer < _varDataNumRows.Count ? _varDataNumRows[outer] : 0;
+
+    /// <summary><c>duplicate_row</c>: appends a copy of row <paramref name="inner"/>; the new inner index, or -1.</summary>
+    public int DuplicateRow(int outer, int inner)
+    {
+        if (outer >= _vars.Count || inner >= _varDataNumRows[outer] || _varDataNumRows[outer] >= 0xFFFF) return -1;
+        foreach (TupleDelta tuple in _vars[outer].TupleVars)
+        {
+            if (inner >= tuple.DeltasX.Length || inner >= tuple.Indices.Length) return -1;
+            tuple.Indices = [.. tuple.Indices, tuple.Indices[inner]];
+            tuple.DeltasX = [.. tuple.DeltasX, tuple.DeltasX[inner]];
+            if (tuple.DeltasY is { } dy && inner < dy.Length) tuple.DeltasY = [.. dy, dy[inner]];
+        }
+        return _varDataNumRows[outer]++;
+    }
+
+    /// <summary><c>add_tuple</c>: a tuple with one non-zero delta at <paramref name="inner"/> (an empty region is a bias).</summary>
+    public void AddTuple(int outer, SortedDictionary<uint, AxisRange> axisTuples, int inner, int delta, int itemCount)
+    {
+        if (outer >= _vars.Count) return;
+        TupleDelta tuple = new() { AxisTuples = axisTuples, Indices = new bool[itemCount], DeltasX = new float[itemCount] };
+        Array.Fill(tuple.Indices, true);
+        tuple.DeltasX[inner] = delta;
+        _vars[outer].TupleVars.Add(tuple);
+    }
+
     /// <summary><c>build_region_list</c>.</summary>
-    private bool BuildRegionList()
+    public bool BuildRegionList()
     {
         HashSet<string> allRegions = [], usedRegions = [];
         List<(string Key, SortedDictionary<uint, AxisRange> Region)> allUnique = [];

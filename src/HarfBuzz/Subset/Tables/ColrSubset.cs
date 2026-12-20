@@ -1174,7 +1174,7 @@ internal static class ColrSubset
         else if (vs != 0 && !plan.AllAxesPinned && plan.Colrv1VariationIdxDeltaMap.Count != 0)
         {
             s.Push();
-            if (VarStoreSubset.Serialize(s, t, vs, plan.Colrv1VarstoreInnerMaps, null)) s.AddLink(outp + 30, 4, s.PopPack());
+            if (VarStoreSubset.Serialize(s, t, vs, plan.Colrv1VarstoreInnerMaps, Avar2Culling.CollectDeadRegions(plan, t, vs))) s.AddLink(outp + 30, 4, s.PopPack());
             else
             {
                 s.PopDiscard();

@@ -570,9 +570,9 @@ internal static class HvarSubset
             return SerializeIndexMaps(s, outp, imPlans, vvar);
         }
 
-        // TODO(avar2): collect_dead_regions for partial instancing.
+        // avar2 partial instancing: cull unreachable regions.
         s.Push();
-        if (!VarStoreSubset.Serialize(s, t, varStore, innerMaps, null))
+        if (!VarStoreSubset.Serialize(s, t, varStore, innerMaps, Avar2Culling.CollectDeadRegions(plan, t, varStore)))
         {
             s.PopDiscard();
             return false;

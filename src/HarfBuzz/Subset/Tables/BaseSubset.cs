@@ -258,7 +258,7 @@ internal static class BaseSubset
             if (vs != 0)
             {
                 s.Push();
-                bool ok = VarStoreSubset.Serialize(s, t, vs, c.Plan.BaseVarstoreInnerMaps, null) && !s.InError;
+                bool ok = VarStoreSubset.Serialize(s, t, vs, c.Plan.BaseVarstoreInnerMaps, Avar2Culling.CollectDeadRegions(c.Plan, t, vs)) && !s.InError;
                 int sets = 0;
                 foreach (IncBimap m in c.Plan.BaseVarstoreInnerMaps)
                     if (m.Population != 0) sets++;

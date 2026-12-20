@@ -369,9 +369,7 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **1119 / 1132 byte-identical.** Every suite is at 100 % except:
-avar2_region_endpoints (0/6),
-avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
+fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite is at 100 %.
 
 - [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
       virtual links, snapshots, zerocopy, repack_last), plan (`hb_subset_plan_t`: unicode/gid closure,
@@ -408,7 +406,12 @@ avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1
       OS/2/hhea/post metrics, head bbox
 - [x] CFF2→CFF1 downgrade (`Cff/Cff2ToCff1.cs`: `hb-subset-cff2-to-cff1.hh`, `serialize_cff2_to_cff1`,
       `hb-cff-specializer.hh`, `hb-cff-width-optimizer.hh`, command capture in the flatten pass)
-- [ ] Instancer still missing: avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
+- [x] avar2 partial instancing (`SubsetPlanAvar2.cs`: `_compute_avar2_reachable_ranges`, self-contained pins,
+      `_hb_avar2_region_is_dead`, `collect_dead_regions`; `Tables/AvarSubset.cs`: `_subset_avar2` with rebased
+      regions, privatized shared rows, offset-compensation knots and `_avar2_estimate_offset_error`; gvar
+      `cull_tuple_variations` / `cull_unreachable`); `SubsetAvar2Tests` ports test-subset-avar2.c (19/19), and the
+      TestAvar2Instance.ttf instances of those tests are byte-identical with native 15.2 hb-subset
+- [ ] Instancer still missing: BASE instancing, VARC, layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL

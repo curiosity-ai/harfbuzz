@@ -78,10 +78,7 @@ internal static partial class SubsetPlanVar
             int coordsLen = lastIdx + 1;
             bool hasV2 = R.U16(avar, 0) >= 2;
             if (hasV2 && !plan.AllAxesPinned)
-            {
-                // avar2 partial instancing (reachable ranges, self-contained pins) is not ported yet.
-                return false;
-            }
+                return NormalizeAvar2(face, plan, fvar, avar, normalizedMins, normalizedDefaults, normalizedMaxs, coordsLen);
             Avar.MapCoords2_14(avar, normalizedMins.AsSpan(0, coordsLen));
             Avar.MapCoords2_14(avar, normalizedDefaults.AsSpan(0, coordsLen));
             Avar.MapCoords2_14(avar, normalizedMaxs.AsSpan(0, coordsLen));

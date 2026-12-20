@@ -72,8 +72,8 @@ public sealed class SubsetSuiteTests
         ["colr_with_components"] = 4, // of 4
         ["cbdt"] = 112, // of 112
         ["variable"] = 4, // of 4
-        ["avar2_region_endpoints"] = 0, // of 6
-        ["avar2_region_endpoints_negative"] = 0, // of 6
+        ["avar2_region_endpoints"] = 6, // of 6
+        ["avar2_region_endpoints_negative"] = 6, // of 6
         ["avar_input_precision"] = 10, // of 10
         ["glyph_names"] = 4, // of 4
         ["glyph_map"] = 1, // of 1
@@ -116,7 +116,7 @@ public sealed class SubsetSuiteTests
         ["colrv1_partial_instance"] = 1, // of 1
         ["instantiate_gvar_padding"] = 2, // of 2
         ["avar2_full_instance"] = 2, // of 2
-        ["avar2_null_varstore_partial_instance"] = 0, // of 1
+        ["avar2_null_varstore_partial_instance"] = 1, // of 1
         ["subset_gvar_padding"] = 1, // of 1
         ["iftb_requirements"] = 6, // of 6
         ["downgrade_cff2_iftb"] = 1, // of 1

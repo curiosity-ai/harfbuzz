@@ -479,7 +479,7 @@ internal static class Avar
         return true;
     }
 
-    private static float MapFloat(ReadOnlySpan<byte> t, int segmentMap, float value)
+    internal static float MapFloat(ReadOnlySpan<byte> t, int segmentMap, float value)
     {
         int len = R.U16(t, segmentMap);
         Span<float> fromBuf = len <= 64 ? stackalloc float[len] : new float[len];
@@ -492,7 +492,7 @@ internal static class Avar
         return MapFloat(fromBuf, toBuf, value);
     }
 
-    private static float MapFloat(ReadOnlySpan<float> fromCoords, ReadOnlySpan<float> toCoords, float value)
+    internal static float MapFloat(ReadOnlySpan<float> fromCoords, ReadOnlySpan<float> toCoords, float value)
     {
         int len = fromCoords.Length;
         if (len < 2)

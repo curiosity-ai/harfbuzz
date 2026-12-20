@@ -69,13 +69,38 @@ internal static class GvarSubset
         if (countSize == 2) s.PutU16(outp + 12, gc);
         else s.PutU24(outp + 12, gc);
 
-        // TODO(avar2): cull_tuple_variations for avar2 partial instancing.
         List<(uint New, uint Old)> list = plan.NewToOldGidList;
         int first = list.Count > 0 && list[0].New == 0 && (plan.Flags & SubsetFlags.NotdefOutline) == 0 ? 1 : 0;
+
+        // avar2 partial instancing: cull tuple variations whose region falls outside the reachable ranges.
+        // Rewritten glyph data is kept per new gid; untouched glyphs are copied verbatim.
+        Dictionary<uint, byte[]> culled = [];
+        if (plan.HasAvar2 && plan.Avar2ReachableRanges.Count != 0)
+        {
+            int sharedOff = (int)R.U32(t, 8);
+            ReadOnlySpan<byte> sharedTuplesArray = sharedOff + ((long)sharedTupleCount * axisCount * 2) <= t.Length
+                ? t.AsSpan(sharedOff, sharedTupleCount * axisCount * 2) : default;
+            long budget = t.Length;
+            for (int k = first; k < list.Count; k++)
+            {
+                (int start, int length) = GlyphVarDataBytes(t, countSize, glyphCount, list[k].Old);
+                if (length < GlyphVariationDataMinSize) continue;
+                if ((budget -= length) < 0)
+                {
+                    // Fail the table rather than let the serializer retry it.
+                    s.Err(SerializeError.Other);
+                    return false;
+                }
+                if (CullTupleVariations(t.AsSpan(start, length), axisCount, sharedTuplesArray, plan, out byte[] rewritten))
+                    culled[list[k].New] = rewritten;
+            }
+        }
+
         uint subsetDataSize = 0, paddingSize = 0;
         for (int k = first; k < list.Count; k++)
         {
-            uint size = (uint)GlyphVarDataBytes(t, countSize, glyphCount, list[k].Old).Length;
+            uint size = culled.TryGetValue(list[k].New, out byte[]? cv) ? (uint)cv.Length
+                : (uint)GlyphVarDataBytes(t, countSize, glyphCount, list[k].Old).Length;
             if (size % 2 != 0)
             {
                 size++;
@@ -124,8 +149,15 @@ internal static class GvarSubset
         {
             (uint gid, uint oldGid) = list[k];
             for (; last < gid; last++) PutOffset((int)last, glyphOffset);
-            (int start, int length) = GlyphVarDataBytes(t, countSize, glyphCount, oldGid);
-            t.AsSpan(start, length).CopyTo(s.Span(subsetData, length));
+            ReadOnlySpan<byte> data;
+            if (culled.TryGetValue(gid, out byte[]? cv)) data = cv;
+            else
+            {
+                (int start, int len) = GlyphVarDataBytes(t, countSize, glyphCount, oldGid);
+                data = t.AsSpan(start, len);
+            }
+            int length = data.Length;
+            data.CopyTo(s.Span(subsetData, length));
             subsetData += length;
             glyphOffset += (uint)length;
             if (!longOffset && length % 2 != 0)
@@ -138,6 +170,69 @@ internal static class GvarSubset
             last++;
         }
         for (; last < numGlyphs; last++) PutOffset((int)last, glyphOffset);
+        return true;
+    }
+
+    /// <summary>
+    /// <c>GlyphVariationData::cull_tuple_variations</c>: the data without the tuples a partial avar2 instance can never
+    /// reach (possibly empty); false when nothing is culled or the data is malformed (the original is kept).
+    /// </summary>
+    private static bool CullTupleVariations(ReadOnlySpan<byte> d, int axisCount, ReadOnlySpan<byte> sharedTuples, SubsetPlan plan,
+        out byte[] result)
+    {
+        result = [];
+        List<int> sharedIndices = [];
+        TupleVariationReader.Iterator it = new(d, 0, d.Length, axisCount, 0);
+        if (!it.GetSharedIndices(sharedIndices) || !it.IsValid()) return false;
+        int serializedBase = R.U16(d, 2);
+        int sharedPointsEnd = it.SerializedData;
+        if (serializedBase > d.Length || sharedPointsEnd < serializedBase || sharedPointsEnd > d.Length) return false;
+
+        List<(int Header, int HeaderSize, int Data, int DataSize)> kept = [];
+        int total = 0, keptHeadersSize = 0, keptDataSize = 0;
+        do
+        {
+            int header = it.Current;
+            int headerSize = TupleVariationReader.HeaderSize(d, header, axisCount);
+            int dataSize = it.DataSize;
+            int tupleData = it.SerializedData;
+            if (tupleData < serializedBase || tupleData > d.Length || dataSize > d.Length - tupleData) return false;
+            SortedDictionary<uint, AxisRange> axisTuples = [];
+            if (!TupleVariations.UnpackAxisTuples(d, header, axisCount, sharedTuples, plan.AxesOldIndexTagMap, axisTuples)) return false;
+            total++;
+            if (!Avar2Culling.RegionIsDead(axisTuples, plan.Avar2ReachableRanges))
+            {
+                kept.Add((header, headerSize, tupleData, dataSize));
+                keptHeadersSize += headerSize;
+                keptDataSize += dataSize;
+            }
+        } while (it.MoveToNext());
+
+        if (kept.Count == total) return false; // nothing to cull
+        if (kept.Count == 0) return true; // everything culled: no variation data
+
+        int sharedPointsSize = sharedPointsEnd - serializedBase;
+        int dataOffset = 4 + keptHeadersSize;
+        byte[] o = new byte[dataOffset + sharedPointsSize + keptDataSize];
+        uint count = (uint)kept.Count | (it.HasSharedPoints ? 0x8000u : 0u);
+        o[0] = (byte)(count >> 8);
+        o[1] = (byte)count;
+        o[2] = (byte)(dataOffset >> 8);
+        o[3] = (byte)dataOffset;
+        int p = 4;
+        foreach ((int h, int hs, int _, int _) in kept)
+        {
+            d.Slice(h, hs).CopyTo(o.AsSpan(p));
+            p += hs;
+        }
+        d.Slice(serializedBase, sharedPointsSize).CopyTo(o.AsSpan(p));
+        p += sharedPointsSize;
+        foreach ((int _, int _, int data, int ds) in kept)
+        {
+            d.Slice(data, ds).CopyTo(o.AsSpan(p));
+            p += ds;
+        }
+        result = o;
         return true;
     }
 
@@ -188,6 +283,8 @@ internal static class GvarSubset
         {
             List<ContourPoint> allPoints = plan.NewGidContourPointsMap[list[i].New];
             if (iupOptimize) allPoints = [.. allPoints];
+            // avar2 partial instancing: cull unreachable tuples.
+            if (plan.HasAvar2 && plan.Avar2ReachableRanges.Count != 0) glyphVariations[i].CullUnreachable(plan.Avar2ReachableRanges);
             if (!glyphVariations[i].Instantiate(plan.AxesLocation, plan.AxesTripleDistances, allPoints, iupOptimize)) return false;
         }
 

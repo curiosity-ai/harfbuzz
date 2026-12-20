@@ -368,7 +368,7 @@ internal static class GdefVarStore
         if (varStore == 0) return (false, -1);
         s.Push();
         // ItemVariationStore::subset
-        bool ok = VarStoreSubset.Serialize(s, t, varStore, c.Plan.GdefVarstoreInnerMaps, null) || !s.InError;
+        bool ok = VarStoreSubset.Serialize(s, t, varStore, c.Plan.GdefVarstoreInnerMaps, Avar2Culling.CollectDeadRegions(c.Plan, t, varStore)) || !s.InError;
         ok = !s.InError && ok && SetCount(c.Plan.GdefVarstoreInnerMaps) != 0;
         if (ok) s.AddLink(outPos, 4, s.PopPack());
         else s.PopDiscard();

@@ -1,0 +1,63 @@
+// Port of the table dispatch of hb-subset-table-{other,layout,var,cff,color}.cc.
+using HarfBuzz.OT;
+using HarfBuzz.Subset.Tables;
+
+namespace HarfBuzz.Subset;
+
+internal static class SubsetTables
+{
+    /// <summary>STAT instancing (set when ported).</summary>
+    public static SubsetTableHandler? Stat;
+
+    /// <summary>cvt with cvar deltas applied (set when ported).</summary>
+    public static Func<SubsetPlan, bool>? CvtWithCvar;
+
+    /// <summary>
+    /// The handler for <paramref name="tag"/>; <paramref name="handled"/> is set when the table is
+    /// handled without a serializer (skipped or passed through) with <paramref name="result"/>.
+    /// </summary>
+    public static SubsetTableHandler? Find(SubsetPlan plan, uint tag, out bool handled, out bool result)
+    {
+        handled = false;
+        result = true;
+        switch (new Tag(tag).ToString())
+        {
+            // hb-subset-table-other.cc
+            case "glyf": return GlyfSubset.Subset;
+            case "GLYF": return GlyfSubset.Subset;
+            case "hdmx": return BasicTables.HdmxSubset;
+            case "name": return BasicTables.NameSubset;
+            case "hhea":
+            case "vhea":
+            case "HHEA":
+            case "VHEA":
+            case "loca":
+            case "LOCA":
+                handled = true;
+                return null;
+            case "hmtx":
+            case "HMTX":
+                return BasicTables.HmtxSubset;
+            case "vmtx":
+            case "VMTX":
+                return BasicTables.VmtxSubset;
+            case "maxp":
+            case "MAXP":
+                return BasicTables.MaxpSubset;
+            case "cmap": return CmapSubset.Subset;
+            case "OS/2": return BasicTables.Os2Subset;
+            case "post": return BasicTables.PostSubset;
+        }
+        return LayoutVarColorCff(plan, tag, ref handled, ref result);
+    }
+
+    // Filled in by the layout, variation, CFF and color ports.
+    private static SubsetTableHandler? LayoutVarColorCff(SubsetPlan plan, uint tag, ref bool handled, ref bool result)
+    {
+        _ = plan;
+        _ = tag;
+        _ = handled;
+        _ = result;
+        return null;
+    }
+}

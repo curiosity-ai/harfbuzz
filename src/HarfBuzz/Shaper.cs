@@ -80,7 +80,7 @@ internal sealed class PlanFeatures : IEquatable<PlanFeatures>
 }
 
 /// <summary>Entry points of <c>hb_shape</c> / <c>hb_shape_full</c>.</summary>
-public static class Shaper
+public static partial class Shaper
 {
     /// <summary>The shapers in their default order of preference.</summary>
     public static ReadOnlySpan<string> ListShapers() => ShaperNames;

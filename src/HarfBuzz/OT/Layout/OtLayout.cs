@@ -322,7 +322,7 @@ internal static class OtLayout
     public static void SubstituteLookup(ApplyContext c, LookupInfo l) => ApplyString(c, l, alwaysInplace: false);
 
     /// <summary><c>hb_ot_map_t::apply</c> for GSUB (0) or GPOS (1).</summary>
-    public static void Apply(Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer)
+    public static void Apply(Shape.Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer)
     {
         GsubGpos table = tableIndex == 0 ? font.Face.Ot.Gsub : font.Face.Ot.Gpos;
         if (tableIndex == 0)
@@ -341,15 +341,15 @@ internal static class OtLayout
         }
     }
 
-    private static void ApplyStages(Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer, GsubGpos table, ApplyContext c)
+    private static void ApplyStages(Shape.Map map, int tableIndex, ShapePlan plan, Font font, Buffer buffer, GsubGpos table, ApplyContext c)
     {
         int i = 0;
-        List<Map.LookupMap> lookups = map.Lookups[tableIndex];
-        foreach (Map.StageMap stage in map.Stages[tableIndex])
+        List<Shape.Map.LookupMap> lookups = map.Lookups[tableIndex];
+        foreach (Shape.Map.StageMap stage in map.Stages[tableIndex])
         {
             for (; i < stage.LastLookup && buffer.Successful; i++)
             {
-                Map.LookupMap lookup = lookups[i];
+                Shape.Map.LookupMap lookup = lookups[i];
                 LookupInfo? l = table.GetLookup(lookup.Index);
                 if (l is null)
                 {
@@ -409,7 +409,7 @@ internal static class OtLayout
         uint kernTag = OtTags.T("kern");
         GsubGpos gpos = face.Ot.Gpos;
         bool any = false;
-        foreach (Map.LookupMap l in plan.Map.Lookups[1])
+        foreach (Shape.Map.LookupMap l in plan.Map.Lookups[1])
         {
             any |= l.FeatureTag == kernTag;
         }
@@ -434,7 +434,7 @@ internal static class OtLayout
         buffer.Pos[1].XAdvance = font.GetGlyphHAdvance(right);
         PositionStart(buffer);
         var c = new ApplyContext(1, font, buffer, gpos) { FeatureMaskStarts = plan.Map.FeatureMaskStarts };
-        foreach (Map.LookupMap lookup in plan.Map.Lookups[1])
+        foreach (Shape.Map.LookupMap lookup in plan.Map.Lookups[1])
         {
             if (lookup.FeatureTag != kernTag || gpos.GetLookup(lookup.Index) is not { } l)
             {

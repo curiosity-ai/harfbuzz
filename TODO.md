@@ -403,6 +403,18 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
     out of range (15.2 compares a Null-pool pointer with the blob's end, so its result depends on where the allocator
     put the font; the fuzz skips those glyphs' variation lines, `NullGvarDataOffset`)
   - HVAR/VVAR and glyf-phantom variable advances clamp to unsigned and wrap through hb_position_t as in C++
+- Supersedes the Performance section's note that rule-set digests are tested after the second glyph: they are now
+  tested where HarfBuzz tests them (output, not only speed), and exist for the first 8 subtables only.
+- [ ] Not done on hb-gaps, with reasons:
+  - Shaping speed (the 1.2–1.55× gap) and the AAT per-subtable class caches: both are speed-only, and this container
+    (4 cores shared with four other agents, load ~3) gave ±10–30% run-to-run spread on alternating before/after runs
+    (`perf` is not usable on this kernel for instruction counts), so 1–5% changes could not be shown. A
+    ChainContextFormat3 lookahead/backtrack coverage cache (exact, mapping-cache blocks 1–2) was tried on
+    code-ligatures and reverted unmeasured. The digest changes above were checked for regressions in the same noise.
+  - Hinting `autohint_shaping` (skrifa's BestEffort shaper: GSUB-based style coverage and feature-shaped blue
+    strings, `outline/autohint/shape.rs`, ~700 lines plus read-fonts' script/lang-sys selection): possible as an
+    opt-in, but GPUI's swash pins skrifa without it, so it has no consumer, and it needs a second oracle build
+    with the feature; left for a session that needs it.
 
 ## GPU text (hb-gpu)
 

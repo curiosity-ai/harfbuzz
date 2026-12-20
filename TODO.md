@@ -378,6 +378,11 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
   - a sub-font (the unsynthetic font COLR paints through) paints through its parent, with the parent's slant
     (`hb_font_paint_glyph_or_fail_default`): a color_glyph callback that paints the nested glyph gets HarfBuzz's
     second slant
+- [x] DMAP (`cmap_accelerator_t`): a DMAP table, sanitized as a cmap, overrides the cmap for nominal glyphs and
+      is searched first for variation glyphs (a not-found variant falls back to the cmap's, a default one to the
+      combined nominal lookup); `SanitizerTests.DmapOverridesTheCmap` ports upstream `test_subset_DMAP`'s font
+      checks plus a truncated DMAP, both checked against 15.2. (No face-level collect_unicodes/mapping API here yet,
+      so their DMAP union is not ported.)
 
 ## C++ → C# map
 

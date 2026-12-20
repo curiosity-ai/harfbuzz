@@ -284,6 +284,64 @@ public sealed class SanitizerTests
         Assert.Equal(valid ? 1 : 0, new OT.Var.Fvar(face).InstanceCount);
     }
 
+    // ---- DMAP ----
+
+    // test-subset-cmap.c test_subset_DMAP: a cmap and a DMAP that overrides it.
+    private static readonly byte[] DmapCmap =
+    [
+        0, 0, 0, 2,
+        0, 3, 0, 10, 0, 0, 0, 20,
+        0, 0, 0, 5, 0, 0, 0, 48,
+        0, 12, 0, 0, 0, 0, 0, 28,
+        0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, (byte)'A', 0, 0, 0, (byte)'B', 0, 0, 0, 1,
+        0, 14, 0, 0, 0, 40, 0, 0, 0, 1,
+        0, 0xFE, 0x0F, 0, 0, 0, 0, 0, 0, 0, 21,
+        0, 0, 0, 3,
+        0, 0, (byte)'A', 0, 3,
+        0, 0, (byte)'B', 0, 3,
+        0, 0, (byte)'C', 0, 3,
+    ];
+
+    private static readonly byte[] DmapTable =
+    [
+        0, 0, 0, 2,
+        0, 3, 0, 10, 0, 0, 0, 20,
+        0, 0, 0, 5, 0, 0, 0, 60,
+        0, 12, 0, 0, 0, 0, 0, 40,
+        0, 0, 0, 0, 0, 0, 0, 2,
+        0, 0, 0, (byte)'A', 0, 0, 0, (byte)'A', 0, 0, 0, 4,
+        0, 0, 0, (byte)'C', 0, 0, 0, (byte)'C', 0, 0, 0, 5,
+        0, 14, 0, 0, 0, 38, 0, 0, 0, 1,
+        0, 0xFE, 0x0F, 0, 0, 0, 21, 0, 0, 0, 29,
+        0, 0, 0, 1, 0, 0, (byte)'B', 0,
+        0, 0, 0, 1, 0, 0, (byte)'A', 0, 6,
+    ];
+
+    /// <summary>
+    /// <c>cmap_accelerator_t</c>: DMAP mappings win over the cmap for nominal and variation glyphs; a DMAP that
+    /// fails the cmap sanitizer is ignored (upstream test_subset_DMAP; the cut table checked against 15.2).
+    /// </summary>
+    [Fact]
+    public void DmapOverridesTheCmap()
+    {
+        byte[] maxp = [0, 0, 0x50, 0, 0, 7];
+        var font = new Font(Open(Sfnt(("DMAP", DmapTable), ("cmap", DmapCmap), ("maxp", maxp)), "dmap"));
+        Assert.Equal((true, 4u), (font.TryGetNominalGlyph('A', out uint g), g));
+        Assert.Equal((true, 2u), (font.TryGetNominalGlyph('B', out g), g));
+        Assert.Equal((true, 5u), (font.TryGetNominalGlyph('C', out g), g));
+        Assert.Equal((true, 6u), (font.TryGetVariationGlyph('A', 0xFE0F, out g), g));
+        Assert.Equal((true, 2u), (font.TryGetVariationGlyph('B', 0xFE0F, out g), g));
+        Assert.Equal((true, 3u), (font.TryGetVariationGlyph('C', 0xFE0F, out g), g));
+
+        var cut = new Font(Open(Sfnt(("DMAP", DmapTable[..^1]), ("cmap", DmapCmap), ("maxp", maxp)), "dmap-cut"));
+        Assert.Equal((true, 1u), (cut.TryGetNominalGlyph('A', out g), g));
+        Assert.False(cut.TryGetNominalGlyph('C', out _));
+        Assert.Equal((true, 3u), (cut.TryGetVariationGlyph('A', 0xFE0F, out g), g));
+        Assert.Equal((true, 3u), (cut.TryGetVariationGlyph('C', 0xFE0F, out g), g));
+        Assert.False(font.TryGetNominalGlyph('D', out _));
+    }
+
     // ---- VARC ----
 
     /// <summary>Sets the length of table <paramref name="tag"/> in a single-face sfnt directory.</summary>

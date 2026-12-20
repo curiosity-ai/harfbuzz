@@ -421,9 +421,13 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       NotoSansCJK-VF / NotoSerifHK BASE instances are byte-identical with native 15.2
 - [x] cvar partial instancing (`cvar::subset`: decompile, instantiate, compile without shared points); the
       Muli, Comfortaa, Selawik and TestCVARGVAR instances are byte-identical with native 15.2
-- [ ] Instancer still missing: layout condition values
-      (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
-      variation records (`_collect_instanced_lookup_variations`)
+- [x] Layout conditions (`Layout/LayoutConditions.cs`): `Condition::collect_var_indices` with
+      `layout_condition_values`, GSUB/GPOS `collect_feature_variation_indices`, `instantiate_condition_values`
+      (private scaled rows, int16 bias regions) and the remapped `layout_condition_idx_value_map`,
+      `Condition::subset_lookup_condition` (formats 0-5, constant folding) in ConditionSet subsetting,
+      FeatureVariations 1.1 LookupVariationRecord / FeatureLookupsTable / LookupConditionRecord / LookupIndexList
+      subset and closure, `_collect_instanced_lookup_variations`; the upstream feature-variation-* API test fonts
+      and the in-house lookup-variations font subset and instance byte-identically with native 15.2
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL
 - [x] MATH (closure, variation indices), BASE (variation indices, instancing)
 - [x] SVG and kern: HarfBuzz 15.2 does not subset them (they are dropped, or passed through with

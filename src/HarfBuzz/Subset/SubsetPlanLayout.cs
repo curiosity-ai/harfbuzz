@@ -105,7 +105,7 @@ internal static class SubsetPlanLayout
             };
             FeatureVariationsCollect.Collect(fc, g.Table.ToArray(), g.FeatureVariations);
         }
-        // TODO(instancer): _collect_instanced_lookup_variations (FeatureVariations 1.1 lookup variation records).
+        if (plan.AllAxesPinned) CollectInstancedLookupVariations(plan, g, featureIndices, lookupVariations);
 
         ReadOnlySpan<byte> t = g.Table;
         foreach (uint featureIndex in featureIndices)
@@ -135,6 +135,31 @@ internal static class SubsetPlanLayout
                 filter = new Set(condMap.Keys);
             }
             LayoutClosure.FeatureVariationCollectLookups(g, featureIndices, filter, lookupIndices);
+        }
+    }
+
+    /// <summary>
+    /// <c>_collect_instanced_lookup_variations</c>: at a full instance, the lookups each feature's first
+    /// LookupVariationRecord gives (its conditions evaluated at the instance).
+    /// </summary>
+    private static void CollectInstancedLookupVariations(SubsetPlan plan, GsubGpos g, Set featureIndices, Dictionary<uint, Set> lookupVariations)
+    {
+        int fv = g.FeatureVariations;
+        int lv = FeatureVariationsSubset.LookupVariationRecords(g.Table, fv);
+        if (lv == 0) return;
+        Gdef gdef = plan.Source.Ot.Gdef;
+        uint variationsIndex = g.FindVariationsIndex(plan.NormalizedCoords, gdef);
+        ReadOnlySpan<byte> t = g.Table;
+        uint count = R.U32(t, lv);
+        List<int> lookups = [];
+        for (uint i = 0; i < count; i++)
+        {
+            uint featureIndex = R.U16(t, lv + 4 + ((int)i * 6));
+            if (!featureIndices.Has(featureIndex) || lookupVariations.ContainsKey(featureIndex)) continue;
+            Set set = new();
+            if (g.GetLookupVariations((int)featureIndex, variationsIndex, plan.NormalizedCoords, gdef, lookups))
+                foreach (int lookup in lookups) set.Add((uint)lookup);
+            lookupVariations[featureIndex] = set;
         }
     }
 

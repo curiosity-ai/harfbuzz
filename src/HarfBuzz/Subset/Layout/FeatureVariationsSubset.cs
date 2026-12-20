@@ -35,6 +35,26 @@ internal static class FeatureVariationsSubset
             foreach ((uint fi, int f) in SubstitutionRecords(t, Substitutions(t, fv, i)))
                 if (FeatureIntersectsLookupIndexes(t, f, lookupIndexes)) featureIndexes.Add(fi);
         }
+        // LookupVariationRecord::closure_features: a FeatureLookupsTable with a retained lookup.
+        int lv = LookupVariationRecords(t, fv);
+        if (lv == 0) return;
+        uint count = R.U32(t, lv);
+        for (uint i = 0; i < count; i++)
+        {
+            int rec = lv + 4 + ((int)i * 6);
+            int flt = Off32(t, fv, rec + 2 - fv);
+            if (flt == 0) continue;
+            uint records = R.U32(t, flt + 6);
+            bool intersects = false;
+            for (uint j = 0; j < records && !intersects; j++)
+            {
+                int list = Off32(t, flt, 10 + ((int)j * 8) + 4);
+                if (list == 0) continue;
+                int ln = R.U16(t, list);
+                for (int k = 0; k < ln && !intersects; k++) intersects = lookupIndexes.ContainsKey(R.U16(t, list + 2 + (k * 2)));
+            }
+            if (intersects) featureIndexes.Add(R.U16(t, rec));
+        }
     }
 
     public static bool FeatureIntersectsLookupIndexes(ReadOnlySpan<byte> t, int f, Dictionary<uint, uint> lookupIndexes)
@@ -114,11 +134,7 @@ internal static class FeatureVariationsSubset
             }
         }
         bool lookupRecords = false;
-        if ((version & 0xFFFF) >= 1)
-        {
-            // TODO(subset): lookup variation records (FeatureVariations 1.1) are not subset yet.
-            if (s.AllocateSize(4) < 0) return false;
-        }
+        if ((version & 0xFFFF) >= 1) lookupRecords = LayoutConditions.SubsetLookupVariationRecords(c, l, t, fv);
         return len > 0 || lookupRecords;
     }
 
@@ -165,9 +181,22 @@ internal static class FeatureVariationsSubset
                 }
                 continue;
             }
-            // TODO(subset): condition formats 2-5 (subset_lookup_condition).
-            s.CheckSuccess(false);
-            return false;
+            len++;
+            if (!s.ExtendSize(outp, 2 + (len * 4L))) return false;
+            s.PutU16(outp, len);
+            int offsetPos = outp + 2 + (int)((len - 1) * 4);
+            s.Push();
+            LayoutConditions.Result result = LayoutConditions.SubsetLookupCondition(c, t, l.TableTag == OtTags.Gpos, cond, 64, true);
+            // A false condition must not become a null (true) ConditionSet.
+            if (result == LayoutConditions.Result.False)
+                result = LayoutConditions.SerializeConstant(s, false) ? LayoutConditions.Result.Keep : LayoutConditions.Result.Error;
+            if (result == LayoutConditions.Result.Error)
+            {
+                s.PopDiscard();
+                s.CheckSuccess(false);
+                return false;
+            }
+            s.AddLink(offsetPos, 4, s.PopPack());
         }
         return len > 0;
     }

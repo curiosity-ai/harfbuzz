@@ -70,13 +70,18 @@ internal static class GdefSubset
                 if (VarStore(t) != 0)
                 {
                     Var.ItemVariations itemVars = new();
-                    if (!s.CheckSuccess(itemVars.Instantiate(arr, VarStore(t), plan, true, true, plan.GdefVarstoreInnerMaps))) return false;
+                    if (!s.CheckSuccess(itemVars.Instantiate(arr, VarStore(t), plan, true, true, plan.GdefVarstoreInnerMaps, true))) return false;
                     s.Push();
                     subsetVarstore = itemVars.Serialize(s, plan.AxisTags);
                     if (subsetVarstore) s.AddLink(outp + 14, 4, s.PopPack());
                     else s.PopDiscard();
                     varstoreIndex = s.LastAddedChildIndex();
                     RemapVaridxAfterInstantiation(itemVars.VaridxMap, plan.LayoutVariationIdxDeltaMap);
+                    foreach (long key in plan.LayoutConditionIdxValueMap.Keys.ToArray())
+                    {
+                        (uint idx, int value) = plan.LayoutConditionIdxValueMap[key];
+                        plan.LayoutConditionIdxValueMap[key] = (itemVars.VaridxMap.TryGetValue(idx, out uint n) ? n : 0xFFFFFFFF, value);
+                    }
                 }
             }
             else

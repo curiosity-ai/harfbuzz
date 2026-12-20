@@ -402,6 +402,8 @@ internal sealed class Serializer
     public Span<byte> Span(int pos, int len) => Buf.AsSpan(pos, len);
     public void PutU8(int pos, uint v) => Buf[pos] = (byte)v;
     public void PutU16(int pos, uint v) => BinaryPrimitives.WriteUInt16BigEndian(Buf.AsSpan(pos), (ushort)v);
+    public uint GetU8(int pos) => Buf[pos];
+
     public void PutI16(int pos, int v) => BinaryPrimitives.WriteInt16BigEndian(Buf.AsSpan(pos), (short)v);
     public void PutU24(int pos, uint v)
     {

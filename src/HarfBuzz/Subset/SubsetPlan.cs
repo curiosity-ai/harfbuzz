@@ -117,6 +117,12 @@ public sealed partial class SubsetPlan
 
     internal readonly Dictionary<uint, (uint NewIdx, int Delta)> LayoutVariationIdxDeltaMap = [];
 
+    /// <summary><c>layout_condition_values</c>: ConditionValue (table, offset) → (varIdx, default value).</summary>
+    internal readonly Dictionary<long, (uint VarIdx, int Default)> LayoutConditionValues = [];
+
+    /// <summary><c>layout_condition_idx_value_map</c>: ConditionValue → its instanced (varIdx, default value).</summary>
+    internal readonly Dictionary<long, (uint VarIdx, int Default)> LayoutConditionIdxValueMap = [];
+
     internal readonly Dictionary<uint, AxisRange> AxesLocation = [];
     internal readonly Dictionary<uint, AxisRange> AxesLocationPreAvar = [];
     internal readonly Dictionary<uint, List<ContourPoint>> NewGidContourPointsMap = [];

@@ -29,9 +29,16 @@ internal static class LayoutVarIndices
         Set varidxSet = new();
         VarIndicesContext c = new(varidxSet, plan.GlyphsetGsubValue, plan.GposLookups);
         GdefCollect(c, gdef);
-        // TODO(instancer): GSUB/GPOS FeatureVariations condition variation indices (formats 2-5).
+        Dictionary<long, (uint VarIdx, int Default)>? conditionValues =
+            plan.HasNormalizedCoords && !plan.AllAxesPinned ? plan.LayoutConditionValues : null;
+        GsubGpos gsub = plan.Source.Ot.Gsub;
+        if (gsub.HasData) LayoutConditions.CollectFeatureVariationIndices(gsub.Table, gsub.FeatureVariations, varidxSet, conditionValues, false);
         GsubGpos gpos = plan.Source.Ot.Gpos;
-        if (gpos.HasData) GposCollect(c, gpos.Table.ToArray());
+        if (gpos.HasData)
+        {
+            LayoutConditions.CollectFeatureVariationIndices(gpos.Table, gpos.FeatureVariations, varidxSet, conditionValues, true);
+            GposCollect(c, gpos.Table.ToArray());
+        }
         if (!plan.DropTables.Has(OtTags.Math))
         {
             byte[] math = plan.Source.ReferenceTable(new Tag(OtTags.Math)).ToArray();

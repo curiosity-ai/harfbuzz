@@ -134,15 +134,103 @@ internal sealed class ItemVariations
 
     internal static string RegionKey(SortedDictionary<uint, AxisRange> r) => new TupleDelta { AxisTuples = r }.AxisKey();
 
-    /// <summary><c>instantiate</c> (without layout conditions).</summary>
-    public bool Instantiate(byte[] t, int ivs, SubsetPlan plan, bool optimize = true, bool useNoVariationIdx = true, IncBimap[]? innerMaps = null)
+    /// <summary><c>instantiate</c>; <paramref name="layoutConditions"/> also instances the GDEF ConditionValues.</summary>
+    public bool Instantiate(byte[] t, int ivs, SubsetPlan plan, bool optimize = true, bool useNoVariationIdx = true, IncBimap[]? innerMaps = null,
+        bool layoutConditions = false)
     {
         if (!CreateFromItemVarStore(t, ivs, plan.AxesOldIndexTagMap, innerMaps)) return false;
         // avar2 partial instancing: cull unreachable regions.
         if (plan.HasAvar2 && plan.Avar2ReachableRanges.Count != 0)
             foreach (TupleVariations vt in _vars) vt.CullUnreachable(plan.Avar2ReachableRanges);
-        if (!InstantiateTupleVars(plan.AxesLocation, plan.AxesTripleDistances)) return false;
+        if (!InstantiateTupleVars(plan.AxesLocation, plan.AxesTripleDistances, !layoutConditions)) return false;
+        if (layoutConditions && (!InstantiateConditionValues(plan, t, ivs) || !BuildRegionList())) return false;
         return AsItemVarStore(optimize, useNoVariationIdx);
+    }
+
+    /// <summary>
+    /// <c>instantiate_condition_values</c>: each layout ConditionValue's instanced (varIdx, default), in a private
+    /// row scaled to keep its sign exact when the shared row's integer rounding would lose it.
+    /// </summary>
+    private bool InstantiateConditionValues(SubsetPlan plan, byte[] t, int ivs)
+    {
+        Dictionary<long, (uint VarIdx, int Default)> conditionMap = plan.LayoutConditionIdxValueMap;
+        conditionMap.Clear();
+        if (plan.LayoutConditionValues.Count == 0) return true;
+        List<(long Key, uint Idx, int Value)> conditions = [];
+        foreach ((long key, (uint idx, int value)) in plan.LayoutConditionValues) conditions.Add((key, idx, value));
+        // Row order must not depend on where the source conditions are.
+        conditions.Sort(static (a, b) => a.Idx != b.Idx ? a.Idx.CompareTo(b.Idx) : a.Value.CompareTo(b.Value));
+        Dictionary<uint, uint> outerMap = [];
+        uint newOuter = 0;
+        for (int i = 0; i < plan.GdefVarstoreInnerMaps.Length; i++)
+            if (plan.GdefVarstoreInnerMaps[i].Population != 0) outerMap[(uint)i] = newOuter++;
+        foreach ((long key, uint oldIdx, int defaultValue) in conditions)
+        {
+            double value = defaultValue + Layout.LayoutConditions.GetDeltaDouble(t, ivs, oldIdx, plan.NormalizedCoords);
+            uint oldOuter = oldIdx >> 16;
+            if (!outerMap.TryGetValue(oldOuter, out uint outer)) continue;
+            uint inner = plan.GdefVarstoreInnerMaps[oldOuter][oldIdx & 0xFFFF];
+            uint idx = (outer << 16) | inner;
+            if (outer >= _vars.Count || inner >= _varDataNumRows[(int)outer]) continue;
+
+            List<TupleDelta> tuples = _vars[(int)outer].TupleVars;
+            double maximum = Math.Abs(value);
+            bool variable = false;
+            foreach (TupleDelta tuple in tuples)
+            {
+                if (inner >= tuple.DeltasX.Length) return false;
+                float delta = tuple.DeltasX[inner];
+                variable |= delta != 0f;
+                maximum = Math.Max(maximum, Math.Abs((double)delta));
+            }
+            if (!variable)
+            {
+                conditionMap[key] = (Layout.LayoutSubset.NoVariationsIndex, value > 0 ? 1 : 0);
+                continue;
+            }
+            double scale = 1.0;
+            while (maximum * scale > int.MaxValue) scale *= 0.5;
+            // Positive rescaling preserves the Boolean boundary: prefer exact integers, else use 32-bit precision.
+            while (maximum * scale * 2 <= int.MaxValue)
+            {
+                bool integral = value * scale == Math.Round(value * scale);
+                foreach (TupleDelta tuple in tuples)
+                    integral &= tuple.DeltasX[inner] * scale == Math.Round(tuple.DeltasX[inner] * scale);
+                if (integral) break;
+                scale *= 2;
+            }
+            int defaultScaled = (int)Math.Round(value * scale, MidpointRounding.AwayFromZero);
+            if (scale != 1.0 || defaultScaled < -32768 || defaultScaled > 32767)
+            {
+                // A condition may share its row with a positioning value: give it a private copy before rounding.
+                TupleVariations privateRow = new();
+                foreach (TupleDelta tuple in tuples)
+                {
+                    if (tuple.DeltasX[inner] == 0f) continue;
+                    privateRow.TupleVars.Add(new TupleDelta
+                    {
+                        AxisTuples = new SortedDictionary<uint, AxisRange>(tuple.AxisTuples),
+                        Indices = [true],
+                        DeltasX = [(float)Math.Round(tuple.DeltasX[inner] * scale, MidpointRounding.AwayFromZero)],
+                    });
+                }
+                if (_vars.Count >= 0xFFFF) return false;
+                idx = (uint)_vars.Count << 16;
+                _vars.Add(privateRow);
+                _varDataNumRows.Add(1);
+                if (defaultScaled < -32768 || defaultScaled > 32767)
+                {
+                    // Keep the Boolean result in the int16 default; a neutral region carries the excess, in exact parts.
+                    int bias = defaultScaled - Math.Clamp(defaultScaled, -32768, 32767);
+                    defaultScaled -= bias;
+                    int high = bias / 65536 * 65536;
+                    foreach (int part in (ReadOnlySpan<int>)[high, bias - high])
+                        if (part != 0) AddTuple((int)(idx >> 16), [], 0, part, 1);
+                }
+            }
+            conditionMap[key] = (idx, defaultScaled);
+        }
+        return true;
     }
 
     /// <summary><c>create_from_item_varstore</c>.</summary>

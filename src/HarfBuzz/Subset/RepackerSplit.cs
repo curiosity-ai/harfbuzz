@@ -23,8 +23,36 @@ internal static partial class Repacker
 
     private static int ValueLen(uint format) => System.Numerics.BitOperations.PopCount(format & 0xFFFF);
 
-    private sealed partial class Graph
+    internal sealed partial class Graph
     {
+        /// <summary><c>normalize</c>: sorts the links of every object and zeroes their offset fields.</summary>
+        public void Normalize()
+        {
+            foreach (Vertex v in Vertices)
+            {
+                v.SortRealLinks();
+                foreach (SerializeLink l in v.RealLinks) v.Data.AsSpan(l.Position, l.Width).Clear();
+            }
+        }
+
+        /// <summary><c>operator==</c>: the graphs reachable from the roots have equal bytes and links.</summary>
+        public bool StructurallyEquals(Graph other) =>
+            VertexEquals(RootIdx, other.RootIdx, other);
+
+        private bool VertexEquals(uint a, uint b, Graph other)
+        {
+            Vertex va = Vertices[(int)a], vb = other.Vertices[(int)b];
+            if (!va.Bytes.SequenceEqual(vb.Bytes) || va.RealLinks.Count != vb.RealLinks.Count) return false;
+            for (int i = 0; i < va.RealLinks.Count; i++)
+            {
+                SerializeLink la = va.RealLinks[i], lb = vb.RealLinks[i];
+                if (la.Width != lb.Width || la.IsSigned != lb.IsSigned || la.Whence != lb.Whence || la.Position != lb.Position || la.Bias != lb.Bias)
+                    return false;
+                if (!VertexEquals((uint)la.ObjIdx, (uint)lb.ObjIdx, other)) return false;
+            }
+            return true;
+        }
+
         /// <summary><c>index_for_offset</c> with its errors (out of bounds, no link at the offset) thrown.</summary>
         public uint IndexForOffsetChecked(uint node, int position)
         {
@@ -220,7 +248,7 @@ internal static partial class Repacker
 
     // ---- gsubgpos_graph_context_t / Lookup ----
 
-    private sealed partial class GsubGposContext
+    internal sealed partial class GsubGposContext
     {
         public readonly Dictionary<uint, List<uint>> SplitSubtables = [];
     }
@@ -232,7 +260,7 @@ internal static partial class Repacker
     }
 
     /// <summary><c>Lookup::split_subtables_if_needed</c>.</summary>
-    private static void SplitSubtablesIfNeeded(GsubGposContext c, uint thisIndex)
+    internal static void SplitSubtablesIfNeeded(GsubGposContext c, uint thisIndex)
     {
         Graph g = c.G;
         byte[] lookup = g.Vertices[(int)thisIndex].Data;
@@ -629,15 +657,19 @@ internal static partial class Repacker
                 if (len < 10 || len < 10L + (2L * U16(d, 8))) return [];
                 return SplitPairPosFormat1(c, objIdx);
             case 2:
-            {
-                if (len < 16) return [];
-                long class1RecordSize = (long)U16(d, 14) * 2 * (ValueLen(U16(d, 4)) + ValueLen(U16(d, 6)));
-                if (len - 16 < class1RecordSize * U16(d, 12)) return [];
-                return SplitPairPosFormat2(c, objIdx);
-            }
+                return PairPosFormat2Sanitize(v) ? SplitPairPosFormat2(c, objIdx) : [];
             default:
                 return []; // 24-bit formats already have widened offsets; leave them unsplit.
         }
+    }
+
+    /// <summary><c>graph::PairPosFormat2::sanitize</c>.</summary>
+    internal static bool PairPosFormat2Sanitize(Vertex v)
+    {
+        byte[] d = v.Data;
+        if (v.Size < 16) return false;
+        long class1RecordSize = (long)U16(d, 14) * 2 * (ValueLen(U16(d, 4)) + ValueLen(U16(d, 6)));
+        return v.Size - 16 >= class1RecordSize * U16(d, 12);
     }
 
     private static List<uint> SplitPairPosFormat1(GsubGposContext c, uint thisIndex)
@@ -894,13 +926,14 @@ internal static partial class Repacker
         return v;
     }
 
-    /// <summary><c>AnchorMatrix::sanitize</c>.</summary>
+    /// <summary><c>graph::AnchorMatrix::sanitize</c>.</summary>
+    internal static bool AnchorMatrixSanitize(Vertex v, uint classCount) =>
+        v.Size >= 2 && (ulong)(v.Size - 2) >= 2UL * classCount * U16(v.Data, 0);
+
     private static Vertex SanitizedAnchorMatrix(Graph g, uint index, uint classCount)
     {
         Vertex v = g.Vertices[(int)index];
-        if (v.Size < 2) throw new RepackException("sanitize failure");
-        ulong need = 2UL * classCount * U16(v.Data, 0);
-        if ((ulong)(v.Size - 2) < need) throw new RepackException("sanitize failure");
+        if (!AnchorMatrixSanitize(v, classCount)) throw new RepackException("sanitize failure");
         return v;
     }
 

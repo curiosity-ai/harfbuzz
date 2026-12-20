@@ -7,13 +7,13 @@ namespace HarfBuzz.Subset;
 internal static partial class Repacker
 {
     private const int MaxIterations = 500;
-    private const int MaxVertices = 800000;
+    internal const int MaxVertices = 800000;
     private const int MaxSpaces = 8000;
     private const uint Invalid = 0xFFFFFFFF;
 
-    private sealed class RepackException(string message) : Exception(message);
+    internal sealed class RepackException(string message) : Exception(message);
 
-    private sealed class Vertex
+    internal sealed class Vertex
     {
         public long Distance;
         public uint Space;
@@ -202,39 +202,44 @@ internal static partial class Repacker
         }
     }
 
-    private sealed partial class Graph
+    internal sealed partial class Graph
     {
         public readonly List<Vertex> Vertices = [];
         public List<uint> Ordering = [];
         private bool _parentsInvalid = true, _distanceInvalid = true, _positionsInvalid = true;
         private readonly List<uint> _numRootsForSpace = [1];
 
-        public static Graph Create(IReadOnlyList<SerializeObject?> objects, byte[] buf)
+        public static Graph Create(IReadOnlyList<SerializeObject?> objects, byte[] buf) =>
+            Create(objects.Count, i => objects[i] is { } o
+                ? new Vertex
+                {
+                    Data = buf.AsSpan(o.Head, o.Tail - o.Head).ToArray(),
+                    Size = o.Tail - o.Head,
+                    RealLinks = [.. o.RealLinks],
+                    VirtualLinks = [.. o.VirtualLinks],
+                }
+                : null);
+
+        /// <summary><c>graph_t::create</c> over <paramref name="count"/> packed objects (the first may be the nil object).</summary>
+        public static Graph Create(int count, Func<int, Vertex?> vertexAt)
         {
-            if (objects.Count > MaxVertices) throw new RepackException("limit");
+            if (count > MaxVertices) throw new RepackException("limit");
             Graph g = new();
             bool removedNil = false;
-            int count = objects.Count;
             uint[] ordering = new uint[count];
             int order = count;
             int skip = 0;
             for (int i = 0; i < count; i++)
             {
-                if (i == 0 && objects[i] is null)
+                Vertex? vertex = vertexAt(i);
+                if (i == 0 && vertex is null)
                 {
                     removedNil = true;
                     order--;
                     skip++;
                     continue;
                 }
-                SerializeObject o = objects[i]!;
-                Vertex v = new()
-                {
-                    Data = buf.AsSpan(o.Head, o.Tail - o.Head).ToArray(),
-                    Size = o.Tail - o.Head,
-                    RealLinks = [.. o.RealLinks],
-                    VirtualLinks = [.. o.VirtualLinks],
-                };
+                Vertex v = vertex ?? throw new RepackException("invalid object");
                 g.Vertices.Add(v);
                 ValidateLinks(v, count, removedNil);
                 uint objIdx = (uint)(i - skip);
@@ -263,10 +268,10 @@ internal static partial class Repacker
             HashSet<int> assigned = [];
             foreach (SerializeLink l in v.RealLinks)
             {
-                if (l.ObjIdx >= numObjects || (removedNil && l.ObjIdx == 0)) throw new RepackException("invalid object index");
+                if (l.ObjIdx < 0 || l.ObjIdx >= numObjects || (removedNil && l.ObjIdx == 0)) throw new RepackException("invalid object index");
                 int start = l.Position, end = start + l.Width - 1;
                 if (l.Width is < 2 or > 4) throw new RepackException("invalid link width");
-                if (end < start || end >= v.TableSize) throw new RepackException("link out of bounds");
+                if (start < 0 || end < start || end >= v.TableSize) throw new RepackException("link out of bounds");
                 for (int b = start; b <= end; b++)
                     if (!assigned.Add(b)) throw new RepackException("overlapping links");
             }
@@ -274,7 +279,7 @@ internal static partial class Repacker
 
         public uint RootIdx => Ordering[0];
 
-        private void IsFullyConnected()
+        public void IsFullyConnected()
         {
             UpdateParents();
             if (Vertices[(int)RootIdx].IncomingEdges != 0) throw new RepackException("orphaned");
@@ -417,7 +422,7 @@ internal static partial class Repacker
             }
         }
 
-        private void FindSubgraph(uint node, Dictionary<uint, uint> subgraph)
+        public void FindSubgraph(uint node, Dictionary<uint, uint> subgraph)
         {
             TraverseBfs(node, (_, _, child, depth) =>
             {
@@ -432,7 +437,7 @@ internal static partial class Repacker
             });
         }
 
-        private void FindSubgraph(uint node, Set subgraph)
+        public void FindSubgraph(uint node, Set subgraph)
         {
             TraverseBfs(node, (_, _, child, _) =>
             {
@@ -442,7 +447,7 @@ internal static partial class Repacker
             });
         }
 
-        private void Find32BitRoots(uint node, Set found)
+        public void Find32BitRoots(uint node, Set found)
         {
             Set visited = new();
             TraverseBfs(node, (parent, link, child, _) =>
@@ -582,7 +587,7 @@ internal static partial class Repacker
             return true;
         }
 
-        private void DuplicateSubgraph(uint node, Dictionary<uint, uint> indexMap)
+        public void DuplicateSubgraph(uint node, Dictionary<uint, uint> indexMap)
         {
             TraverseBfs(node, (_, _, child, _) =>
             {
@@ -873,7 +878,7 @@ internal static partial class Repacker
                 foreach (SerializeLink link in v.RealLinks)
                 {
                     if (link.Width == 0) continue;
-                    if (link.Position > v.TableSize || v.TableSize - link.Position < link.Width)
+                    if (link.Position < 0 || link.Position > v.TableSize || v.TableSize - link.Position < link.Width)
                     {
                         c.Err(SerializeError.Other);
                         continue;
@@ -889,12 +894,16 @@ internal static partial class Repacker
         }
     }
 
-    public static byte[]? ResolveOverflows(IReadOnlyList<SerializeObject?> packed, byte[] buf, uint tag, int maxRounds = 32)
+    public static byte[]? ResolveOverflows(IReadOnlyList<SerializeObject?> packed, byte[] buf, uint tag, int maxRounds = 32) =>
+        ResolveOverflows(() => Graph.Create(packed, buf), tag, maxRounds, false);
+
+    /// <summary><c>hb_resolve_overflows</c>.</summary>
+    internal static byte[]? ResolveOverflows(Func<Graph> create, uint tag, int maxRounds, bool recalculateExtensions)
     {
         try
         {
-            Graph g = Graph.Create(packed, buf);
-            ResolveGraphOverflows(tag, maxRounds, false, g);
+            Graph g = create();
+            ResolveGraphOverflows(tag, maxRounds, recalculateExtensions, g);
             return g.Serialize();
         }
         catch (RepackException e)
@@ -904,7 +913,7 @@ internal static partial class Repacker
         }
     }
 
-    private static void ResolveGraphOverflows(uint tag, int maxRounds, bool alwaysRecalculateExtensions, Graph g)
+    internal static void ResolveGraphOverflows(uint tag, int maxRounds, bool alwaysRecalculateExtensions, Graph g)
     {
         g.SortShortestDistance();
         if (!g.WillOverflow()) return;
@@ -958,7 +967,7 @@ internal static partial class Repacker
     }
 
     /// <summary><c>gsubgpos_graph_context_t</c>.</summary>
-    private sealed partial class GsubGposContext
+    internal sealed partial class GsubGposContext
     {
         public uint TableTag;
         public Graph G = null!;
@@ -972,24 +981,28 @@ internal static partial class Repacker
         {
             Vertex rootV = g.Vertices[(int)g.RootIdx];
             byte[] root = rootV.Data;
-            // GSTAR::sanitize (GSUBGPOS::get_size). The offsets themselves are links, so lookupList2 reads 0 and
-            // find_lookups always takes the 16-bit LookupList.
+            // GSTAR::sanitize (GSUBGPOS::get_size).
             if (rootV.Size < 10 || U16(root, 0) != 1) return null;
             int minor = U16(root, 2);
             int size = 10 + (minor >= 1 ? 4 : 0) + (minor >= 2 ? 12 : 0);
             if (rootV.Size < size) return null;
             GsubGposContext c = new() { TableTag = tag, G = g };
-            uint list = g.IndexForOffset(g.RootIdx, 8);
+            // get_lookup_list_field_offset: the 32-bit lookupList2 of a 1.2 table when it is set, whose
+            // LookupList has 32-bit offsets (find_lookups<MediumTypes>: MediumTypes::HBLUINT).
+            bool medium = minor >= 2 && (root[22] | root[23] | root[24] | root[25]) != 0;
+            int listField = medium ? 22 : 8;
+            int offSize = medium ? 4 : 2;
+            uint list = g.IndexForOffset(g.RootIdx, listField);
             if (list == Invalid) throw new RepackException("invalid");
             c.LookupListIndex = list;
             Vertex llV = g.Vertices[(int)list];
             byte[] ll = llV.Data;
             if (llV.Size < 2) return null;
             int n = U16(ll, 0);
-            if (llV.Size < 2 * n) return null;
+            if (llV.Size < offSize * n) return null;
             for (int i = 0; i < n; i++)
             {
-                uint lookup = g.IndexForOffset(list, 2 + (i * 2));
+                uint lookup = g.IndexForOffset(list, 2 + (i * offSize));
                 if (lookup == Invalid) throw new RepackException("invalid");
                 if (!LookupSanitize(g.Vertices[(int)lookup])) continue;
                 c.Lookups.Add(lookup);
@@ -1123,7 +1136,7 @@ internal static partial class Repacker
         }
     }
 
-    private static void AssignSpacesAndSort(Graph g)
+    internal static void AssignSpacesAndSort(Graph g)
     {
         if (g.AssignSpaces()) g.SortShortestDistance();
         else g.SortShortestDistanceIfNeeded();
@@ -1161,7 +1174,7 @@ internal static partial class Repacker
         return true;
     }
 
-    private static bool ResolveSharedOverflow(List<(uint Parent, uint Child)> overflows, int index, Graph g)
+    internal static bool ResolveSharedOverflow(List<(uint Parent, uint Child)> overflows, int index, Graph g)
     {
         (uint rParent, uint rChild) = overflows[index];
         Set parents = new();

@@ -439,8 +439,11 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
       hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, avar2, varc, colr
       (4 of test-subset-colr.c; the rest is parked unported): 0 failing, 0 skipped
-- [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
-      instancer); `hb_subset_depend_from_face_or_fail`
+- [x] `hb_subset_serialize_or_fail` (`SubsetSerialize.SerializeOrFail`, hb-subset-serialize.cc); `RepackerTests` ports
+      src/test-repacker.cc (all 60 tests: graph operations, sorting, duplication, isolation, spaces, extension
+      promotion incl. 1.2 LookupList2, PairPos 1/2, MarkBasePos and LigatureSubst splits, sanitize overflows) and
+      `SubsetRepackerApiTests` test/api/test-subset-repacker.c (2/2)
+- [ ] Not yet ported API tests: test-subset.c, colr, math, gvar; `hb_subset_depend_from_face_or_fail`
 - [x] Beyond-64k tables: HHEA/VHEA with their 32-bit numberOfLongMetrics (HMTX/VMTX subset), GLYF/LOCA/MAXP and
       cmap 15 (on the merged beyond-64k reading); the 4 beyond-64k API tests pass. `Face.ReferenceBlob` now sorts
       the table directory by tag and sets head.checkSumAdjustment (as `serialize_single`), and the subsetter

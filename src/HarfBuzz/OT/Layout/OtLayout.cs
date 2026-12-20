@@ -235,9 +235,10 @@ internal static class OtLayout
         Buffer buffer = c.Buffer;
         while (buffer.Successful)
         {
-            GlyphInfo[] info = buffer.Info;
+            // The scan over every glyph for every lookup (the subtables do not change the mask or props).
+            ReadOnlySpan<GlyphInfo> info = buffer.Info.AsSpan(0, buffer.Len);
             int j = buffer.Idx;
-            while (j < buffer.Len && !(l.Digest.MayHave(info[j].Codepoint) && (info[j].Mask & c.LookupMask) != 0 && c.CheckGlyphProperty(info[j], c.LookupProps)))
+            while ((j = l.Digest.FindFirst(info, j, c.LookupMask)) < info.Length && !c.CheckGlyphProperty(info[j], c.LookupProps))
             {
                 j++;
             }

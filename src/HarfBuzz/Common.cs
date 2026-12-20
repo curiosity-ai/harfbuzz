@@ -584,6 +584,26 @@ internal struct SetDigest
         _m2 |= o._m2;
     }
 
+    /// <summary>
+    /// The first index from <paramref name="start"/> whose glyph may be in the set and has a bit of
+    /// <paramref name="mask"/>, or the length: the lookup loops' scan, kept small so it stays in registers.
+    /// </summary>
+    public readonly int FindFirst(ReadOnlySpan<GlyphInfo> info, int start, uint mask)
+    {
+        ulong m0 = _m0, m1 = _m1, m2 = _m2;
+        int j = start;
+        for (; (uint)j < (uint)info.Length; j++)
+        {
+            uint g = info[j].Codepoint;
+            if ((m0 & (1UL << (int)((g >> 4) & 63))) != 0 && (m1 & (1UL << (int)(g & 63))) != 0 && (m2 & (1UL << (int)((g >> 6) & 63))) != 0
+                && (info[j].Mask & mask) != 0)
+            {
+                return j;
+            }
+        }
+        return Math.Max(j, start);
+    }
+
     public readonly bool MayHave(uint g) =>
         (_m0 & (1UL << (int)((g >> 4) & 63))) != 0 && (_m1 & (1UL << (int)(g & 63))) != 0 && (_m2 & (1UL << (int)((g >> 6) & 63))) != 0;
 

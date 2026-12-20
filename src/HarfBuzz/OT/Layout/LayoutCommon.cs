@@ -707,6 +707,9 @@ internal sealed class LookupInfo
     /// </summary>
     public SetDigest[]?[] SetDigests = [];
 
+    /// <summary>The above per subtable in one array, for the apply loop (one bounds check per subtable).</summary>
+    public SubtableAccel[] Accels = [];
+
     /// <summary>
     /// Whether one of the cached subtables uses a class cache in the glyphs' syllable byte while the lookup is
     /// applied forward: the (Chain)ContextFormat2 subtable with the costliest class definitions
@@ -714,6 +717,9 @@ internal sealed class LookupInfo
     /// </summary>
     public bool HasCacheUser;
 }
+
+/// <summary>What the apply loop needs of a lookup subtable: its first-glyph digest, offset, type and caches.</summary>
+internal readonly record struct SubtableAccel(SetDigest Digest, int Offset, int Type, ushort[]? Cache, SetDigest[]? SetDigests);
 
 /// <summary>
 /// The cache array of a (Chain)ContextFormat2 subtable: its <see cref="MappingCache"/> blocks (coverage and input
@@ -1373,6 +1379,11 @@ internal sealed class GsubGpos
                 SetDigest second = SecondDigest(t, subs[i], types[i]);
                 info.DigestSecond.Union(second);
             }
+        }
+        info.Accels = new SubtableAccel[subs.Count];
+        for (int i = 0; i < subs.Count; i++)
+        {
+            info.Accels[i] = new SubtableAccel(info.SubtableDigests[i], subs[i], types[i], info.SubtableCaches[i], info.SetDigests[i]);
         }
         // HarfBuzz gives the syllable-byte cache to the costliest subtable even beyond the cached ones; without a
         // cache array to mark, that subtable applies uncached (the same output).

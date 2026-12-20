@@ -870,14 +870,13 @@ internal sealed partial class ApplyContext
     public bool ApplyLookupSubtables(LookupInfo l)
     {
         uint glyph = Buffer.Cur().Codepoint;
-        for (int i = 0; i < l.Subtables.Length; i++)
+        foreach (ref readonly SubtableAccel s in l.Accels.AsSpan())
         {
-            int sub = l.Subtables[i];
-            if (sub == 0 || !l.SubtableDigests[i].MayHave(glyph))
+            if (s.Offset == 0 || !s.Digest.MayHave(glyph))
             {
                 continue;
             }
-            bool applied = TableIndex == 0 ? ApplySubst(l.SubtableTypes[i], sub, l.SubtableCaches[i], l.SetDigests[i]) : ApplyPos(l.SubtableTypes[i], sub, l.SubtableCaches[i], l.SetDigests[i]);
+            bool applied = TableIndex == 0 ? ApplySubst(s.Type, s.Offset, s.Cache, s.SetDigests) : ApplyPos(s.Type, s.Offset, s.Cache, s.SetDigests);
             if (applied)
             {
                 return true;

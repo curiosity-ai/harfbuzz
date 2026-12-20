@@ -369,9 +369,8 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **1096 / 1132 byte-identical.** Every suite is at 100 % except:
-instantiate_cff2 (0/1), instantiate_cff2_partial (0/16), instantiate_cff2_tsb (0/1),
-instantiate_cff2_update_metrics (0/2), downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (CFF2 instancing and the
+fallback) with per-suite baselines. **1100 / 1132 byte-identical.** Every suite is at 100 % except:
+instantiate_cff2_partial (0/16) (CFF2 partial instancing), downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (the
 CFF2→CFF1 downgrade), avar2_region_endpoints (0/6), avar2_region_endpoints_negative (0/6),
 avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
 
@@ -402,9 +401,11 @@ avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
       instancing of glyf/gvar (`Tables/GlyfInstancer.cs`, `Var/GvarSubset.cs`), cvar→cvt, HVAR/VVAR, MVAR, GDEF
       var store + GPOS/GDEF device deltas, FeatureVariations (collect_feature_substitutes_with_variations,
       condition formats 1-5 classified/evaluated), COLRv1 (paint value deltas, scale→transform rewrites,
-      non-negative radial gradients, instanced var store and delta-set index map), STAT, fvar, avar v1,
+      non-negative radial gradients, instanced var store and delta-set index map), CFF2 full instancing
+      (blends resolved at the instance, absolute-coordinate rounding `cff2_cs_rounding_t`, Private DICT blends,
+      `update_instance_metrics_map_from_cff2`), STAT, fvar, avar v1,
       OS/2/hhea/post metrics, head bbox
-- [ ] Instancer still missing: CFF2 instancing + CFF2→CFF1 downgrade (`hb-subset-cff2.cc` instancing plan,
+- [ ] Instancer still missing: CFF2 partial instancing + CFF2→CFF1 downgrade (`cff2_instancing_plan_t`,
       `hb-subset-cff2-round.hh`, `hb-subset-cff2-to-cff1.hh`, `hb-cff-specializer.hh`,
       `hb-cff-width-optimizer.hh`), avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
@@ -416,7 +417,7 @@ avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
       (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
       hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, colr (4 of
       test-subset-colr.c; the rest is parked unported): 0 failing,
-      7 skipped with reasons (2 need CFF2 instancing, 4 beyond-64k tables, 1 non-lazy GPOS sanitize)
+      7 skipped with reasons (2 need CFF2 partial instancing / the CFF1 downgrade, 4 beyond-64k tables, 1 non-lazy GPOS sanitize)
 - [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
       instancer); `hb_subset_depend_from_face_or_fail`
 - [ ] Beyond-64k tables (GLYF/LOCA/HMTX/HHEA/MAXP, cmap 15), non-lazy GPOS sanitize before subsetting

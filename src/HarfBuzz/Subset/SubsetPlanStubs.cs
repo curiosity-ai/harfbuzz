@@ -11,8 +11,6 @@ internal static partial class SubsetPlanVar
 
     public static void CollectLayoutVariationIndices(SubsetPlan plan) => Var.LayoutVarIndices.Collect(plan);
 
-    public static void UpdateInstanceMetricsMapFromCff2(SubsetPlan plan) => _ = plan;
-
 }
 
 internal static partial class SubsetClosures

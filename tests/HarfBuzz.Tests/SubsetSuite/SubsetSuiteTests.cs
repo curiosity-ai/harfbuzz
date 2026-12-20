@@ -84,10 +84,10 @@ public sealed class SubsetSuiteTests
         ["instantiate_colrv1"] = 8, // of 8
         ["colrv1_alpha_instance"] = 3, // of 3
         ["instantiate_glyf"] = 4, // of 4
-        ["instantiate_cff2"] = 0, // of 1
+        ["instantiate_cff2"] = 1, // of 1
         ["instantiate_cff2_partial"] = 0, // of 16
         ["downgrade_cff2"] = 0, // of 2
-        ["instantiate_cff2_tsb"] = 0, // of 1
+        ["instantiate_cff2_tsb"] = 1, // of 1
         ["full_instance"] = 4, // of 4
         ["instance_feature_variations"] = 2, // of 2
         ["instance_no_double_free"] = 2, // of 2
@@ -98,7 +98,7 @@ public sealed class SubsetSuiteTests
         ["collect_name_ids"] = 1, // of 1
         ["feature_params_variations"] = 5, // of 5
         ["feature_params_alternate"] = 1, // of 1
-        ["instantiate_cff2_update_metrics"] = 0, // of 2
+        ["instantiate_cff2_update_metrics"] = 2, // of 2
         ["layout.empty_ligature_offset"] = 1, // of 1
         ["glyf_partial_instancing"] = 2, // of 2
         ["glyf_iup_retry"] = 1, // of 1

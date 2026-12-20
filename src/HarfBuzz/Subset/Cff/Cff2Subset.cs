@@ -57,6 +57,23 @@ internal sealed class Cff2Accelerator
         return (uint)VarStoreReader.RegionIndexCount(T, VarStoreReader.DataSet(T, ivs, (int)major));
     }
 
+    /// <summary><c>ItemVariationStore::get_region_scalars</c> for VarData <paramref name="major"/>.</summary>
+    public float[] RegionScalars(uint major, ReadOnlySpan<int> coords)
+    {
+        uint count = RegionIndexCount(major);
+        float[] scalars = new float[count];
+        if (count == 0) return scalars;
+        int ivs = Ivs;
+        int vd = VarStoreReader.DataSet(T, ivs, (int)major);
+        int regions = VarStoreReader.Regions(T, ivs);
+        for (int i = 0; i < count; i++)
+            scalars[i] = HarfBuzz.OT.Var.ItemVariationStore.EvaluateRegion(T, regions, (int)VarStoreReader.RegionIndex(T, vd, i), coords);
+        return scalars;
+    }
+
+    /// <summary>The axis count of the region list.</summary>
+    public int AxisCount => Ivs == 0 ? 0 : VarStoreReader.RegionAxisCount(T, VarStoreReader.Regions(T, Ivs));
+
     private bool Init(Face face)
     {
         ReadOnlySpan<byte> t = T;
@@ -251,6 +268,30 @@ internal sealed class Cff2CsEnv : CsEnv
     public uint Ivs, OrigIvs, RegionCount;
     public bool SeenVsindex, SeenBlend;
 
+    /// <summary>Instancing coordinates; blends then resolve to numbers.</summary>
+    public int[] Coords = [];
+
+    /// <summary><c>round_blends</c>: round resolved blends (else keep them exact for absolute rounding).</summary>
+    public bool RoundBlends = true;
+
+    /// <summary><c>preserve_blends</c> of the environment.</summary>
+    public bool PreserveBlends = true;
+
+    private float[] _scalars = [];
+
+    public bool HaveCoords => Coords.Length != 0;
+
+    private bool DoBlend => Coords.Length != 0 && _acc.VarStore != 0 && R.U16(_acc.T, _acc.VarStore) != 0;
+
+    /// <summary><c>blend_deltas</c>.</summary>
+    public double BlendDeltas(double[] args, int start, int k)
+    {
+        double v = 0;
+        if (DoBlend && _scalars.Length == k)
+            for (int i = 0; i < k; i++) v += (double)_scalars[i] * args[start + i];
+        return v;
+    }
+
     public Cff2CsEnv(Cff2Accelerator acc, int start, int length, uint fd)
         : base(acc.T, start, length, acc.GlobalSubrs, acc.PrivateDicts[fd].LocalSubrs)
     {
@@ -265,6 +306,11 @@ internal sealed class Cff2CsEnv : CsEnv
     {
         if (SeenBlend) return;
         RegionCount = _acc.RegionIndexCount(Ivs);
+        if (DoBlend)
+        {
+            if (!SpendBudget(RegionCount, Math.Max(1, _acc.AxisCount))) SetError();
+            else _scalars = _acc.RegionScalars(Ivs, Coords);
+        }
         SeenBlend = true;
     }
 
@@ -338,10 +384,22 @@ internal abstract class Cff2CsOpset(Cff2CsEnv env) : Cff1CsOpset(env)
         }
         int start = count - (int)total;
         BlendArg?[] blends = env.Blends!;
+        if (env.HaveCoords)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                int b = start + (int)n + (i * (int)k);
+                double v = env.Args[start + i] + env.BlendDeltas(env.Args, b, (int)k);
+                env.Args[start + i] = env.RoundBlends ? Math.Round(v, MidpointRounding.AwayFromZero) : v;
+                blends[start + i] = null;
+            }
+            env.PopN((int)(k * n));
+            return;
+        }
         for (int i = 0; i < n; i++)
         {
             int b = start + (int)n + (i * (int)k);
-            if (PreserveBlends)
+            if (PreserveBlends && env.PreserveBlends)
             {
                 for (int j = 0; j < k; j++)
                 {
@@ -378,12 +436,23 @@ internal sealed class Cff2FlattenOpset(Cff2CsEnv env, StrBuff flat, bool dropHin
 {
     private bool _emittedBlend;
 
+    /// <summary><c>flatten_param_t::rounding</c>: rounds absolute coordinates of a fully instanced glyph.</summary>
+    public Cff2CsRounding? Rounding;
+
     protected override bool PreserveBlends => true;
 
     public void DropGlyphOutline() => flat.Clear();
 
     protected override void FlushArgsAndOp(uint op)
     {
+        bool skip = op == CffOp.Return || op == CffOp.EndChar ||
+                    (dropHints && (op == CffOp.Hstem || op == CffOp.Hstemhm || op == CffOp.Vstem || op == CffOp.Vstemhm ||
+                                   op == CffOp.Hintmask || op == CffOp.Cntrmask));
+        if (!skip && Rounding is not null && !Rounding.Round(op, Env.Args.AsSpan(0, Env.ArgCount)))
+        {
+            Env.SetError();
+            return;
+        }
         if (op == CffOp.Return || op == CffOp.EndChar)
         {
             // Dummy operators in CFF2.
@@ -475,6 +544,143 @@ internal sealed class Cff2FlattenOpset(Cff2CsEnv env, StrBuff flat, bool dropHin
     }
 }
 
+/// <summary><c>cff2_cs_opset_usage_t</c>: which glyphs blend (and use flex1), for absolute rounding.</summary>
+internal sealed class Cff2UsageOpset(Cff2CsEnv env, bool dropHints) : Cff2CsOpset(env)
+{
+    public bool HasBlend, HasFlex1;
+
+    protected override bool PreserveBlends => true;
+
+    protected override void FlushArgsAndOp(uint op)
+    {
+        HasFlex1 |= op == CffOp.Flex1;
+        bool counts = !(op == CffOp.Return || op == CffOp.EndChar ||
+                        (dropHints && (op == CffOp.Hstem || op == CffOp.Hstemhm || op == CffOp.Vstem || op == CffOp.Vstemhm ||
+                                       op == CffOp.Hintmask || op == CffOp.Cntrmask)));
+        if (counts)
+        {
+            BlendArg?[] blends = Env.Blends!;
+            for (int i = 0; i < Env.ArgCount; i++)
+            {
+                if (blends[i] is not null)
+                {
+                    HasBlend = true;
+                    break;
+                }
+            }
+        }
+        Env.ClearArgs();
+    }
+}
+
+/// <summary><c>cff2_cs_rounding_t</c> (fully instanced: no deltas): rounds absolute positions, not offsets.</summary>
+internal sealed class Cff2CsRounding
+{
+    private readonly double[] _point = new double[2];
+
+    private static bool RoundCoord(ref double value, ref double arg)
+    {
+        double previous = value;
+        value += arg;
+        // OpenType rounding, including negative half-integers.
+        arg = Math.Floor(value + .5) - Math.Floor(previous + .5);
+        return true;
+    }
+
+    private bool Point(int axis, ref double arg) => RoundCoord(ref _point[axis], ref arg);
+
+    private bool Alternating(Span<double> args, int axis = 0)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            Point(axis, ref args[i]);
+            axis ^= 1;
+        }
+        return true;
+    }
+
+    public bool Round(uint op, Span<double> args)
+    {
+        int n = args.Length;
+        switch (op)
+        {
+            case CffOp.Rmoveto: return n == 2 && Alternating(args);
+            case CffOp.Hmoveto:
+            case CffOp.Vmoveto: return n == 1 && Point(op == CffOp.Vmoveto ? 1 : 0, ref args[0]);
+            case CffOp.Rlineto: return n != 0 && n % 2 == 0 && Alternating(args);
+            case CffOp.Rrcurveto: return n != 0 && n % 6 == 0 && Alternating(args);
+            case CffOp.Rcurveline: return n >= 8 && (n - 2) % 6 == 0 && Alternating(args);
+            case CffOp.Rlinecurve: return n >= 8 && n % 2 == 0 && Alternating(args);
+            case CffOp.Hlineto:
+            case CffOp.Vlineto: return n != 0 && Alternating(args, op == CffOp.Vlineto ? 1 : 0);
+            case CffOp.Hhcurveto:
+            case CffOp.Vvcurveto:
+            {
+                if (n < 4 || n % 4 > 1) return false;
+                int axis = op == CffOp.Vvcurveto ? 1 : 0;
+                int i = 0;
+                if ((n & 1) != 0) Point(axis ^ 1, ref args[i++]);
+                for (; i < n; i += 4)
+                {
+                    Point(axis, ref args[i]);
+                    Point(0, ref args[i + 1]);
+                    Point(1, ref args[i + 2]);
+                    Point(axis, ref args[i + 3]);
+                }
+                return true;
+            }
+            case CffOp.Hvcurveto:
+            case CffOp.Vhcurveto:
+            {
+                if (n < 4 || n % 4 > 1) return false;
+                int axis = op == CffOp.Vhcurveto ? 1 : 0;
+                for (int i = 0; i + 4 <= n; i += 4, axis ^= 1)
+                {
+                    Point(axis, ref args[i]);
+                    Point(0, ref args[i + 1]);
+                    Point(1, ref args[i + 2]);
+                    Point(axis ^ 1, ref args[i + 3]);
+                    if (i + 5 == n) return Point(axis, ref args[i + 4]);
+                }
+                return true;
+            }
+            case CffOp.Hstem:
+            case CffOp.Hstemhm:
+            case CffOp.Vstem:
+            case CffOp.Vstemhm:
+            case CffOp.Hintmask:
+            case CffOp.Cntrmask:
+            {
+                // Stem operands are successive edges, relative to zero per operator.
+                if (n % 2 != 0) return false;
+                double stem = 0;
+                for (int i = 0; i < n; i++) RoundCoord(ref stem, ref args[i]);
+                return true;
+            }
+        }
+        if (op == CffOp.Flex)
+        {
+            if (n != 13 || !Alternating(args[..12])) return false;
+            double c = 0;
+            return RoundCoord(ref c, ref args[12]);
+        }
+        if (op == CffOp.Hflex || op == CffOp.Hflex1)
+        {
+            if (n != (op == CffOp.Hflex ? 7 : 9)) return false;
+            // These operators implicitly return to the initial y coordinate.
+            double y = _point[1];
+            for (int i = 0; i < n; i++)
+            {
+                int axis = op == CffOp.Hflex ? (i == 2 ? 1 : 0) : (i == 1 || i == 3 || i == 7 ? 1 : 0);
+                Point(axis, ref args[i]);
+            }
+            _point[1] = y;
+            return true;
+        }
+        return false;
+    }
+}
+
 /// <summary><c>cff2_cs_opset_subr_subset_t</c>.</summary>
 internal sealed class Cff2SubrSubsetOpset(Cff2CsEnv env, SubrSubsetParam param) : Cff2CsOpset(env)
 {
@@ -538,7 +744,7 @@ internal sealed class Cff2Subset
     private List<byte[]> _subsetCharstrings = [];
     private List<byte[]> _subsetGlobalSubrs = [];
     private List<byte[]>[] _subsetLocalSubrs = [];
-    private bool _dropHints, _desubroutinize;
+    private bool _dropHints, _desubroutinize, _pinned;
     private int _minCharstringsOffSize;
 
     // cff2_sub_table_info_t
@@ -555,8 +761,8 @@ internal sealed class Cff2Subset
     {
         Cff2Accelerator acc = new(c.SourceArray, c.Plan.Source);
         if (!acc.IsValid) return false;
-        // Instancing (and the CFF1 downgrade, which needs it) is not ported yet.
-        if (c.Plan.HasNormalizedCoords)
+        // Partial instancing and the CFF1 downgrade are not ported yet.
+        if (c.Plan.HasNormalizedCoords && (!c.Plan.AllAxesPinned || (c.Plan.Flags & SubsetFlags.DowngradeCff2) != 0))
         {
             c.Serializer.Err(SerializeError.Other);
             return false;
@@ -579,7 +785,10 @@ internal sealed class Cff2Subset
         _numGlyphs = _plan.NumOutputGlyphs;
         _origFdCount = _acc.FdArray.Count;
         _dropHints = (_plan.Flags & SubsetFlags.NoHinting) != 0;
-        _desubroutinize = (_plan.Flags & SubsetFlags.Desubroutinize) != 0;
+        bool instancingRequested = _plan.HasNormalizedCoords;
+        _pinned = instancingRequested && _plan.AllAxesPinned;
+        // For instancing we need the flattening path.
+        _desubroutinize = (_plan.Flags & SubsetFlags.Desubroutinize) != 0 || instancingRequested;
         _minCharstringsOffSize = (_plan.Flags & SubsetFlags.IftbRequirements) != 0 ? 4 : 0;
 
         if (_desubroutinize)
@@ -612,6 +821,23 @@ internal sealed class Cff2Subset
         byte[][] flat = new byte[count][];
         ref long budget = ref _plan.CffBudget(Cff1CsOpset.GetSubsetBudget(_t.Length));
         StrBuff buff = new();
+        bool[] roundCharstrings = new bool[count];
+        if (_plan.HasNormalizedCoords)
+        {
+            // Identify charstrings that can round absolute coordinates. Conservatively keep relative rounding for
+            // flex1, whose implicit direction can vary.
+            for (uint i = 0; i < count; i++)
+            {
+                if (!_plan.OldGidForNewGid(i, out uint glyph)) continue;
+                (int s, int l) = _acc.CharStrings[_t, glyph];
+                uint fd = _acc.GetFd(glyph);
+                if (fd >= _acc.FdCount) return false;
+                Cff2CsEnv env = new(_acc, s, l, fd) { PreserveBlends = false };
+                Cff2UsageOpset op = new(env, _dropHints);
+                if (!op.Interpret(ref budget)) return false;
+                roundCharstrings[i] = op.HasBlend && !op.HasFlex1;
+            }
+        }
         for (uint i = 0; i < count; i++)
         {
             if (!_plan.OldGidForNewGid(i, out uint glyph))
@@ -623,8 +849,14 @@ internal sealed class Cff2Subset
             uint fd = _acc.GetFd(glyph);
             if (fd >= _acc.FdCount) return false;
             Cff2CsEnv env = new(_acc, s, l, fd);
+            if (_pinned)
+            {
+                env.Coords = _plan.NormalizedCoords;
+                env.RoundBlends = !roundCharstrings[i];
+            }
             buff.Reset();
             Cff2FlattenOpset op = new(env, buff, _dropHints);
+            if (roundCharstrings[i]) op.Rounding = new Cff2CsRounding();
             if (!op.Interpret(ref budget)) return false;
             if (i == 0 && (_plan.Flags & SubsetFlags.NotdefOutline) == 0) op.DropGlyphOutline();
             flat[i] = buff.ToArray();
@@ -778,7 +1010,7 @@ internal sealed class Cff2Subset
             return false;
         }
 
-        if (_acc.VarStore != 0)
+        if (_acc.VarStore != 0 && !_pinned)
         {
             c.Push();
             int size = 2 + R.U16(_t, _acc.VarStore);
@@ -821,6 +1053,8 @@ internal sealed class Cff2Subset
 
     private bool SerializePrivate(Serializer c, Cff2PrivateDict priv, int subrsLink)
     {
+        uint ivs = 0;
+        float[]? scalars = null;
         foreach (OpStr op in priv.Dict.Values)
         {
             if (_dropHints && CffOp.IsHintOp(op.Op)) continue;
@@ -830,7 +1064,79 @@ internal sealed class Cff2Subset
                 if (!CffDict.SerializeLink2Op(c, op.Op, subrsLink)) return false;
                 continue;
             }
+            if (_pinned)
+            {
+                if (!SerializePinnedPrivateOp(c, op, ref ivs, ref scalars)) return false;
+                continue;
+            }
             if (!CffDict.CopyOpStr(c, _t, op)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// <c>cff2_private_dict_blend_opset_t</c> at a full instance: reinterprets an opstr, resolving its blends
+    /// (the vsindex persists across the dict's opstrs, the scalars are taken once).
+    /// </summary>
+    private bool SerializePinnedPrivateOp(Serializer c, OpStr opstr, ref uint ivs, ref float[]? scalars)
+    {
+        DictEnv env = new(_t, opstr.Start, opstr.Length);
+        StrBuff str = new();
+        while (env.Avail())
+        {
+            uint op = env.FetchOp();
+            if (op == CffOp.VsIndexDict)
+            {
+                ivs = env.PopUInt();
+                env.ClearArgs();
+            }
+            else if (op == CffOp.BlendDict)
+            {
+                scalars ??= _acc.RegionScalars(ivs, _plan.NormalizedCoords);
+                int k = scalars.Length;
+                uint n = env.PopUInt();
+                int count = env.ArgCount;
+                ulong total = (ulong)(k + 1) * n;
+                if (total > (ulong)count)
+                {
+                    env.SetError();
+                    return false;
+                }
+                int start = count - (int)total;
+                for (int i = 0; i < n; i++)
+                {
+                    int b = start + (int)n + (i * k);
+                    double v = env.Args[start + i];
+                    double d = 0;
+                    for (int j = 0; j < k; j++) d += (double)scalars[j] * env.Args[b + j];
+                    double r = Math.Round(v + d, MidpointRounding.AwayFromZero);
+                    env.Args[start + i] = r >= int.MaxValue ? int.MaxValue : r <= int.MinValue ? int.MinValue : (int)r;
+                }
+                env.PopN((int)(k * n));
+            }
+            else
+            {
+                bool write = op == CffOp.StdHW || op == CffOp.StdVW || op == CffOp.BlueScale || op == CffOp.BlueShift ||
+                             op == CffOp.BlueFuzz || op == CffOp.ExpansionFactor || op == CffOp.LanguageGroup ||
+                             op == CffOp.BlueValues || op == CffOp.OtherBlues || op == CffOp.FamilyBlues ||
+                             op == CffOp.FamilyOtherBlues || op == CffOp.StemSnapH || op == CffOp.StemSnapV;
+                if (!write)
+                {
+                    env.ProcessDictNumber(op);
+                    if (env.ArgCount != 0)
+                    {
+                        if (env.InError) return false;
+                        continue;
+                    }
+                }
+                if (env.InError) return false;
+                str.Reset();
+                for (int i = 0; i < env.ArgCount; i++) str.EncodeNumTp(env.Args[i]);
+                str.EncodeOp(op);
+                if (c.Embed(str.Span) < 0) return false;
+                env.ClearArgs();
+            }
+            if (env.InError) return false;
         }
         return true;
     }

@@ -566,6 +566,36 @@ internal sealed class Cff2
     }
 
     /// <summary>
+    /// <c>get_extents_at (..., scaled: false)</c>: font units, rounded to nearest (<c>to_glyph_extents</c>), charging
+    /// the caller's <paramref name="budget"/> (the subsetter's).
+    /// </summary>
+    internal bool TryGetExtentsUnscaled(uint glyph, ReadOnlySpan<int> coords, ref long budget, out GlyphExtents extents)
+    {
+        extents = default;
+        if (!IsValid || glyph >= (uint)GlyphCount)
+        {
+            return false;
+        }
+        var param = new ExtentsParam();
+        if (!Interpret(glyph, coords, ref param, ref budget))
+        {
+            return false;
+        }
+        bool hasX = param.MinX < param.MaxX, hasY = param.MinY < param.MaxY;
+        double x0 = Math.Round((double)(hasX ? (float)param.MinX : 0f), MidpointRounding.AwayFromZero);
+        double y0 = Math.Round((double)(hasY ? (float)param.MinY : 0f), MidpointRounding.AwayFromZero);
+        double x1 = Math.Round((double)(hasX ? (float)param.MaxX : 0f), MidpointRounding.AwayFromZero);
+        double y1 = Math.Round((double)(hasY ? (float)param.MaxY : 0f), MidpointRounding.AwayFromZero);
+        if (!double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(x1) || !double.IsFinite(y1))
+        {
+            return true;
+        }
+        static int Clamp(double v) => (int)Math.Clamp(v, int.MinValue, int.MaxValue);
+        extents = new GlyphExtents(Clamp(x0), Clamp(y1), Clamp(x1 - x0), Clamp(y0 - y1));
+        return true;
+    }
+
+    /// <summary>
     /// <c>cff2::accelerator_t::get_path</c>: draws the outline in font units through
     /// <paramref name="transform"/>; false when the glyph is missing or its charstring fails
     /// (what was drawn before the failure stays drawn, as with HarfBuzz's draw session).

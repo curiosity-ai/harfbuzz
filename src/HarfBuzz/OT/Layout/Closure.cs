@@ -1595,12 +1595,32 @@ internal static class LayoutClosure
         return false;
     }
 
-    /// <summary><c>intersects (glyphs)</c> of a leaf subtable (extensions resolved) of GSUB or GPOS.</summary>
+    /// <summary><c>intersects (glyphs)</c> of a GSUB or GPOS subtable; an Extension dispatches to its subtable
+    /// (<c>ExtensionFormat1::dispatch</c>).</summary>
     public static bool SubtableIntersects(ReadOnlySpan<byte> t, bool gsub, int type, int sub, Set glyphs)
     {
         if (sub == 0)
         {
             return false;
+        }
+        if (type == (gsub ? 7 : 9))
+        {
+            if (R.U16(t, sub) != 1)
+            {
+                return false;
+            }
+            type = R.U16(t, sub + 2);
+            long o = (long)sub + R.U32(t, sub + 4);
+            // An extension of an extension is not dispatched (ExtensionFormat1::dispatch refuses it).
+            if (type == (gsub ? 7 : 9) || o > int.MaxValue)
+            {
+                return false;
+            }
+            sub = R.U32(t, sub + 4) == 0 ? 0 : (int)o;
+            if (sub == 0)
+            {
+                return false;
+            }
         }
         int format = Format(t, gsub, type, sub, out int w, out int l);
         if (IsContext(gsub, type))

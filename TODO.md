@@ -449,17 +449,25 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       data fails the subset as in `_hb_subset_table`, FeatureVariations ConditionValue deltas in double (and none at
       all-zero coordinates) both in the plan and in shaping (`ItemVariationStore.GetDelta<T>`), and faces from
       `Face.CreateForTables` probe the subsetter's beyond-64k tables (MAXP, GLYF, ...)
-- [ ] `hb_subset_depend_from_face_or_fail` (hb-depend.cc, test-ot-depend.c)
 - [x] Beyond-64k tables: HHEA/VHEA with their 32-bit numberOfLongMetrics (HMTX/VMTX subset), GLYF/LOCA/MAXP and
       cmap 15 (on the merged beyond-64k reading); the 4 beyond-64k API tests pass. `Face.ReferenceBlob` now sorts
       the table directory by tag and sets head.checkSumAdjustment (as `serialize_single`), and the subsetter
       assembles its output through `Face.CreateBuilder` (its private face builder is gone)
 - [x] Non-lazy GPOS sanitize before subsetting (`LayoutSanitize.SanitizeGsubGpos(..., lazySomeGpos: false)`: value
       Device tables, CursivePos and AnchorMatrix anchors); a GSUB/GPOS source table that fails fails the subset
-- [ ] Private readers to unify later with the public table APIs: CFF1 accelerator
-      (`Subset/Cff/Cff1Subset.cs`), STAT/fvar/CPAL name id collection (`SubsetPlanLayout.cs`), cmap
-      (`Tables/CmapSubset.cs`), GDEF helpers (`Layout/GdefSubset.cs`), ItemVariationStore/DeltaSetIndexMap
-      (`Var/VarStoreSubset.cs`)
+- [x] Readers unified with the main library: `LayoutClosure.SubtableIntersects` dispatches through Extension
+      subtables itself (as `ExtensionFormat1::dispatch`; the subsetter's wrapper is gone), DeltaSetIndexMap map/count
+      (`DeltaSetIndexMap.Map` / `GetMapCount`), ItemVariationStore double deltas (`GetDelta<T>`), the subsetter's
+      face builder (`Face.CreateBuilder`; the test shim already used it). STAT/fvar/CPAL `collect_name_ids` are
+      subset-only (no main-library counterpart)
+- [ ] Still private, to unify later (each needs the suites to stay byte-identical): the CFF1/CFF2 accelerators
+      (`Subset/Cff/*`), the cmap subset reader (`Tables/CmapSubset.cs`), GDEF helpers and its structural-only
+      sanitize (`Layout/GdefSubset.cs`), VarData readers (`Var/VarStoreSubset.cs` `VarStoreReader`), the tuple
+      variations reader (`Var/TupleVariations.cs`) vs `Glyf.cs` gvar, the `GlyfInstancer` point loader
+- [ ] Fidelity gap: most table handlers drop a source table that fails their sanitize, where `_hb_subset_table`
+      fails the whole subset (GSUB/GPOS, VARC, cvar and empty listed tables already fail as upstream)
+- [ ] `hb_subset_depend_from_face_or_fail` (hb-depend.cc, hb-depend-data.hh, test-ot-depend.c): HB_EXPERIMENTAL_API
+      only (`HB_NO_SUBSET_DEPEND` without it), like the other experimental subset APIs, so not ported
 
 ### Gaps closed on hb-gaps (supersedes the matching items above)
 

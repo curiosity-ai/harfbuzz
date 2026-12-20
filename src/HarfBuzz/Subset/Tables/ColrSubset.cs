@@ -292,7 +292,7 @@ internal static class ColrClosure
             {
                 deltaSetIndices.SetFrom(variationIndices);
                 variationIndices.Clear();
-                foreach (uint d in deltaSetIndices) variationIndices.Add(VarStoreReader.IndexMapMap(t, colr.VarIdxMap, d));
+                foreach (uint d in deltaSetIndices) variationIndices.Add(HarfBuzz.OT.Var.DeltaSetIndexMap.Map(t, colr.VarIdxMap, d));
             }
         }
 
@@ -346,12 +346,12 @@ internal static class ColrClosure
     private static void RemapDeltaSetIndexIndices(byte[] t, int map, Set deltaSetIdxes, Dictionary<uint, (uint NewIdx, int Delta)> varIdxDeltaMap,
         Dictionary<uint, uint> newDeltasetIdxVaridxMap)
     {
-        if (VarStoreReader.IndexMapCount(t, map) == 0) return;
+        if (HarfBuzz.OT.Var.DeltaSetIndexMap.GetMapCount(t, map) == 0) return;
         Dictionary<uint, (uint, int)> deltaSetIdxDeltaMap = [];
         uint newDeltaSetIdx = 0;
         foreach (uint d in deltaSetIdxes)
         {
-            uint varIdx = VarStoreReader.IndexMapMap(t, map, d);
+            uint varIdx = HarfBuzz.OT.Var.DeltaSetIndexMap.Map(t, map, d);
             uint newVarIdx = ColrTable.NoVariation;
             int delta = 0;
             if (varIdx != ColrTable.NoVariation)
@@ -400,7 +400,7 @@ internal static class ColrSubset
             ulong index = (ulong)varIdx + offset;
             if (index >= ColrTable.NoVariation) return 0;
             uint v = (uint)index;
-            if (VarIdxMap != 0) v = VarStoreReader.IndexMapMap(T, VarIdxMap, v);
+            if (VarIdxMap != 0) v = HarfBuzz.OT.Var.DeltaSetIndexMap.Map(T, VarIdxMap, v);
             return VarStore == 0 ? 0 : HarfBuzz.OT.Var.ItemVariationStore.GetDelta(T, VarStore, v, Coords);
         }
 

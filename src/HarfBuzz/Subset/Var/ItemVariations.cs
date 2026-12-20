@@ -166,7 +166,7 @@ internal sealed class ItemVariations
             if (plan.GdefVarstoreInnerMaps[i].Population != 0) outerMap[(uint)i] = newOuter++;
         foreach ((long key, uint oldIdx, int defaultValue) in conditions)
         {
-            double value = defaultValue + Layout.LayoutConditions.GetDeltaDouble(t, ivs, oldIdx, plan.NormalizedCoords);
+            double value = defaultValue + HarfBuzz.OT.Var.ItemVariationStore.GetDeltaDouble(t, ivs, oldIdx, plan.NormalizedCoords);
             uint oldOuter = oldIdx >> 16;
             if (!outerMap.TryGetValue(oldOuter, out uint outer)) continue;
             uint inner = plan.GdefVarstoreInnerMaps[oldOuter][oldIdx & 0xFFFF];

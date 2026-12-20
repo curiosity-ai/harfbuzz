@@ -102,53 +102,12 @@ internal static class LayoutConditions
         }
     }
 
-    /// <summary><c>ItemVariationStore::get_delta&lt;double&gt;</c>: float region scalars, double accumulation.</summary>
-    public static double GetDeltaDouble(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords)
-    {
-        uint outer = varIdx >> 16, inner = varIdx & 0xFFFF;
-        if (store <= 0 || R.U16(t, store) != 1) return 0;
-        int regionList = (int)R.U32(t, store + 2);
-        if (outer >= R.U16(t, store + 6)) return 0;
-        int data = (int)R.U32(t, store + 8 + ((int)outer * 4));
-        if (data == 0) return 0;
-        data += store;
-        int itemCount = R.U16(t, data);
-        int wordDeltaCount = R.U16(t, data + 2);
-        int regionIndexCount = R.U16(t, data + 4);
-        if (inner >= itemCount) return 0;
-        bool isLong = (wordDeltaCount & 0x8000) != 0;
-        int wordCount = wordDeltaCount & 0x7FFF;
-        int rowSize = (wordCount + regionIndexCount) * (isLong ? 2 : 1);
-        int p = data + 6 + (regionIndexCount * 2) + ((int)inner * rowSize);
-        int scount = isLong ? regionIndexCount : wordCount;
-        int lcount = isLong ? wordCount : 0;
-        int rl = regionList > 0 ? store + regionList : 0;
-        double delta = 0;
-        int i = 0;
-        for (; i < lcount; i++, p += 4)
-        {
-            float s = OT.Var.ItemVariationStore.EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
-            if (s != 0) delta += (double)s * R.I32(t, p);
-        }
-        for (; i < scount; i++, p += 2)
-        {
-            float s = OT.Var.ItemVariationStore.EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
-            if (s != 0) delta += (double)s * R.I16(t, p);
-        }
-        for (; i < regionIndexCount; i++, p++)
-        {
-            float s = OT.Var.ItemVariationStore.EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
-            if (s != 0) delta += (double)s * R.I8(t, p);
-        }
-        return delta;
-    }
-
     /// <summary><c>hb_subset_plan_t::layout_variation_delta</c>: the GDEF store's delta at the instance.</summary>
     public static double LayoutVariationDelta(SubsetPlan plan, uint varIdx)
     {
         byte[] gdef = plan.Source.ReferenceTable(new Tag(OtTags.Gdef)).ToArray();
         int store = GdefSubset.Sanitize(gdef) ? GdefSubset.VarStore(gdef) : 0;
-        return store == 0 ? 0 : GetDeltaDouble(gdef, store, varIdx, plan.NormalizedCoords);
+        return store == 0 ? 0 : OT.Var.ItemVariationStore.GetDeltaDouble(gdef, store, varIdx, plan.NormalizedCoords);
     }
 
     /// <summary><c>Condition::serialize_constant</c>.</summary>

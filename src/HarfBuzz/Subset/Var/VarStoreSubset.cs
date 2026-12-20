@@ -107,38 +107,6 @@ internal static class VarStoreReader
         if (region < wordCount) return R.I16(t, p + (2 * region));
         return (sbyte)R.U8(t, p + (2 * wordCount) + (region - wordCount));
     }
-
-    /// <summary><c>DeltaSetIndexMap::map</c>.</summary>
-    public static uint IndexMapMap(ReadOnlySpan<byte> t, int map, uint v)
-    {
-        if (map == 0) return v;
-        int format = R.U8(t, map);
-        if (format > 1) return v;
-        int entryFormat = R.U8(t, map + 1);
-        uint mapCount = format == 0 ? R.U16(t, map + 2) : R.U32(t, map + 2);
-        if (mapCount == 0) return v;
-        int data = map + (format == 0 ? 4 : 6);
-        if (v >= mapCount) v = mapCount - 1;
-        int w = ((entryFormat >> 4) & 3) + 1;
-        uint u = 0;
-        int p = data + (w * (int)v);
-        for (int i = 0; i < w; i++) u = (u << 8) + R.U8(t, p + i);
-        int n = (entryFormat & 0xF) + 1;
-        uint outer = u >> n;
-        uint inner = u & ((1u << n) - 1);
-        return (outer << 16) | inner;
-    }
-
-    public static uint IndexMapCount(ReadOnlySpan<byte> t, int map)
-    {
-        if (map == 0) return 0;
-        return R.U8(t, map) switch
-        {
-            0 => R.U16(t, map + 2),
-            1 => R.U32(t, map + 2),
-            _ => 0,
-        };
-    }
 }
 
 internal static class VarStoreSubset
@@ -354,7 +322,7 @@ internal sealed class IndexMapSubsetPlan
         _canDropToImplicit = !bypassEmpty && indexMap == 0;
         _maxInners = [];
         OutputMap = [];
-        if (bypassEmpty && (indexMap == 0 || VarStoreReader.IndexMapCount(t, indexMap) == 0)) return;
+        if (bypassEmpty && (indexMap == 0 || HarfBuzz.OT.Var.DeltaSetIndexMap.GetMapCount(t, indexMap) == 0)) return;
 
         uint lastVal = 0xFFFFFFFF, lastGid = 0xFFFFFFFF;
         _maxInners = new uint[innerSets.Length];
@@ -367,7 +335,7 @@ internal sealed class IndexMapSubsetPlan
             for (int j = list.Count; j > 0; j--)
             {
                 (uint gid, uint oldGid) = list[j - 1];
-                uint v = VarStoreReader.IndexMapMap(t, indexMap, oldGid);
+                uint v = HarfBuzz.OT.Var.DeltaSetIndexMap.Map(t, indexMap, oldGid);
                 if (lastGid == 0xFFFFFFFF)
                 {
                     lastVal = v;
@@ -384,7 +352,7 @@ internal sealed class IndexMapSubsetPlan
         foreach ((uint gid, uint oldGid) in list)
         {
             if (gid >= MapCount) break;
-            uint v = indexMap != 0 ? VarStoreReader.IndexMapMap(t, indexMap, oldGid) : oldGid;
+            uint v = indexMap != 0 ? HarfBuzz.OT.Var.DeltaSetIndexMap.Map(t, indexMap, oldGid) : oldGid;
             uint outer = v >> 16, inner = v & 0xFFFF;
             outerMap.Add(outer);
             if (outer < _maxInners.Length && inner > _maxInners[outer]) _maxInners[outer] = inner;
@@ -407,7 +375,7 @@ internal sealed class IndexMapSubsetPlan
         foreach ((uint newGid, uint oldGid) in plan.NewToOldGidList)
         {
             if (newGid >= MapCount) break;
-            uint v = inputMap != 0 ? VarStoreReader.IndexMapMap(t, inputMap, oldGid) : oldGid;
+            uint v = inputMap != 0 ? HarfBuzz.OT.Var.DeltaSetIndexMap.Map(t, inputMap, oldGid) : oldGid;
             uint outer = v >> 16;
             uint newOuter = outerMap[outer];
             uint bitCount = newOuter == 0 ? 1u : (uint)BitStorage(newOuter);

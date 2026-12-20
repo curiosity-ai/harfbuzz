@@ -154,6 +154,17 @@ internal static class DeltaSetIndexMap
         };
     }
 
+    /// <summary><c>DeltaSetIndexMap::get_map_count</c>.</summary>
+    public static uint GetMapCount(ReadOnlySpan<byte> t, int map) => map <= 0
+        ? 0
+        : R.U8(t, map) switch
+        {
+            0 => R.U16(t, map + 2),
+            1 => R.U32(t, map + 2),
+            _ => 0,
+        };
+
+    /// <summary><c>DeltaSetIndexMap::map</c>.</summary>
     public static uint Map(ReadOnlySpan<byte> t, int map, uint v)
     {
         if (map <= 0)

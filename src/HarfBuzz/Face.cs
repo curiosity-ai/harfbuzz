@@ -104,8 +104,8 @@ public sealed class Face
             return false;
         }
         _builderTables[tag.Value] = table;
-        // Tables are kept in a font file of their own, in tag order, for the readers.
-        Load(Compile(SortedTags(), _builderTables));
+        // Tables are compiled into a font file of their own, in tag order, when next read.
+        _dirty = true;
         return true;
     }
 
@@ -440,25 +440,69 @@ public sealed class Face
         return -1;
     }
 
-    public ReadOnlyMemory<byte> Data => _data;
+    public ReadOnlyMemory<byte> Data
+    {
+        get
+        {
+            Sync();
+            return _data;
+        }
+    }
+
+    private volatile bool _dirty;
+
+    /// <summary>Compiles a builder face's tables if any were added since they were last read.</summary>
+    private void Sync()
+    {
+        if (!_dirty)
+        {
+            return;
+        }
+        lock (_builderTables!)
+        {
+            if (_dirty)
+            {
+                _dirty = false;
+                Load(Compile(SortedTags(), _builderTables));
+            }
+        }
+    }
 
     public int Index { get; private set; }
 
     /// <summary>Units per em, from <c>head</c> (1000 when missing or out of range; <c>hb_face_get_upem</c>).</summary>
-    public int Upem { get; private set; }
+    public int Upem
+    {
+        get
+        {
+            Sync();
+            return _upem;
+        }
+        private set => _upem = value;
+    }
+
+    private int _upem, _glyphCount;
 
     /// <summary>The number of glyphs, from <c>maxp</c> (<c>hb_face_get_glyph_count</c>).</summary>
-    public int GlyphCount { get; private set; }
+    public int GlyphCount
+    {
+        get
+        {
+            Sync();
+            return _glyphCount;
+        }
+        private set => _glyphCount = value;
+    }
 
     /// <summary>True when the face has a table with <paramref name="tag"/>.</summary>
     public bool HasTable(Tag tag) => FindTable(tag.Value, out _, out _);
 
     /// <summary>The bytes of table <paramref name="tag"/>, empty when missing or out of range (<c>hb_face_reference_table</c>).</summary>
     public ReadOnlyMemory<byte> ReferenceTable(Tag tag) =>
-        FindTable(tag.Value, out int offset, out int length) ? _data.Slice(offset, length) : ReadOnlyMemory<byte>.Empty;
+        FindTable(tag.Value, out int offset, out int length) ? Data.Slice(offset, length) : ReadOnlyMemory<byte>.Empty;
 
     internal ReadOnlySpan<byte> Table(uint tag) =>
-        FindTable(tag, out int offset, out int length) ? _data.Span.Slice(offset, length) : default;
+        FindTable(tag, out int offset, out int length) ? Data.Span.Slice(offset, length) : default;
 
     internal int TableOffset(uint tag) => FindTable(tag, out int offset, out _) ? offset : -1;
 
@@ -468,6 +512,7 @@ public sealed class Face
     /// </summary>
     private int FindTableIndex(uint tag)
     {
+        Sync();
         (uint Tag, int Offset, int Length)[] tables = _tables;
         if (tables.Length < 16)
         {
@@ -527,7 +572,14 @@ public sealed class Face
     }
 
     /// <summary>The table tags of this face in directory order.</summary>
-    public IEnumerable<Tag> TableTags => _tables.Select(t => new Tag(t.Tag));
+    public IEnumerable<Tag> TableTags
+    {
+        get
+        {
+            Sync();
+            return _tables.Select(t => new Tag(t.Tag));
+        }
+    }
 
     /// <summary><c>hb_face_get_table_tags</c>: the table tags from <paramref name="start"/>, in directory order; returns the total.</summary>
     public int GetTableTags(int start, Span<Tag> tags, out int count)
@@ -540,6 +592,7 @@ public sealed class Face
             return listed.Length;
         }
         count = 0;
+        Sync();
         if ((uint)start < (uint)_tables.Length)
         {
             count = Math.Min(tags.Length, _tables.Length - start);
@@ -567,7 +620,21 @@ public sealed class Face
     /// <summary>Adds the code points with a variant for <paramref name="variationSelector"/> (<c>hb_face_collect_variation_unicodes</c>).</summary>
     public void CollectVariationUnicodes(uint variationSelector, Set output) => Ot.Cmap.CollectVariationUnicodes(variationSelector, output);
 
-    internal OtFace Ot => _ot ?? Interlocked.CompareExchange(ref _ot, new OtFace(this), null) ?? _ot;
+    internal OtFace Ot
+    {
+        get
+        {
+            Sync();
+            return _ot ?? Interlocked.CompareExchange(ref _ot, new OtFace(this), null) ?? _ot;
+        }
+    }
 
-    internal OT.Aat.AatFace Aat => _aat ?? Interlocked.CompareExchange(ref _aat, new OT.Aat.AatFace(this), null) ?? _aat;
+    internal OT.Aat.AatFace Aat
+    {
+        get
+        {
+            Sync();
+            return _aat ?? Interlocked.CompareExchange(ref _aat, new OT.Aat.AatFace(this), null) ?? _aat;
+        }
+    }
 }

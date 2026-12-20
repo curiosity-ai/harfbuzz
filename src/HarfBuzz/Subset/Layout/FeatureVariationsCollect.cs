@@ -203,8 +203,9 @@ internal static class FeatureVariationsCollect
             {
                 double value = R.I16(t, cond + 2);
                 uint varIdx = R.U32(t, cond + 4);
-                if (c.VarStore != 0 && varIdx != 0xFFFFFFFF && c.Coords.Length != 0)
-                    value += HarfBuzz.OT.Var.ItemVariationStore.GetDelta(c.Gdef, c.VarStore, varIdx, c.Coords);
+                // ItemVarStoreInstancer::get_condition_delta: double, and none at all-zero coordinates.
+                if (c.VarStore != 0 && varIdx != 0xFFFFFFFF && c.Coords.AsSpan().ContainsAnyExcept(0))
+                    value += HarfBuzz.OT.Var.ItemVariationStore.GetDeltaDouble(c.Gdef, c.VarStore, varIdx, c.Coords);
                 return value > 0;
             }
             case 3:

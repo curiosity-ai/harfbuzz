@@ -326,13 +326,15 @@ public sealed class Face
 
     private TablesFace? _tablesFace;
 
-    // The tables HarfBuzz reads; CreateForTables asks its callback for each of these.
+    // The tables HarfBuzz reads, and those its subsetter probes a face that cannot list its tables for
+    // (hb-subset.cc known_tables); CreateForTables asks its callback for each of these.
     private static readonly string[] s_knownTables =
     [
         "BASE", "CBDT", "CBLC", "CFF ", "CFF2", "COLR", "CPAL", "DMAP", "EBDT", "EBLC", "EBSC", "GDEF", "GPOS", "GSUB", "HVAR", "JSTF",
         "MATH", "MVAR", "OS/2", "STAT", "SVG ", "VARC", "VORG", "VVAR", "ankr", "avar", "bsln", "cmap", "cvar", "cvt ", "feat", "fpgm",
         "fvar", "gasp", "glyf", "gvar", "hdmx", "head", "hhea", "hmtx", "just", "kern", "kerx", "lcar", "loca", "ltag", "maxp", "meta",
         "mort", "morx", "name", "opbd", "post", "prep", "prop", "sbix", "trak", "vhea", "vmtx",
+        "DSIG", "GLYF", "GVAR", "HHEA", "HMTX", "LOCA", "LTSH", "MAXP", "MERG", "PCLT", "VDMX", "VHEA", "VMTX",
     ];
 
     /// <summary>

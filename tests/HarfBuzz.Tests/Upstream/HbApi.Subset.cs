@@ -271,10 +271,29 @@ internal static partial class HbApi
     public static SubsetPlan? hb_subset_plan_create_or_fail(Face face, SubsetInput input) => SubsetPlan.Create(Resolve(face), input);
     public static void hb_subset_plan_destroy(SubsetPlan? plan) { }
 
-    public static Map hb_subset_plan_old_to_new_glyph_mapping(SubsetPlan plan)
+    public static Map hb_subset_plan_old_to_new_glyph_mapping(SubsetPlan plan) => ToMap(plan.OldToNewGlyphMapping);
+
+    public static Map hb_subset_plan_new_to_old_glyph_mapping(SubsetPlan plan) => ToMap(plan.NewToOldGlyphMapping);
+
+    public static Map hb_subset_plan_unicode_to_old_glyph_mapping(SubsetPlan plan) => ToMap(plan.UnicodeToOldGlyphMapping);
+
+    private static Map ToMap(IReadOnlyDictionary<uint, uint> d)
     {
         Map m = new();
-        foreach ((uint k, uint v) in plan.OldToNewGlyphMapping) m.Set(k, v);
+        foreach ((uint k, uint v) in d) m.Set(k, v);
         return m;
+    }
+
+    public static Face? hb_subset_plan_execute_or_fail(SubsetPlan plan) => Subsetter.Execute(plan) is { } bytes ? new Face(bytes) : null;
+
+    public static bool hb_shape_full(Font font, Buffer buffer, Feature[]? features, uint n, string?[]? shapers)
+    {
+        List<string> list = [];
+        foreach (string? sh in shapers ?? [])
+        {
+            if (sh is null) break;
+            list.Add(sh);
+        }
+        return Shaper.ShapeFull(font, buffer, features.AsSpan(0, (int)n), list.ToArray());
     }
 }

@@ -8,24 +8,33 @@ namespace HarfBuzz.OT.Var;
 internal static class ItemVariationStore
 {
     public static float GetDelta(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords) =>
-        GetDelta(t, store, varIdx >> 16, varIdx & 0xFFFF, coords);
+        GetDelta<float>(t, store, varIdx >> 16, varIdx & 0xFFFF, coords);
 
-    public static float GetDelta(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords)
+    public static float GetDelta(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords) =>
+        GetDelta<float>(t, store, outer, inner, coords);
+
+    /// <summary><c>get_delta&lt;double&gt;</c>: float region scalars, accumulated in double (condition values).</summary>
+    public static double GetDeltaDouble(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords) =>
+        GetDelta<double>(t, store, varIdx >> 16, varIdx & 0xFFFF, coords);
+
+    /// <summary><c>ItemVariationStore::get_delta&lt;Float&gt;</c>.</summary>
+    public static T GetDelta<T>(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords)
+        where T : System.Numerics.IFloatingPointIeee754<T>
     {
         if (store <= 0 || R.U16(t, store) != 1)
         {
-            return 0;
+            return T.Zero;
         }
         int regionList = (int)R.U32(t, store + 2);
         int dataCount = R.U16(t, store + 6);
         if (outer >= dataCount)
         {
-            return 0;
+            return T.Zero;
         }
         int data = (int)R.U32(t, store + 8 + ((int)outer * 4));
         if (data == 0)
         {
-            return 0;
+            return T.Zero;
         }
         data += store;
         int itemCount = R.U16(t, data);
@@ -33,7 +42,7 @@ internal static class ItemVariationStore
         int regionIndexCount = R.U16(t, data + 4);
         if (inner >= itemCount || regionIndexCount == 0)
         {
-            return 0;
+            return T.Zero;
         }
         bool isLong = (wordDeltaCount & 0x8000) != 0;
         int wordCount = wordDeltaCount & 0x7FFF;
@@ -43,7 +52,7 @@ internal static class ItemVariationStore
         int scount = isLong ? regionIndexCount : wordCount;
         int lcount = isLong ? wordCount : 0;
         int rl = regionList > 0 ? store + regionList : 0;
-        float delta = 0;
+        T delta = T.Zero;
         int p = row;
         int i = 0;
         for (; i < lcount; i++, p += 4)
@@ -51,7 +60,7 @@ internal static class ItemVariationStore
             float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
             if (s != 0)
             {
-                delta += s * R.I32(t, p);
+                delta += T.CreateTruncating(s) * T.CreateTruncating(R.I32(t, p));
             }
         }
         for (; i < scount; i++, p += 2)
@@ -59,7 +68,7 @@ internal static class ItemVariationStore
             float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
             if (s != 0)
             {
-                delta += s * R.I16(t, p);
+                delta += T.CreateTruncating(s) * T.CreateTruncating(R.I16(t, p));
             }
         }
         for (; i < regionIndexCount; i++, p++)
@@ -67,7 +76,7 @@ internal static class ItemVariationStore
             float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
             if (s != 0)
             {
-                delta += s * R.I8(t, p);
+                delta += T.CreateTruncating(s) * T.CreateTruncating(R.I8(t, p));
             }
         }
         return delta;

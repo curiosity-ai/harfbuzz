@@ -218,6 +218,8 @@ public static class Subsetter
     internal static bool RunSubset(SubsetPlan plan, uint tag, SubsetTableHandler subset)
     {
         ReadOnlyMemory<byte> source = plan.Source.ReferenceTable(new Tag(tag));
+        // _hb_subset_table: a listed table without data (empty, or out of the file) fails the subset.
+        if (source.IsEmpty) return false;
         int bufSize = EstimateTableSize(plan, source.Length, tag);
         byte[] buf = new byte[bufSize];
         Serializer serializer = new(buf, buf.Length);

@@ -1251,7 +1251,7 @@ internal sealed class GsubGpos
         private readonly ReadOnlySpan<int> _coords = coords;
 
         public double ConditionDelta(uint varIdx) =>
-            _gdef.HasData && _coords.ContainsAnyExcept(0) && varIdx != 0xFFFFFFFF ? ItemVariationStore.GetDelta(_gdef.Table, _gdef.VarStore, varIdx, _coords) : 0;
+            _gdef.HasData && _coords.ContainsAnyExcept(0) && varIdx != 0xFFFFFFFF ? ItemVariationStore.GetDeltaDouble(_gdef.Table, _gdef.VarStore, varIdx, _coords) : 0;
 
         public bool ChargeCondition() => true;
     }

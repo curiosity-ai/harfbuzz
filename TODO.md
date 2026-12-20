@@ -444,7 +444,12 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       promotion incl. 1.2 LookupList2, PairPos 1/2, MarkBasePos and LigatureSubst splits, sanitize overflows) and
       `SubsetRepackerApiTests` test/api/test-subset-repacker.c (2/2)
 - [x] `SubsetMathTests` (test-subset-math.c, 1/1), `SubsetGvarTests` (test-subset-gvar.c, 9/9)
-- [ ] Not yet ported API tests: test-subset.c; `hb_subset_depend_from_face_or_fail`
+- [x] `SubsetTests` ports test-subset.c (all non-experimental tests, 64 cases; the HB_EXPERIMENTAL_API tests are not
+      public API). Fixes found on the way: ClassDef formats 3/4 subsetting (beyond-64k GDEF), a listed table without
+      data fails the subset as in `_hb_subset_table`, FeatureVariations ConditionValue deltas in double (and none at
+      all-zero coordinates) both in the plan and in shaping (`ItemVariationStore.GetDelta<T>`), and faces from
+      `Face.CreateForTables` probe the subsetter's beyond-64k tables (MAXP, GLYF, ...)
+- [ ] `hb_subset_depend_from_face_or_fail` (hb-depend.cc, test-ot-depend.c)
 - [x] Beyond-64k tables: HHEA/VHEA with their 32-bit numberOfLongMetrics (HMTX/VMTX subset), GLYF/LOCA/MAXP and
       cmap 15 (on the merged beyond-64k reading); the 4 beyond-64k API tests pass. `Face.ReferenceBlob` now sorts
       the table directory by tag and sets head.checkSumAdjustment (as `serialize_single`), and the subsetter

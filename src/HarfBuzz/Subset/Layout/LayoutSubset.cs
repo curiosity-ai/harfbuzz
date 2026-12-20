@@ -416,37 +416,41 @@ internal static class LayoutSubset
         bool hasFilter = glyphFilterCoverage >= 0;
         switch (format)
         {
-            case 1:
+            case 1 or 3: // ClassDefFormat1_3: startGlyph, classValue count and values of Types::size bytes
             {
-                uint start = R.U16(t, cd + 2);
-                uint len = R.U16(t, cd + 4);
+                int w = format == 3 ? 3 : 2;
+                uint start = LT.Value(t, cd + 2, w);
+                uint len = LT.Value(t, cd + 2 + w, w);
                 for (uint gid = start; gid < start + len; gid++)
                 {
                     uint newGid = plan.MapGsubGlyph(gid);
                     if (newGid == Set.Invalid) continue;
                     if (hasFilter && !CoverageHas(t, glyphFilterCoverage, gid)) continue;
-                    uint klass = R.U16(t, cd + 6 + (int)((gid - start) * 2));
+                    uint klass = LT.Value(t, cd + 2 + (2 * w) + (int)((gid - start) * w), w);
                     if (klass == 0) continue;
                     glyphAndKlass.Add((newGid, klass));
                     origKlasses.Add(klass);
                 }
                 if (useClassZero)
                 {
+                    if (hasFilter && !c.CheckOps(glyphset.Population)) return false;
                     uint glyphCount = hasFilter ? CountFiltered(t, glyphset, glyphFilterCoverage) : glyphset.Population;
                     useClassZero = glyphCount <= glyphAndKlass.Count;
                 }
                 break;
             }
-            case 2:
+            case 2 or 4: // ClassDefFormat2_4: ranges of (first, last: Types::size bytes, 16-bit class)
             {
-                int n = R.U16(t, cd + 2);
+                int w = format == 4 ? 3 : 2;
+                int recSize = (2 * w) + 2;
+                int n = (int)LT.Value(t, cd + 2, w);
                 uint glyphSetCost = glyphset.Population * CoverageSet.BitStorage((uint)n);
                 uint population = 0;
                 ulong pop = 0;
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    uint f = R.U16(t, rec), l = R.U16(t, rec + 2);
+                    int rec = cd + 2 + w + (i * recSize);
+                    uint f = LT.Value(t, rec, w), l = LT.Value(t, rec + w, w);
                     pop += l < f ? 0u : l - f + 1;
                 }
                 population = pop > uint.MaxValue ? uint.MaxValue : (uint)pop;
@@ -469,11 +473,11 @@ internal static class LayoutSubset
                     uint numSourceGlyphs = (uint)plan.Source.GlyphCount;
                     for (int i = 0; i < n; i++)
                     {
-                        int rec = cd + 4 + (i * 6);
-                        uint klass = R.U16(t, rec + 4);
+                        int rec = cd + 2 + w + (i * recSize);
+                        uint klass = R.U16(t, rec + (2 * w));
                         if (klass == 0) continue;
-                        uint start = R.U16(t, rec);
-                        uint end = Math.Min((uint)R.U16(t, rec + 2) + 1, numSourceGlyphs);
+                        uint start = LT.Value(t, rec, w);
+                        uint end = Math.Min(LT.Value(t, rec + w, w) + 1, numSourceGlyphs);
                         for (uint g = start; g < end; g++)
                         {
                             uint newGid = plan.MapGsubGlyph(g);
@@ -484,6 +488,7 @@ internal static class LayoutSubset
                         }
                     }
                 }
+                if (hasFilter && !c.CheckOps(glyphset.Population)) return false;
                 uint gc = hasFilter ? CountFiltered(t, glyphset, glyphFilterCoverage) : glyphset.Population;
                 useClassZero = useClassZero && gc <= glyphAndKlass.Count;
                 break;

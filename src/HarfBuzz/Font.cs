@@ -14,7 +14,7 @@ public record struct FontExtents(int Ascender, int Descender, int LineGap);
 /// metrics come from the OpenType tables (<c>hb_ot_font_set_funcs</c>). Configure it before
 /// sharing; reads are thread-safe.
 /// </summary>
-public sealed class Font
+public sealed partial class Font
 {
     private int _xScale, _yScale;
     private float _xEmbolden, _yEmbolden, _slant;
@@ -23,7 +23,10 @@ public sealed class Font
 
     public Font(Face face)
     {
+        ArgumentNullException.ThrowIfNull(face);
         Face = face;
+        // hb_font_create makes the face immutable: tables, upem and glyph count are fixed from here on.
+        face.MakeImmutable();
         _xScale = _yScale = face.Upem;
         // _hb_font_init_variations: the default (or the face index's named) instance, so a variable font
         // has one normalized coordinate per axis, as HarfBuzz's font->coords does.
@@ -65,9 +68,10 @@ public sealed class Font
     /// <summary><c>hb_font_set_parent</c>.</summary>
     public void SetParent(Font? parent)
     {
-        if (!IsImmutable)
+        if (!IsImmutable && !ReferenceEquals(Parent, parent))
         {
             Parent = parent;
+            Changed();
         }
     }
 
@@ -104,8 +108,16 @@ public sealed class Font
         Changed();
     }
 
-    /// <summary><c>hb_font_make_immutable</c>: later setters are ignored.</summary>
-    public void MakeImmutable() => IsImmutable = true;
+    /// <summary><c>hb_font_make_immutable</c>: later setters are ignored; the parent lineage becomes immutable too.</summary>
+    public void MakeImmutable()
+    {
+        if (IsImmutable)
+        {
+            return;
+        }
+        Parent?.MakeImmutable();
+        IsImmutable = true;
+    }
 
     /// <summary><c>hb_font_is_immutable</c>.</summary>
     public bool IsImmutable { get; private set; }
@@ -126,15 +138,57 @@ public sealed class Font
     internal float YMultF { get; private set; }
     internal long XMult { get; private set; }
     internal long YMult { get; private set; }
-    internal bool IsSynthetic { get; private set; }
+    /// <summary><c>hb_font_is_synthetic</c>: synthetic bold or slant is set.</summary>
+    public bool IsSynthetic { get; private set; }
     internal int XStrength { get; private set; }
     internal int YStrength { get; private set; }
     internal float SlantXY { get; private set; }
     internal bool EmboldenInPlace { get; private set; }
 
-    public uint XPpem { get; set; }
-    public uint YPpem { get; set; }
-    public float Ptem { get; set; }
+    /// <summary>The horizontal pixels per em (<c>hb_font_set_ppem</c> / <c>hb_font_get_ppem</c>); 0 when unset.</summary>
+    public uint XPpem
+    {
+        get => _xPpem;
+        set
+        {
+            if (!IsImmutable && _xPpem != value)
+            {
+                _xPpem = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>The vertical pixels per em; 0 when unset.</summary>
+    public uint YPpem
+    {
+        get => _yPpem;
+        set
+        {
+            if (!IsImmutable && _yPpem != value)
+            {
+                _yPpem = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>The point size (<c>hb_font_set_ptem</c> / <c>hb_font_get_ptem</c>); 0 when unset.</summary>
+    public float Ptem
+    {
+        get => _ptem;
+        set
+        {
+            if (!IsImmutable && _ptem != value)
+            {
+                _ptem = value;
+                Changed();
+            }
+        }
+    }
+
+    private uint _xPpem, _yPpem;
+    private float _ptem;
 
     /// <summary>Normalized variation coordinates (F2DOT14 as int), one per fvar axis.</summary>
     internal ReadOnlySpan<int> Coords => _coords;
@@ -142,6 +196,10 @@ public sealed class Font
 
     public void SetScale(int xScale, int yScale)
     {
+        if (IsImmutable || (_xScale == xScale && _yScale == yScale))
+        {
+            return;
+        }
         _xScale = xScale;
         _yScale = yScale;
         Changed();
@@ -151,6 +209,10 @@ public sealed class Font
 
     public void SetSyntheticBold(float xEmbolden, float yEmbolden, bool inPlace)
     {
+        if (IsImmutable || (_xEmbolden == xEmbolden && _yEmbolden == yEmbolden && EmboldenInPlace == inPlace))
+        {
+            return;
+        }
         _xEmbolden = xEmbolden;
         _yEmbolden = yEmbolden;
         EmboldenInPlace = inPlace;
@@ -159,6 +221,10 @@ public sealed class Font
 
     public void SetSyntheticSlant(float slant)
     {
+        if (IsImmutable || _slant == slant)
+        {
+            return;
+        }
         _slant = slant;
         Changed();
     }
@@ -338,6 +404,7 @@ public sealed class Font
         XStrength = EmboldenStrength(_xScale, _xEmbolden);
         YStrength = EmboldenStrength(_yScale, _yEmbolden);
         SlantXY = _yScale != 0 ? _slant * _xScale / _yScale : 0f;
+        _serial++;
     }
 
     private static int EmboldenStrength(int scale, float embolden) =>

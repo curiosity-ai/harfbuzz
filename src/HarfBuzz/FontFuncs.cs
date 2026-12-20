@@ -6,7 +6,7 @@ namespace HarfBuzz;
 /// Font functions (<c>hb_font_funcs_t</c>): override the methods a font should answer itself and set
 /// them with <see cref="Font.SetFuncs"/>. Every method's default forwards to <see cref="Font.Parent"/>
 /// with its values converted to the font's scale (<c>hb_font_get_*_default</c>); a font without a parent
-/// answers like the empty font. Fonts made with <see cref="Font(Face)"/> use the built-in OpenType
+/// answers like the empty font (no glyphs, an advance of one em, and a zero horizontal origin). Fonts made with <see cref="Font(Face)"/> use the built-in OpenType
 /// functions until <see cref="Font.SetFuncs"/> is called. Values are in the font's scale; the font adds
 /// its synthetic bold and slant on top.
 /// </summary>
@@ -72,11 +72,11 @@ public class FontFuncs
 
     /// <summary><c>glyph_h_advance</c>.</summary>
     public virtual int GetGlyphHAdvance(Font font, uint glyph) =>
-        font.Parent is Font p ? ScaleX(font, p.GetGlyphHAdvance(glyph, synthetic: false)) : 0;
+        font.Parent is Font p ? ScaleX(font, p.GetGlyphHAdvance(glyph, synthetic: false)) : font.XScale;
 
     /// <summary><c>glyph_v_advance</c>.</summary>
     public virtual int GetGlyphVAdvance(Font font, uint glyph) =>
-        font.Parent is Font p ? ScaleY(font, p.GetGlyphVAdvance(glyph, synthetic: false)) : 0;
+        font.Parent is Font p ? ScaleY(font, p.GetGlyphVAdvance(glyph, synthetic: false)) : -font.YScale;
 
     /// <summary><c>glyph_h_advances</c>.</summary>
     public virtual void GetGlyphHAdvances(Font font, ReadOnlySpan<uint> glyphs, Span<int> advances)

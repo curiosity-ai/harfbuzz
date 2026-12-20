@@ -16,6 +16,7 @@ internal static partial class HbApi
     public static Face hb_font_get_face(Font font) => font.Face;
     public static void hb_font_destroy(Font? f) { }
     public static void hb_font_set_scale(Font font, int x, int y) => font.SetScale(x, y);
+    public static void hb_font_set_scale(Font font, double x, double y) => font.SetScale((int)x, (int)y);
     public static bool hb_font_get_glyph_from_name(Font font, string name, int len, ref uint glyph)
     {
         bool ok = font.TryGetGlyphFromName(len < 0 ? name : name[..len], out uint g);

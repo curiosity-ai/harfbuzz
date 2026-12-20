@@ -136,6 +136,7 @@ src = re.sub(r"^(\s*)(uint|int|bool|float|double)\s+(\w+(?:\s*,\s*\w+)*)\s*;", l
 
 src = re.sub(r"\bconst (\w+)\[\] ", r"\1[] ", src)
 src = re.sub(r"(\d)\.F\b", r"\1f", src)
+src = re.sub(r"(?<![\w.])(\d+)\.(?![\w.])", r"\1.0", src)
 
 body = "\n".join("    " + l if l.strip() else "" for l in src.strip().splitlines())
 print(f"""// Port of test/api/{src_path.split('/')[-1]} (first pass by scripts/port-api-test.py).

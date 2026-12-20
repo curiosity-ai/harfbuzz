@@ -320,6 +320,43 @@ public sealed class Face
         return face is not null;
     }
 
+    /// <summary><c>hb_face_list_loaders</c>: the face loaders <see cref="TryCreate(ReadOnlyMemory{byte}, int, string?, out Face?)"/>
+    /// accepts. HarfBuzz.Net has the OpenType loader only (no FreeType or CoreText).</summary>
+    public static IReadOnlyList<string> Loaders { get; } = ["ot"];
+
+    /// <summary><c>hb_face_create_or_fail_using</c>: <see cref="TryCreate(ReadOnlyMemory{byte}, int, out Face?)"/> with a named
+    /// loader; a null or empty <paramref name="loader"/> picks the default. False for a loader not in <see cref="Loaders"/>.</summary>
+    public static bool TryCreate(ReadOnlyMemory<byte> data, int index, string? loader, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Face? face)
+    {
+        if (!string.IsNullOrEmpty(loader) && loader != "ot")
+        {
+            face = null;
+            return false;
+        }
+        return TryCreate(data, index, out face);
+    }
+
+    /// <summary><c>hb_face_create_from_file_or_fail_using</c> (and <c>hb_face_create_from_file_or_fail</c> with a null
+    /// <paramref name="loader"/>): false when the file cannot be read or has no face <paramref name="index"/>.</summary>
+    public static bool TryCreateFromFile(string path, int index, string? loader, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Face? face)
+    {
+        face = null;
+        byte[] data;
+        try
+        {
+            data = File.ReadAllBytes(path);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        return TryCreate(data, index, loader, out face);
+    }
+
     /// <summary>Loads face <paramref name="index"/> of a font file.</summary>
     public static Face FromFile(string path, int index = 0) => new(File.ReadAllBytes(path), index);
 

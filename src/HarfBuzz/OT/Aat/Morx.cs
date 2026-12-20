@@ -96,6 +96,38 @@ internal readonly struct MortMorx
 
     public bool HasData => R.U16(Blob.Span, 0) != 0;
 
+    /// <summary>
+    /// The language-tag feature settings of every chain, ascending and distinct
+    /// (<c>accelerator_t::language_selectors</c>, from <c>Chain::collect_language_selectors</c>).
+    /// </summary>
+    public uint[] LanguageSelectors()
+    {
+        ReadOnlySpan<byte> t = Blob.Span;
+        if (!HasData)
+        {
+            return [];
+        }
+        var selectors = new SortedSet<uint>();
+        int chain = 8;
+        uint count = ChainCount;
+        for (uint i = 0; i < count; i++)
+        {
+            ReadChain(t, chain, out _, out uint length, out uint featureCount, out _);
+            int features = chain + ChainHeaderSize;
+            for (uint f = 0; f < featureCount; f++)
+            {
+                int feature = features + ((int)f * 12);
+                uint setting = R.U16(t, feature + 2);
+                if (R.U16(t, feature) == AatFeatureType.LanguageTagType && setting != 0)
+                {
+                    selectors.Add(setting);
+                }
+            }
+            chain = After(chain, length);
+        }
+        return [.. selectors];
+    }
+
     public int HbUintSize => Extended ? 4 : 2;
 
     public uint ChainCount => R.U32(Blob.Span, 4);

@@ -1,5 +1,6 @@
 // Port of hb-shape.cc, hb-shape-plan.cc (plan cache, shaper selection) and hb-fallback-shape.cc.
 using HarfBuzz.OT.Shape;
+using OtShapePlan = HarfBuzz.OT.Shape.ShapePlan;
 
 namespace HarfBuzz;
 
@@ -147,9 +148,9 @@ public static class Shaper
         ulong cond0 = face.Ot.Gsub.LookupConditionState(coords, face.Ot.Gdef);
         ulong cond1 = face.Ot.Gpos.LookupConditionState(coords, face.Ot.Gdef);
         var key = new ShapePlanKey(buffer.Direction, buffer.Script, buffer.Language, PlanFeatures.Probe(features), var0, var1, cond0, cond1);
-        if (!face.ShapePlans.TryGetValue(key, out ShapePlan? plan))
+        if (!face.ShapePlans.TryGetValue(key, out OtShapePlan? plan))
         {
-            plan = ShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1], coords);
+            plan = OtShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1], coords);
             face.ShapePlans.TryAdd(key with { Features = key.Features.Copy() }, plan);
         }
         OtShape.Shape(plan, font, buffer, features);
@@ -157,7 +158,7 @@ public static class Shaper
     }
 
     /// <summary><c>_hb_fallback_shape</c>.</summary>
-    private static bool ShapeFallback(Font font, Buffer buffer)
+    internal static bool ShapeFallback(Font font, Buffer buffer)
     {
         bool hasSpace = font.TryGetNominalGlyph(' ', out uint space);
         buffer.ClearPositions();

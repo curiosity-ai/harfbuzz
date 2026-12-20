@@ -215,6 +215,13 @@ internal static class AatLayout
     /// <summary><c>hb_aat_layout_has_substitution</c>.</summary>
     public static bool HasSubstitution(Face face) => face.Aat.Morx.HasData || face.Aat.Mort.HasData;
 
+    /// <summary><c>hb_aat_layout_select_language</c>.</summary>
+    public static uint SelectLanguage(Face face, Language language)
+    {
+        uint[] selectors = face.Aat.Morx.HasData ? face.Aat.Morx.LanguageSelectors() : face.Aat.Mort.LanguageSelectors();
+        return Ltag.SelectLanguage(face.Table(OtTags.T("ltag")), language, selectors);
+    }
+
     /// <summary><c>hb_aat_layout_substitute</c>.</summary>
     public static void Substitute(ShapePlan plan, Font font, Buffer buffer, ReadOnlySpan<Feature> features)
     {
@@ -690,6 +697,26 @@ internal static class Ltag
             }
         }
         return true;
+    }
+
+    /// <summary>
+    /// <c>ltag::select_language</c>: the selector among <paramref name="selectors"/> whose tag is the longest
+    /// prefix of <paramref name="language"/>, 0 when none matches.
+    /// </summary>
+    public static uint SelectLanguage(ReadOnlySpan<byte> t, Language language, ReadOnlySpan<uint> selectors)
+    {
+        uint match = 0;
+        int longest = -1;
+        foreach (uint setting in selectors)
+        {
+            int length = MatchingPrefix(t, setting - 1, language);
+            if (length > longest)
+            {
+                longest = length;
+                match = setting;
+            }
+        }
+        return match;
     }
 
     /// <summary><c>ltag::matching_prefix</c> (<c>hb_language_matching_prefix</c> on tag <paramref name="i"/>).</summary>

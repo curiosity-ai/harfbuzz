@@ -444,7 +444,14 @@ internal sealed class Cff2FlattenOpset(Cff2CsEnv env, StrBuff flat, bool dropHin
 
     protected override bool PreserveBlends => true;
 
-    public void DropGlyphOutline() => flat.Clear();
+    /// <summary><c>flatten_param_t::commands</c>: captures the resolved commands for the CFF1 specializer.</summary>
+    public List<CsCommand>? Commands;
+
+    public void DropGlyphOutline()
+    {
+        flat.Clear();
+        Commands?.Clear();
+    }
 
     protected override void FlushArgsAndOp(uint op)
     {
@@ -455,6 +462,12 @@ internal sealed class Cff2FlattenOpset(Cff2CsEnv env, StrBuff flat, bool dropHin
         {
             Env.SetError();
             return;
+        }
+        if (Commands is not null && !skip)
+        {
+            CsCommand cmd = new(op);
+            for (int i = 0; i < Env.ArgCount; i++) cmd.Args.Add(Env.Args[i]);
+            Commands.Add(cmd);
         }
         if (op == CffOp.Return || op == CffOp.EndChar)
         {
@@ -678,6 +691,13 @@ internal sealed class Cff2FlattenOpset(Cff2CsEnv env, StrBuff flat, bool dropHin
     protected override void FlushHintmask(uint op)
     {
         base.FlushHintmask(op);
+        // Preserve the hintmask payload in captured commands for the specializer.
+        if (Commands is not null && !dropHints && Commands.Count > 0 && Commands[^1].Op == op)
+        {
+            byte[] mask = new byte[Env.HintmaskSize];
+            for (int i = 0; i < mask.Length; i++) mask[i] = Env[i];
+            Commands[^1].MaskBytes = mask;
+        }
         if (!dropHints)
             for (int i = 0; i < Env.HintmaskSize; i++) flat.EncodeByte(Env[i]);
     }
@@ -899,7 +919,7 @@ internal sealed class Cff2SubrSubsetOpset(Cff2CsEnv env, SubrSubsetParam param) 
 }
 
 /// <summary><c>cff2_subset_plan</c> and <c>accelerator_subset_t::serialize</c> (no instancing).</summary>
-internal sealed class Cff2Subset
+internal sealed partial class Cff2Subset
 {
     private readonly Cff2Accelerator _acc;
     private readonly SubsetPlan _plan;
@@ -914,6 +934,7 @@ internal sealed class Cff2Subset
     private bool _dropHints, _desubroutinize, _pinned, _partialInstancing;
     private readonly Cff2InstancingPlan _instancing = new();
     private int _minCharstringsOffSize;
+    private List<CsCommand>[]? _charstringCommands;
 
     // cff2_sub_table_info_t
     private int _charStringsLink, _fdArrayLink, _fdSelectLink, _varStoreLink;
@@ -929,12 +950,6 @@ internal sealed class Cff2Subset
     {
         Cff2Accelerator acc = new(c.SourceArray, c.Plan.Source);
         if (!acc.IsValid) return false;
-        // The CFF1 downgrade is not ported yet.
-        if (c.Plan.HasNormalizedCoords && c.Plan.AllAxesPinned && (c.Plan.Flags & SubsetFlags.DowngradeCff2) != 0)
-        {
-            c.Serializer.Err(SerializeError.Other);
-            return false;
-        }
         Cff2Subset s = new(acc, c.Plan);
         if (!s.Create())
         {
@@ -942,6 +957,8 @@ internal sealed class Cff2Subset
             c.Serializer.Err(SerializeError.Other);
             return false;
         }
+        // Instantiating to a static instance with the downgrade flag: convert to CFF1.
+        if (s._pinned && (c.Plan.Flags & SubsetFlags.DowngradeCff2) != 0) return s.Downgrade(c);
         return s.Serialize(c.Serializer);
     }
 
@@ -993,6 +1010,8 @@ internal sealed class Cff2Subset
         ref long budget = ref _plan.CffBudget(Cff1CsOpset.GetSubsetBudget(_t.Length));
         StrBuff buff = new();
         bool[] roundCharstrings = new bool[count];
+        // Command capture for the CFF1 downgrade's specializer.
+        if (_pinned) _charstringCommands = new List<CsCommand>[count];
         if (_plan.HasNormalizedCoords)
         {
             // Identify charstrings that can round absolute coordinates. Conservatively keep relative rounding for
@@ -1042,6 +1061,7 @@ internal sealed class Cff2Subset
             }
             buff.Reset();
             Cff2FlattenOpset op = new(env, buff, _dropHints);
+            if (_charstringCommands is not null) op.Commands = _charstringCommands[i] = [];
             if (roundCharstrings[i]) op.Rounding = new Cff2CsRounding();
             if (_partialInstancing) op.Instancer = _instancing;
             if (!op.Interpret(ref budget)) return false;
@@ -1459,7 +1479,7 @@ internal sealed class Cff2Subset
         return true;
     }
 
-    private bool SerializeFdArray(Serializer c, (uint Size, int Link)[] privateInfos)
+    private bool SerializeFdArray(Serializer c, (uint Size, int Link)[] privateInfos, int countSize = 4)
     {
         List<int> sizes = [];
         c.Push();
@@ -1486,6 +1506,6 @@ internal sealed class Cff2Subset
         }
         int dataSize = c.Head - dataBase;
         c.PopPack(false);
-        return CffDict.SerializeIndexHeader(c, sizes, dataSize, 4);
+        return CffDict.SerializeIndexHeader(c, sizes, dataSize, countSize);
     }
 }

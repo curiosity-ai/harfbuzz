@@ -369,8 +369,8 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **1116 / 1132 byte-identical.** Every suite is at 100 % except:
-downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (the CFF2→CFF1 downgrade), avar2_region_endpoints (0/6),
+fallback) with per-suite baselines. **1119 / 1132 byte-identical.** Every suite is at 100 % except:
+avar2_region_endpoints (0/6),
 avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
 
 - [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
@@ -406,8 +406,9 @@ avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1
       at the instance; absolute-coordinate rounding `cff2_cs_rounding_t` with deltas, Private DICT blends,
       `update_instance_metrics_map_from_cff2`), STAT, fvar, avar v1,
       OS/2/hhea/post metrics, head bbox
-- [ ] Instancer still missing: the CFF2→CFF1 downgrade (`hb-subset-cff2-to-cff1.hh`, `hb-cff-specializer.hh`,
-      `hb-cff-width-optimizer.hh`), avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
+- [x] CFF2→CFF1 downgrade (`Cff/Cff2ToCff1.cs`: `hb-subset-cff2-to-cff1.hh`, `serialize_cff2_to_cff1`,
+      `hb-cff-specializer.hh`, `hb-cff-width-optimizer.hh`, command capture in the flatten pass)
+- [ ] Instancer still missing: avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL

@@ -86,7 +86,7 @@ public sealed class SubsetSuiteTests
         ["instantiate_glyf"] = 4, // of 4
         ["instantiate_cff2"] = 1, // of 1
         ["instantiate_cff2_partial"] = 16, // of 16
-        ["downgrade_cff2"] = 0, // of 2
+        ["downgrade_cff2"] = 2, // of 2
         ["instantiate_cff2_tsb"] = 1, // of 1
         ["full_instance"] = 4, // of 4
         ["instance_feature_variations"] = 2, // of 2
@@ -119,7 +119,7 @@ public sealed class SubsetSuiteTests
         ["avar2_null_varstore_partial_instance"] = 0, // of 1
         ["subset_gvar_padding"] = 1, // of 1
         ["iftb_requirements"] = 6, // of 6
-        ["downgrade_cff2_iftb"] = 0, // of 1
+        ["downgrade_cff2_iftb"] = 1, // of 1
         ["retain-num-glyphs"] = 4, // of 4
     };
 

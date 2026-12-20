@@ -8,6 +8,9 @@ internal struct ContourPoint
     public float Y;
     public bool OnCurve;
     public bool IsEndPoint;
+
+    /// <summary><c>FLAG_CUBIC</c> of a beyond-64k GLYF point (always false in glyf, where the bit is masked off).</summary>
+    public bool Cubic;
 }
 
 internal static class Glyf
@@ -114,7 +117,7 @@ internal static class Glyf
         var comp = type == 2 ? new List<ContourPoint>() : null;
         if (type == 1)
         {
-            if (!ReadSimple(g, numContours, all, phantomOnly, ref lc.Budget))
+            if (!ReadSimple(g, numContours, all, phantomOnly, ot.GlyfExtended, ref lc.Budget))
             {
                 return false;
             }
@@ -271,7 +274,7 @@ internal static class Glyf
         return true;
     }
 
-    private static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly, ref long budget)
+    private static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly, bool extended, ref long budget)
     {
         if (!R.Has(g, 10, (numContours * 2) + 2))
         {
@@ -320,6 +323,10 @@ internal static class Glyf
                 return false;
             }
             byte f = g[p++];
+            if (!extended)
+            {
+                f &= unchecked((byte)~0x80); // FLAG_CUBIC is only read from GLYF
+            }
             flags[i++] = f;
             if ((f & 8) != 0)
             {
@@ -339,6 +346,7 @@ internal static class Glyf
         {
             byte f = flags[i];
             pts[i].OnCurve = (f & 1) != 0;
+            pts[i].Cubic = (f & 0x80) != 0;
             if ((f & 2) != 0)
             {
                 if (p >= g.Length)
@@ -534,11 +542,18 @@ internal static class Glyf
                     }
                 }
                 int end = i;
-                if (end < count)
+                int limit = end;
+                // Rotating by one control point changes cubic pairing: keep the original order when the
+                // contour starts and ends off-curve with cubic controls, including all-off-curve contours.
+                if (end < count && pts[start].Cubic && !pts[end].OnCurve && pts[end].Cubic)
+                {
+                    limit++;
+                }
+                else if (end < count)
                 {
                     builder.Consume(ref sink, pts[end]);
                 }
-                for (i = start; i < end; i++)
+                for (i = start; i < limit; i++)
                 {
                     builder.Consume(ref sink, pts[i]);
                 }
@@ -549,11 +564,11 @@ internal static class Glyf
         return true;
     }
 
-    /// <summary>Port of OT/glyf/path-builder.hh (quadratic).</summary>
+    /// <summary>Port of OT/glyf/path-builder.hh (quadratic, and cubic for GLYF's FLAG_CUBIC points).</summary>
     private struct PathBuilder<TSink>(OutlineTransform transform)
         where TSink : IGlyphOutlineSink
     {
-        private (float X, float Y)? _firstOn, _firstOff, _lastOff;
+        private (float X, float Y)? _firstOn, _firstOff, _firstOff2, _lastOff, _lastOff2;
 
         private readonly (float, float) P(in ContourPoint c)
         {
@@ -561,17 +576,24 @@ internal static class Glyf
             return (v.X, v.Y);
         }
 
-        private static (float, float) Mid((float X, float Y) a, (float X, float Y) b) => ((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+        private static (float, float) Mid((float X, float Y) a, (float X, float Y) b) => ((a.X + b.X) * 0.5f, (a.Y + b.Y) * 0.5f);
 
         public void Consume(ref TSink sink, in ContourPoint point)
         {
+            bool onCurve = point.OnCurve;
+            bool cubic = !onCurve && point.Cubic;
             (float X, float Y) p = P(point);
             if (_firstOn is null)
             {
-                if (point.OnCurve)
+                if (onCurve)
                 {
                     _firstOn = p;
                     sink.MoveTo(p.X, p.Y);
+                }
+                else if (cubic && _firstOff2 is null)
+                {
+                    _firstOff2 = _firstOff;
+                    _firstOff = p;
                 }
                 else if (_firstOff is { } fo)
                 {
@@ -587,19 +609,41 @@ internal static class Glyf
             }
             else if (_lastOff is { } lo)
             {
-                if (point.OnCurve)
+                if (onCurve)
                 {
-                    sink.QuadraticTo(lo.X, lo.Y, p.X, p.Y);
+                    if (_lastOff2 is { } lo2)
+                    {
+                        sink.CubicTo(lo2.X, lo2.Y, lo.X, lo.Y, p.X, p.Y);
+                        _lastOff2 = null;
+                    }
+                    else
+                    {
+                        sink.QuadraticTo(lo.X, lo.Y, p.X, p.Y);
+                    }
                     _lastOff = null;
+                }
+                else if (cubic && _lastOff2 is null)
+                {
+                    _lastOff2 = lo;
+                    _lastOff = p;
                 }
                 else
                 {
                     (float X, float Y) mid = Mid(lo, p);
-                    sink.QuadraticTo(lo.X, lo.Y, mid.X, mid.Y);
+                    if (cubic)
+                    {
+                        (float X, float Y) lo2 = _lastOff2!.Value;
+                        sink.CubicTo(lo2.X, lo2.Y, lo.X, lo.Y, mid.X, mid.Y);
+                        _lastOff2 = null;
+                    }
+                    else
+                    {
+                        sink.QuadraticTo(lo.X, lo.Y, mid.X, mid.Y);
+                    }
                     _lastOff = p;
                 }
             }
-            else if (point.OnCurve)
+            else if (onCurve)
             {
                 sink.LineTo(p.X, p.Y);
             }
@@ -613,28 +657,57 @@ internal static class Glyf
         {
             if (_firstOff is { } fo && _lastOff is { } lo)
             {
-                (float X, float Y) mid = Mid(lo, fo);
-                sink.QuadraticTo(lo.X, lo.Y, mid.X, mid.Y);
+                (float X, float Y) mid = Mid(lo, _firstOff2 ?? fo);
+                if (_lastOff2 is { } lo2)
+                {
+                    sink.CubicTo(lo2.X, lo2.Y, lo.X, lo.Y, mid.X, mid.Y);
+                }
+                else
+                {
+                    sink.QuadraticTo(lo.X, lo.Y, mid.X, mid.Y);
+                }
                 _lastOff = null;
             }
             if (_firstOff is { } f && _firstOn is { } on)
             {
-                sink.QuadraticTo(f.X, f.Y, on.X, on.Y);
+                if (_firstOff2 is { } f2)
+                {
+                    sink.CubicTo(f2.X, f2.Y, f.X, f.Y, on.X, on.Y);
+                }
+                else
+                {
+                    sink.QuadraticTo(f.X, f.Y, on.X, on.Y);
+                }
             }
             else if (_lastOff is { } l && _firstOn is { } on2)
             {
-                sink.QuadraticTo(l.X, l.Y, on2.X, on2.Y);
+                if (_lastOff2 is { } l2)
+                {
+                    sink.CubicTo(l2.X, l2.Y, l.X, l.Y, on2.X, on2.Y);
+                }
+                else
+                {
+                    sink.QuadraticTo(l.X, l.Y, on2.X, on2.Y);
+                }
             }
             else if (_firstOn is { } on3)
             {
                 sink.LineTo(on3.X, on3.Y);
             }
-            else if (_firstOff is { } f2)
+            else if (_firstOff2 is { } c2)
             {
-                sink.MoveTo(f2.X, f2.Y);
-                sink.QuadraticTo(f2.X, f2.Y, f2.X, f2.Y);
+                // A contour with just two cubic controls closes at their midpoint.
+                (float X, float Y) c1 = _firstOff!.Value;
+                (float X, float Y) mid = Mid(c2, c1);
+                sink.MoveTo(mid.X, mid.Y);
+                sink.CubicTo(c2.X, c2.Y, c1.X, c1.Y, mid.X, mid.Y);
             }
-            _firstOn = _firstOff = _lastOff = null;
+            else if (_firstOff is { } f3)
+            {
+                sink.MoveTo(f3.X, f3.Y);
+                sink.QuadraticTo(f3.X, f3.Y, f3.X, f3.Y);
+            }
+            _firstOn = _firstOff = _firstOff2 = _lastOff = _lastOff2 = null;
             sink.Close();
         }
     }
@@ -748,28 +821,28 @@ internal static class Gvar
 
     /// <summary>The GlyphVariationData bytes of a glyph (<c>get_glyph_var_data_bytes</c>).</summary>
     /// <summary><c>gvar::get_offset</c>.</summary>
-    private static long GvarOffset(ReadOnlySpan<byte> t, int glyphCount, uint i) =>
-        i > (uint)glyphCount ? 0 : (R.U16(t, 14) & 1) != 0 ? R.U32(t, 20 + (int)(i * 4)) : R.U16(t, 20 + (int)(i * 2)) * 2L;
+    private static long GvarOffset(ReadOnlySpan<byte> t, int glyphCount, uint i, int w) =>
+        i > (uint)glyphCount ? 0 : (R.U16(t, 14 + w) & 1) != 0 ? R.U32(t, 20 + w + (int)(i * 4)) : R.U16(t, 20 + w + (int)(i * 2)) * 2L;
 
     /// <summary>
     /// <c>gvar::get_glyph_var_data_bytes</c>: the bytes between the glyph's offsets, clamped to the table
     /// (the sanitizer checked only the offset array); empty below <c>GlyphVariationData::min_size</c>.
     /// </summary>
-    private static ReadOnlySpan<byte> GlyphData(ReadOnlySpan<byte> t, uint glyph, int glyphCount)
+    private static ReadOnlySpan<byte> GlyphData(ReadOnlySpan<byte> t, uint glyph, int glyphCount, int w)
     {
-        long start = GvarOffset(t, glyphCount, glyph), end = GvarOffset(t, glyphCount, glyph + 1);
+        long start = GvarOffset(t, glyphCount, glyph, w), end = GvarOffset(t, glyphCount, glyph + 1, w);
         if (end < start)
         {
             return default;
         }
-        long arrayOffset = R.U32(t, 16);
+        long arrayOffset = R.U32(t, 16 + w);
         ReadOnlySpan<byte> array = arrayOffset >= t.Length ? default : t[(int)arrayOffset..];
         if (start >= array.Length)
         {
             return default;
         }
         ReadOnlySpan<byte> data = array.Slice((int)start, (int)Math.Min(end - start, array.Length - start));
-        return data.Length >= 4 ? data : default;
+        return data.Length >= 4 + w ? data : default;
     }
 
     /// <summary><c>TupleVariationHeader::calculate_scalar</c>.</summary>
@@ -988,8 +1061,10 @@ internal static class Gvar
             return true;
         }
         int axisCount = R.U16(t, 4);
-        ReadOnlySpan<byte> data = GlyphData(t, gid, glyphCount);
-        if (data.Length < 4)
+        // GVAR: 24-bit glyph count in the header and 24-bit serialized-data offsets in GlyphVariationData.
+        int w = font.Face.Ot.GvarWide ? 1 : 0;
+        ReadOnlySpan<byte> data = GlyphData(t, gid, glyphCount, w);
+        if (data.Length < 4 + w)
         {
             return true;
         }
@@ -1003,7 +1078,7 @@ internal static class Gvar
         {
             return true; // GlyphVariationData::has_data
         }
-        int dataOffset = R.U16(data, 2);
+        int dataOffset = w != 0 ? (int)R.U24(data, 2) : R.U16(data, 2);
         int serialized = dataOffset;
         List<int> sharedIndices = scratch.SharedIndices;
         sharedIndices.Clear();
@@ -1020,7 +1095,7 @@ internal static class Gvar
             sharedCharge = DeclaredPointCount(data, ref q);
         }
         int tuples = tupleCount & CountMask;
-        int h = 4;
+        int h = 4 + w;
         if ((budget -= sharedCharge) < 0)
         {
             return false;

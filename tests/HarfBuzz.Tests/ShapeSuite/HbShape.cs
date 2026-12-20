@@ -18,6 +18,12 @@ public static class ShapeTestFiles
     {
         get
         {
+            // HB_SHAPE_DATA points at another copy of test/shape/data (e.g. the fonts converted to the
+            // beyond-64k tables by fontTools' ttLib.beyond64k, for differential runs against native).
+            if (Environment.GetEnvironmentVariable("HB_SHAPE_DATA") is { Length: > 0 } custom)
+            {
+                return custom;
+            }
             string? dir = AppContext.BaseDirectory;
             while (dir is not null)
             {

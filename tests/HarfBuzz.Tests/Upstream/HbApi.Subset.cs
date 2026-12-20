@@ -44,7 +44,6 @@ internal static partial class HbApi
     public const SubsetSets HB_SUBSET_SETS_LAYOUT_FEATURE_TAG = SubsetSets.LayoutFeatureTag;
     public const SubsetSets HB_SUBSET_SETS_LAYOUT_SCRIPT_TAG = SubsetSets.LayoutScriptTag;
 
-    public static uint HB_TAG(char a, char b, char c, char d) => ((uint)(byte)a << 24) | ((uint)(byte)b << 16) | ((uint)(byte)c << 8) | (byte)d;
 
     // ---- test helpers (hb-test.h, hb-subset-test.h).
 
@@ -63,12 +62,6 @@ internal static partial class HbApi
         return null;
     }
 
-    public static Face hb_test_open_font_file(string path)
-    {
-        string? dir = ApiDir;
-        if (dir is null) Assert.Skip("upstream test/api fonts not found");
-        return new Face(File.ReadAllBytes(Path.Combine(dir, path)));
-    }
 
     public static SubsetInput hb_subset_test_create_input(Set codepoints)
     {
@@ -142,9 +135,6 @@ internal static partial class HbApi
         Assert.True(expected.Data.Span.SequenceEqual(actual.Data.Span), "blobs differ");
     }
 
-    /// <summary><c>HB_FACE_ADD_TABLE</c> (hb-test.h).</summary>
-    public static void HB_FACE_ADD_TABLE(Face face, string tag, byte[] data) =>
-        hb_face_builder_add_table(face, HB_TAG(tag[0], tag[1], tag[2], tag[3]), new Blob(data));
 
     /// <summary>A C <c>char name[size] = "..."</c> array: <paramref name="init"/> zero-padded to <paramref name="size"/>.</summary>
     public static byte[] CBytes(int size, byte[] init)
@@ -182,32 +172,20 @@ internal static partial class HbApi
 
     // ---- hb-face (with hb-face-builder).
 
-    private static readonly ConditionalWeakTable<Face, Dictionary<uint, byte[]>> s_builders = new();
-
-    public static Face hb_face_builder_create()
-    {
-        Face face = new(ReadOnlyMemory<byte>.Empty);
-        s_builders.Add(face, []);
-        return face;
-    }
 
     public static bool hb_face_builder_add_table(Face builder, uint tag, Blob blob)
     {
-        if (!s_builders.TryGetValue(builder, out Dictionary<uint, byte[]>? tables)) return false;
-        tables[tag] = blob.Data.ToArray();
-        return true;
+        return builder.BuilderAddTable(new Tag(tag), blob.Data);
     }
 
     /// <summary>A builder face becomes the font file built from its tables; any other face is itself.</summary>
     private static Face Resolve(Face face) =>
-        s_builders.TryGetValue(face, out Dictionary<uint, byte[]>? tables) ? new Face(FaceBuilder.Build(tables) ?? []) : face;
+        face.IsBuilder ? new Face(face.ReferenceBlob()) : face;
 
     public static Face hb_face_create(Blob blob, uint index) => new(blob.Data, (int)index);
     public static Face hb_face_reference(Face face) => face;
-    public static void hb_face_destroy(Face? face) { }
     public static Blob hb_face_reference_table(Face face, uint tag) => new(Resolve(face).ReferenceTable(new Tag(tag)));
     public static Blob hb_face_reference_blob(Face face) => new(Resolve(face).Data);
-    public static uint hb_face_get_glyph_count(Face face) => (uint)Resolve(face).GlyphCount;
 
     public static uint hb_face_get_table_tags(Face face, uint startOffset, ref uint count, uint[] tags)
     {
@@ -224,10 +202,7 @@ internal static partial class HbApi
 
     // ---- hb-font.
 
-    public static Font hb_font_create(Face face) => new(Resolve(face));
-    public static void hb_font_destroy(Font? font) { }
     public static void hb_ot_font_set_funcs(Font font) { }
-    public static void hb_font_set_scale(Font font, int x, int y) => font.SetScale(x, y);
     public static void hb_font_set_ppem(Font font, uint x, uint y) { font.XPpem = x; font.YPpem = y; }
 
     public static bool hb_font_get_nominal_glyph(Font font, uint unicode, ref uint glyph)
@@ -244,14 +219,7 @@ internal static partial class HbApi
         return found;
     }
 
-    public static int hb_font_get_glyph_h_advance(Font font, uint glyph) => font.GetGlyphHAdvance(glyph);
 
-    public static bool hb_font_get_glyph_extents(Font font, uint glyph, ref GlyphExtents extents)
-    {
-        bool found = font.TryGetGlyphExtents(glyph, out GlyphExtents e);
-        extents = e;
-        return found;
-    }
 
     public static bool hb_font_get_glyph_name(Font font, uint glyph, ref string name, int size)
     {
@@ -260,7 +228,6 @@ internal static partial class HbApi
         return found;
     }
 
-    public static void hb_font_set_variations(Font font, Variation[] variations, uint count) => font.SetVariations(variations.AsSpan(0, (int)count));
 
     // ---- hb-subset.
 

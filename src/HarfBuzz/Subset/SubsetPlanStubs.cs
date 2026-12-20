@@ -1,4 +1,5 @@
 // Parts of the plan not yet ported (hb-subset-plan-layout.cc, hb-subset-plan-var.cc, closures).
+using HarfBuzz.OT;
 using HarfBuzz.Subset.Tables;
 
 namespace HarfBuzz.Subset;
@@ -35,12 +36,24 @@ internal static partial class SubsetClosures
     }
 
 
+    /// <summary>The seac part of <c>_populate_gids_to_retain</c> (<c>_add_cff_seac_components</c>).</summary>
     public static bool CffSeacClosure(SubsetPlan plan, Set glyphs, Set output)
     {
-        _ = plan;
-        _ = glyphs;
-        _ = output;
-        return false;
+        ReadOnlySpan<byte> table = plan.Source.Table(OtTags.T("CFF "));
+        if (table.Length == 0) return false;
+        Cff.Cff1Accelerator cff = new(table.ToArray(), (uint)plan.Source.GlyphCount);
+        if (!cff.IsValid) return false;
+        bool hasSeac = false;
+        foreach (uint gid in glyphs)
+        {
+            if (cff.GetSeacComponents(gid, out uint baseGlyph, out uint accent))
+            {
+                output.Add(baseGlyph);
+                output.Add(accent);
+                hasSeac = true;
+            }
+        }
+        return hasSeac;
     }
 }
 

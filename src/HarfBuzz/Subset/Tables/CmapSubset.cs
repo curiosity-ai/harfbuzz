@@ -454,31 +454,102 @@ internal static class CmapReader
     }
 }
 
-/// <summary>The cmap queries of <c>cmap_accelerator_t</c> the subset plan uses (no DMAP).</summary>
+/// <summary>One <c>cmap::accelerator_t</c> (of cmap or DMAP) as the subset plan reads it.</summary>
+internal sealed class SubsetCmapPart
+{
+    public readonly byte[] Table;
+    public readonly int Subtable, Uvs;
+    public readonly bool Symbol;
+
+    public SubsetCmapPart(ReadOnlySpan<byte> t)
+    {
+        Table = CmapReader.Sanitize(t) ? t.ToArray() : [];
+        t = Table;
+        if (t.Length == 0)
+        {
+            Subtable = Uvs = -1;
+            return;
+        }
+        Subtable = CmapReader.FindBestSubtable(t, out Symbol, out _, out _);
+        Uvs = CmapReader.FindVariationSelectorSubtable(t);
+    }
+
+    public bool HasData => Table.Length > 0;
+
+    private int DataSize => CmapReader.DataSize(Table, Subtable);
+
+    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs) =>
+        CmapReader.CollectMapping(Table, Subtable, unicodes, mapping, numGlyphs, DataSize);
+
+    public void CollectUnicodes(Set output, uint numGlyphs) =>
+        CmapReader.CollectUnicodes(Table, Subtable, output, numGlyphs, DataSize);
+
+    public void CollectVariationSelectors(Set output) => CmapReader.CollectVariationSelectors(Table, Uvs, output);
+
+    /// <summary><c>CmapSubtableFormat14_15::collect_variation_non_default_unicodes</c>.</summary>
+    public void CollectVariationNonDefaultUnicodes(uint selector, Set output)
+    {
+        ReadOnlySpan<byte> t = Table;
+        int sub = Uvs;
+        if (sub < 0 || !CmapReader.IsVariationSelector(t, sub)) return;
+        int msize = CmapReader.Format(t, sub) == 15 ? 6 : 5;
+        uint n = R.U32(t, sub + 6);
+        int lo = 0, hi = (int)Math.Min(n, (uint)Math.Max(0, (t.Length - sub - 10) / 11)) - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            int r = sub + 10 + (mid * 11);
+            uint vs = R.U24(t, r);
+            if (vs < selector) lo = mid + 1;
+            else if (vs > selector) hi = mid - 1;
+            else
+            {
+                uint nonDefault = R.U32(t, r + 7);
+                if (nonDefault == 0) return;
+                int nd = sub + (int)nonDefault;
+                uint m = R.U32(t, nd);
+                for (uint k = 0; k < m; k++)
+                {
+                    int e = nd + 4 + (int)(k * msize);
+                    if (!R.Has(t, e, msize)) break;
+                    output.Add(R.U24(t, e));
+                }
+                return;
+            }
+        }
+    }
+
+    /// <summary><c>accelerator_t::closure_symbol_unicodes</c>.</summary>
+    public void ClosureSymbolUnicodes(Set unicodes)
+    {
+        if (unicodes.IsInverted || !Symbol) return;
+        int dataSize = DataSize;
+        for (uint cp = 0; cp <= 0xFF; cp++)
+        {
+            uint mapped = 0xF000u + cp;
+            if (unicodes.Contains(cp) && !CmapReader.GetGlyph(Table, Subtable, cp, out _, dataSize) &&
+                CmapReader.GetGlyph(Table, Subtable, mapped, out _, dataSize))
+                unicodes.Add(mapped);
+        }
+    }
+}
+
+/// <summary><c>cmap_accelerator_t</c>: the cmap queries the subset plan uses, DMAP consulted first.</summary>
 internal sealed class SubsetCmapAccelerator
 {
-    private readonly byte[] _table;
-    private readonly int _subtable, _uvs;
-    private readonly bool _symbol;
+    private readonly SubsetCmapPart _base, _dmap;
     private readonly CmapAccelerator? _nominal;
 
     public SubsetCmapAccelerator(Face face)
     {
-        ReadOnlySpan<byte> t = face.Table(OtTags.Cmap);
-        _table = CmapReader.Sanitize(t) ? t.ToArray() : [];
-        t = _table;
-        if (t.Length == 0)
-        {
-            _subtable = _uvs = -1;
-            return;
-        }
-        _subtable = CmapReader.FindBestSubtable(t, out _symbol, out _, out _);
-        _uvs = CmapReader.FindVariationSelectorSubtable(t);
-        _nominal = face.Ot.Cmap;
+        _base = new SubsetCmapPart(face.Table(OtTags.Cmap));
+        _dmap = new SubsetCmapPart(face.Table(OtTags.Dmap));
+        if (_base.HasData || _dmap.HasData) _nominal = face.Ot.Cmap;
     }
 
-    public bool HasData => _table.Length > 0;
+    public bool HasData => _base.HasData;
 
+    /// <summary>Nominal glyphs, DMAP first (the face's <c>CmapAccelerator</c> already merges it).</summary>
     public bool GetNominalGlyph(uint unicode, out uint glyph)
     {
         glyph = 0;
@@ -491,31 +562,54 @@ internal sealed class SubsetCmapAccelerator
         return _nominal is not null && _nominal.GetVariationGlyph(unicode, selector, out glyph);
     }
 
-    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs = uint.MaxValue) =>
-        CmapReader.CollectMapping(_table, _subtable, unicodes, mapping, numGlyphs, CmapReader.DataSize(_table, _subtable));
-
-    public void CollectUnicodes(Set output, uint numGlyphs) =>
-        CmapReader.CollectUnicodes(_table, _subtable, output, numGlyphs, CmapReader.DataSize(_table, _subtable));
-
-    public void CollectVariationSelectors(Set output) => CmapReader.CollectVariationSelectors(_table, _uvs, output);
-
-    public void ClosureGlyphs(Set unicodes, Set glyphset)
+    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs = uint.MaxValue)
     {
-        if (_table.Length > 0) CmapReader.ClosureGlyphs(_table, unicodes, glyphset);
+        _base.CollectMapping(unicodes, mapping, numGlyphs);
+        _dmap.CollectMapping(unicodes, mapping, numGlyphs);
     }
 
-    /// <summary><c>accelerator_t::closure_symbol_unicodes</c>.</summary>
+    public void CollectUnicodes(Set output, uint numGlyphs)
+    {
+        _base.CollectUnicodes(output, numGlyphs);
+        _dmap.CollectUnicodes(output, numGlyphs);
+    }
+
+    public void CollectVariationSelectors(Set output)
+    {
+        _base.CollectVariationSelectors(output);
+        _dmap.CollectVariationSelectors(output);
+    }
+
+    /// <summary><c>cmap_accelerator_t::closure_glyphs</c>.</summary>
+    public void ClosureGlyphs(Set unicodes, Set glyphset)
+    {
+        if (!_dmap.HasData)
+        {
+            if (_base.HasData) CmapReader.ClosureGlyphs(_base.Table, unicodes, glyphset);
+            return;
+        }
+        Set selectors = new();
+        CollectVariationSelectors(selectors);
+        Set variationUnicodes = new();
+        foreach (uint selector in selectors)
+        {
+            if (!unicodes.Contains(selector)) continue;
+            variationUnicodes.Clear();
+            _base.CollectVariationNonDefaultUnicodes(selector, variationUnicodes);
+            _dmap.CollectVariationNonDefaultUnicodes(selector, variationUnicodes);
+            foreach (uint unicode in variationUnicodes)
+            {
+                if (unicodes.Contains(unicode) && GetVariationGlyph(unicode, selector, out uint glyph))
+                    glyphset.Add(glyph);
+            }
+        }
+    }
+
+    /// <summary><c>cmap_accelerator_t::closure_symbol_unicodes</c>.</summary>
     public void ClosureSymbolUnicodes(Set unicodes)
     {
-        if (unicodes.IsInverted || !_symbol) return;
-        int dataSize = CmapReader.DataSize(_table, _subtable);
-        for (uint cp = 0; cp <= 0xFF; cp++)
-        {
-            uint mapped = 0xF000u + cp;
-            if (unicodes.Contains(cp) && !CmapReader.GetGlyph(_table, _subtable, cp, out _, dataSize) &&
-                CmapReader.GetGlyph(_table, _subtable, mapped, out _, dataSize))
-                unicodes.Add(mapped);
-        }
+        _dmap.ClosureSymbolUnicodes(unicodes);
+        _base.ClosureSymbolUnicodes(unicodes);
     }
 }
 
@@ -526,7 +620,12 @@ internal static class CmapSubset
         (p == 0 && e == 3) || (p == 0 && e == 4) || (p == 3 && e == 0) || (p == 3 && e == 1) || (p == 3 && e == 10) ||
         CmapReader.IsVariationSelector(t, sub);
 
-    public static bool Subset(SubsetContext c)
+    public static bool Subset(SubsetContext c) => Subset(c, isDmap: false);
+
+    /// <summary><c>DMAP::subset</c>: a DMAP is subset like a cmap, without the Unicode-record requirements.</summary>
+    public static bool SubsetDmap(SubsetContext c) => Subset(c, isDmap: true);
+
+    private static bool Subset(SubsetContext c, bool isDmap)
     {
         ReadOnlySpan<byte> t = c.Source.Span;
         if (!CmapReader.Sanitize(t)) return false;
@@ -546,8 +645,8 @@ internal static class CmapSubset
             else if (p == 3 && e == 0) msSymbol = true;
         }
         if (records.Count == 0) return false;
-        if (!hasFormat12 && !unicodeBmp && !msBmp && !msSymbol) return false;
-        if (hasFormat12 && !unicodeUcs4 && !msUcs4 && !msSymbol) return false;
+        if (!isDmap && !hasFormat12 && !unicodeBmp && !msBmp && !msSymbol) return false;
+        if (!isDmap && hasFormat12 && !unicodeUcs4 && !msUcs4 && !msSymbol) return false;
 
         List<(uint Cp, uint Gid)> it = [];
         foreach ((uint cp, uint gid) in c.Plan.UnicodeToNewGidList)

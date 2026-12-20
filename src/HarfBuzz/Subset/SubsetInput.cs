@@ -116,6 +116,27 @@ public sealed class SubsetInput
     /// <summary>Name table overrides: (platform, encoding, language, name id) → UTF-8 bytes; empty removes.</summary>
     public Dictionary<(ushort Platform, ushort Encoding, ushort Language, ushort NameId), byte[]> NameTableOverrides { get; } = [];
 
+    /// <summary>
+    /// <c>hb_subset_input_override_name_table</c>: replaces (or with empty <paramref name="utf8"/>, removes) a name
+    /// record. Returns false when a Macintosh (platform 1) string is not ASCII.
+    /// </summary>
+    public bool OverrideNameTable(ushort nameId, ushort platformId, ushort encodingId, ushort languageId, ReadOnlySpan<byte> utf8)
+    {
+        if (platformId == 1)
+        {
+            foreach (byte b in utf8)
+            {
+                if (b >= 0x80) return false;
+            }
+        }
+        NameTableOverrides[(platformId, encodingId, languageId, nameId)] = utf8.ToArray();
+        return true;
+    }
+
+    /// <summary><c>hb_subset_input_override_name_table</c> with a string (null removes the record).</summary>
+    public bool OverrideNameTable(ushort nameId, ushort platformId, ushort encodingId, ushort languageId, string? name) =>
+        OverrideNameTable(nameId, platformId, encodingId, languageId, name is null ? [] : System.Text.Encoding.UTF8.GetBytes(name));
+
     internal bool AttachAcceleratorData { get; set; }
 
     /// <summary>Always use long loca offsets (<c>force_long_loca</c>).</summary>

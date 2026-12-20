@@ -47,6 +47,19 @@ public static class Subsetter
     /// <summary><c>hb_subset_or_fail</c> returning a <see cref="Face"/> over the subset font.</summary>
     public static Face? SubsetFace(Face source, SubsetInput input) => Subset(source, input) is { } bytes ? new Face(bytes) : null;
 
+    /// <summary>
+    /// <c>hb_subset_preprocess</c>: a copy of <paramref name="source"/> with everything retained and long loca
+    /// offsets, which later subsets of it can process faster. Returns the source when that subset fails.
+    /// </summary>
+    public static Face Preprocess(Face source)
+    {
+        SubsetInput input = new();
+        input.KeepEverything();
+        input.AttachAcceleratorData = true;
+        input.ForceLongLoca = true;
+        return SubsetFace(source, input) ?? source;
+    }
+
     /// <summary><c>hb_subset_plan_execute_or_fail</c>: runs a plan and assembles the font file.</summary>
     public static byte[]? Execute(SubsetPlan plan)
     {

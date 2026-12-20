@@ -45,6 +45,7 @@ internal static class SubsetTables
             case "MAXP":
                 return BasicTables.MaxpSubset;
             case "cmap": return CmapSubset.Subset;
+            case "DMAP": return CmapSubset.SubsetDmap;
             case "OS/2": return BasicTables.Os2Subset;
             case "post": return BasicTables.PostSubset;
             // hb-subset-table-color.cc

@@ -9,6 +9,12 @@ internal sealed partial class CmapAccelerator
     /// <summary><c>cmap::accelerator_t::collect_unicodes</c>: the code points of the chosen subtable.</summary>
     public void CollectUnicodes(Set output, uint numGlyphs)
     {
+        CollectUnicodesCore(output, numGlyphs);
+        _dmap?.CollectUnicodesCore(output, numGlyphs); // DMAP entries are collected after the cmap's (cmap_accelerator_t).
+    }
+
+    private void CollectUnicodesCore(Set output, uint numGlyphs)
+    {
         if (_subtable < 0)
         {
             return;
@@ -109,6 +115,12 @@ internal sealed partial class CmapAccelerator
 
     /// <summary><c>cmap::accelerator_t::collect_mapping</c>: code point → glyph of the chosen subtable.</summary>
     public void CollectMapping(Set unicodes, Map mapping, uint numGlyphs)
+    {
+        CollectMappingCore(unicodes, mapping, numGlyphs);
+        _dmap?.CollectMappingCore(unicodes, mapping, numGlyphs); // DMAP entries are collected after the cmap's (cmap_accelerator_t).
+    }
+
+    private void CollectMappingCore(Set unicodes, Map mapping, uint numGlyphs)
     {
         if (_subtable < 0)
         {
@@ -276,6 +288,12 @@ internal sealed partial class CmapAccelerator
     /// <summary><c>CmapSubtableFormat14_15::collect_variation_selectors</c>.</summary>
     public void CollectVariationSelectors(Set output)
     {
+        CollectVariationSelectorsCore(output);
+        _dmap?.CollectVariationSelectorsCore(output); // DMAP entries are collected after the cmap's (cmap_accelerator_t).
+    }
+
+    private void CollectVariationSelectorsCore(Set output)
+    {
         if (_uvs < 0)
         {
             return;
@@ -290,6 +308,12 @@ internal sealed partial class CmapAccelerator
 
     /// <summary><c>collect_variation_unicodes</c>: the default and non-default code points of one selector.</summary>
     public void CollectVariationUnicodes(uint selector, Set output)
+    {
+        CollectVariationUnicodesCore(selector, output);
+        _dmap?.CollectVariationUnicodesCore(selector, output); // DMAP entries are collected after the cmap's (cmap_accelerator_t).
+    }
+
+    private void CollectVariationUnicodesCore(uint selector, Set output)
     {
         if (_uvs < 0)
         {

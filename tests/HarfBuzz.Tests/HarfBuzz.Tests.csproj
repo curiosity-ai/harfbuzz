@@ -9,5 +9,6 @@
     <None Include="HintingFonts/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ShapingFonts/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Unicode/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Gpu/*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

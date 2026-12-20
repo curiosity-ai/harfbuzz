@@ -50,7 +50,7 @@ public sealed class SubsetSuiteTests
         ["layout.gdef-varstore"] = 0, // of 12
         ["layout.gdef-attachlist"] = 12, // of 12
         ["layout.markfilteringset"] = 1, // of 1
-        ["layout.notonastaliqurdu"] = 24, // of 28
+        ["layout.notonastaliqurdu"] = 28, // of 28
         ["layout.tinos"] = 8, // of 8
         ["layout.duplicate_features"] = 6, // of 6
         ["layout.feature_dedup"] = 1, // of 1

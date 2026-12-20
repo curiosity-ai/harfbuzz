@@ -369,7 +369,7 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **845 / 1132 byte-identical.** Suites at 100 %: basics, bidi, cmap,
+fallback) with per-suite baselines. **849 / 1132 byte-identical.** Suites at 100 %: basics, bidi, cmap,
 cmap14, cmap4_overflow, cmap_identity_delta, preprocess, full-font, cff-full-font, japanese, cff-japanese,
 cff.notoserifmyanmar, glyf_bug_3131, every layout.* suite except the ones below, no_layout_closure,
 expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_map, post, variable.
@@ -384,7 +384,11 @@ expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_ma
       context/chain context, ClassDef/Coverage format selection, FeatureVariations format-1 conditions,
       GDEF var store), HVAR/VVAR, gvar/GVAR, fvar/avar/MVAR/cvar passthrough, CFF (subroutine subsetting,
       desubroutinize, hint dropping, charset/encoding/FDSelect), VORG
-- [ ] Repacker (`src/graph/`): offset overflows fail the table (layout.notonastaliqurdu `*`: 4)
+- [x] Repacker (`hb-repacker.hh`, `graph/graph.hh`, `graph/serialize.hh`): shortest-distance sort with
+      priorities, 32-bit spaces, isolation, duplication of shared children, GSUB/GPOS extension promotion;
+      `RepackSuiteTests` runs upstream's `repack_tests` (6 of 7 succeed with valid GSUB/GPOS)
+- [ ] Repacker subtable splitting (`graph/pairpos-graph.hh`, `markbasepos-graph.hh`, `ligature-graph.hh`):
+      repack_tests/duplicate_before_mutation needs it (skipped)
 - [ ] CFF2 (layout.gdef-varstore, retain-num-glyphs, the instantiate_cff2*/downgrade_cff2 suites)
 - [ ] Instancer (`hb-subset-instancer-*`, partial/full instancing of glyf/gvar/HVAR/MVAR/GDEF/GPOS/
       FeatureVariations/STAT/fvar/avar/cvar/CFF2/COLR): only the solver (`rebase_tent`, `renormalizeValue`)

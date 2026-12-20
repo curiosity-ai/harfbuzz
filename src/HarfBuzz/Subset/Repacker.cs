@@ -663,6 +663,40 @@ internal static class Repacker
             }
         }
 
+        public uint IndexForOffset(uint node, int position)
+        {
+            if (node >= Vertices.Count) throw new RepackException("out of bounds");
+            Vertex v = Vertices[(int)node];
+            if (position < 0 || position >= v.TableSize) throw new RepackException("out of bounds");
+            foreach (SerializeLink l in v.RealLinks)
+                if (l.Position == position) return (uint)l.ObjIdx;
+            return Invalid;
+        }
+
+        public long FindSubgraphSize(uint node, Set subgraph, uint maxDepth = Invalid)
+        {
+            long size = 0;
+            TraverseBfs(node, (_, _, child, depth) =>
+            {
+                if (subgraph.Has(child)) return false;
+                subgraph.Add(child);
+                size += Vertices[(int)child].TableSize;
+                return depth < maxDepth;
+            }, true);
+            return size;
+        }
+
+        public uint NewNode(byte[] data)
+        {
+            if (Vertices.Count >= MaxVertices) throw new RepackException("limit");
+            _positionsInvalid = true;
+            _distanceInvalid = true;
+            Vertices.Add(new Vertex { Data = data });
+            uint idx = (uint)Vertices.Count - 1;
+            Ordering.Add(idx);
+            return idx;
+        }
+
         public bool RaiseChildrensPriority(uint parent)
         {
             bool made = false;
@@ -801,8 +835,9 @@ internal static class Repacker
             ResolveGraphOverflows(tag, maxRounds, false, g);
             return g.Serialize();
         }
-        catch (RepackException)
+        catch (RepackException e)
         {
+            if (Environment.GetEnvironmentVariable("HB_SUBSET_DEBUG") == "1") Console.Error.WriteLine("repack: " + e.Message);
             return null;
         }
     }
@@ -812,12 +847,7 @@ internal static class Repacker
         g.SortShortestDistance();
         if (!g.WillOverflow()) return;
         bool isGsubOrGpos = tag == OT.OtTags.Gpos || tag == OT.OtTags.Gsub;
-        if (isGsubOrGpos)
-        {
-            // TODO: extension promotion and subtable splitting (gsubgpos_graph_context_t) when
-            // alwaysRecalculateExtensions is set.
-            AssignSpacesAndSort(g);
-        }
+        if (isGsubOrGpos) GsubGposSpecialization(tag, alwaysRecalculateExtensions, g);
 
         int round = 0, totalIterations = 0;
         List<(uint Parent, uint Child)> overflows = [];
@@ -842,6 +872,189 @@ internal static class Repacker
                 return;
             }
             throw new RepackException("overflow resolution failed");
+        }
+    }
+
+    private static void GsubGposSpecialization(uint tag, bool alwaysRecalculateExtensions, Graph g)
+    {
+        if (!alwaysRecalculateExtensions)
+        {
+            AssignSpacesAndSort(g);
+            return;
+        }
+        GsubGposContext? ctx = GsubGposContext.Create(tag, g);
+        if (ctx is null)
+        {
+            AssignSpacesAndSort(g);
+            return;
+        }
+        // TODO: _presplit_subtables_if_needed (PairPos, MarkBasePos, LigatureSubst splitting).
+        PromoteExtensionsIfNeeded(ctx);
+        g.SortShortestDistanceIfNeeded();
+        if (!g.WillOverflow()) return;
+        AssignSpacesAndSort(g);
+    }
+
+    /// <summary><c>gsubgpos_graph_context_t</c> (without subtable splitting).</summary>
+    private sealed class GsubGposContext
+    {
+        public uint TableTag;
+        public Graph G = null!;
+        public uint LookupListIndex;
+        public readonly SortedSet<uint> Lookups = [];
+        public readonly Dictionary<uint, uint> SubtableToExtension = [];
+
+        public uint ExtensionType => TableTag == OT.OtTags.Gpos ? 9u : 7u;
+
+        private static ushort U16(byte[] d, int o) => (ushort)((d[o] << 8) | d[o + 1]);
+
+        public static GsubGposContext? Create(uint tag, Graph g)
+        {
+            byte[] root = g.Vertices[(int)g.RootIdx].Data;
+            // GSTAR::sanitize
+            if (root.Length < 10 || U16(root, 0) != 1) return null;
+            int size = U16(root, 2) >= 1 ? 14 : 10;
+            if (root.Length < size) return null;
+            GsubGposContext c = new() { TableTag = tag, G = g };
+            uint list = g.IndexForOffset(g.RootIdx, 8);
+            if (list == Invalid) throw new RepackException("invalid");
+            c.LookupListIndex = list;
+            byte[] ll = g.Vertices[(int)list].Data;
+            if (ll.Length < 2) return null;
+            int n = U16(ll, 0);
+            if (ll.Length < 2 * n) return null;
+            for (int i = 0; i < n; i++)
+            {
+                uint lookup = g.IndexForOffset(list, 2 + (i * 2));
+                if (lookup == Invalid) throw new RepackException("invalid");
+                if (!LookupSanitize(g.Vertices[(int)lookup].Data)) continue;
+                c.Lookups.Add(lookup);
+            }
+            return c;
+        }
+
+        public static bool LookupSanitize(byte[] d)
+        {
+            if (d.Length < 6) return false;
+            int size = 6 + (2 * U16(d, 4)) + ((U16(d, 2) & 0x10) != 0 ? 2 : 0);
+            return d.Length >= size;
+        }
+
+        public int NumberOfSubtables(uint lookup) => U16(G.Vertices[(int)lookup].Data, 4);
+
+        public bool IsExtension(uint lookup) => U16(G.Vertices[(int)lookup].Data, 0) == ExtensionType;
+
+        public void MakeExtension(uint lookup)
+        {
+            byte[] d = G.Vertices[(int)lookup].Data;
+            uint type = U16(d, 0);
+            if (type == ExtensionType) return;
+            HashSet<uint> seen = [];
+            List<uint> subtables = [];
+            int n = U16(d, 4);
+            for (int i = 0; i < n; i++)
+            {
+                uint st = G.IndexForOffset(lookup, 6 + (2 * i));
+                if (st == Invalid) throw new RepackException("invalid");
+                if (!seen.Add(st)) continue;
+                subtables.Add(st);
+            }
+            foreach (uint st in subtables) MakeSubtableExtension(lookup, st, type);
+            d[0] = (byte)(ExtensionType >> 8);
+            d[1] = (byte)ExtensionType;
+        }
+
+        private uint CreateExtensionSubtable(uint subtable, uint type)
+        {
+            byte[] ext = new byte[8];
+            ext[1] = 1;
+            ext[2] = (byte)(type >> 8);
+            ext[3] = (byte)type;
+            uint idx = G.NewNode(ext);
+            G.Vertices[(int)idx].RealLinks.Add(new SerializeLink { Width = 4, ObjIdx = (int)subtable, Position = 4 });
+            return idx;
+        }
+
+        private void MakeSubtableExtension(uint lookup, uint subtable, uint type)
+        {
+            bool existing = SubtableToExtension.TryGetValue(subtable, out uint ext);
+            if (!existing)
+            {
+                ext = CreateExtensionSubtable(subtable, type);
+                SubtableToExtension[subtable] = ext;
+            }
+            Vertex sv = G.Vertices[(int)subtable], lv = G.Vertices[(int)lookup];
+            int replaced = 0;
+            for (int i = 0; i < lv.RealLinks.Count; i++)
+            {
+                if (lv.RealLinks[i].ObjIdx != subtable) continue;
+                SerializeLink l = lv.RealLinks[i];
+                l.ObjIdx = (int)ext;
+                lv.RealLinks[i] = l;
+                replaced++;
+            }
+            Vertex ev = G.Vertices[(int)ext];
+            for (int i = 0; i < replaced; i++)
+            {
+                sv.RemoveParent(lookup);
+                ev.AddParent(lookup, false);
+            }
+            if (!existing) sv.AddParent(ext, false);
+        }
+    }
+
+    /// <summary><c>lookup_size_t::cmp</c>.</summary>
+    private readonly struct LookupSizeComparer : HbSort.IComparer<(uint Index, long Size, int NumSubtables)>
+    {
+        public int Compare(in (uint Index, long Size, int NumSubtables) a, in (uint Index, long Size, int NumSubtables) b)
+        {
+            double pa = (double)a.NumSubtables / a.Size, pb = (double)b.NumSubtables / b.Size;
+            if (pa == pb) return (int)b.Index - (int)a.Index;
+            double d = pb - pa;
+            return d < 0 ? -1 : d > 0 ? 1 : 0;
+        }
+    }
+
+    /// <summary><c>_promote_extensions_if_needed</c>.</summary>
+    private static void PromoteExtensionsIfNeeded(GsubGposContext c)
+    {
+        if (c.Lookups.Count == 0) return;
+        Graph g = c.G;
+        long totalLookupTableSizes = 0;
+        List<(uint Index, long Size, int NumSubtables)> sizes = [];
+        foreach (uint li in c.Lookups)
+        {
+            totalLookupTableSizes += g.Vertices[(int)li].TableSize;
+            sizes.Add((li, g.FindSubgraphSize(li, new Set()), c.NumberOfSubtables(li)));
+        }
+        (uint, long, int)[] arr = [.. sizes];
+        HbSort.Sort(arr.AsSpan(), new LookupSizeComparer());
+
+        long lookupListSize = g.Vertices[(int)c.LookupListIndex].TableSize;
+        long l2l3 = lookupListSize + totalLookupTableSizes;
+        long l3l4 = totalLookupTableSizes;
+        long l4plus = 0;
+        foreach ((_, _, int ns) in arr)
+        {
+            l3l4 += ns * 8;
+            l4plus += ns * 8;
+        }
+        bool layersFull = false;
+        foreach ((uint li, long size, int ns) in arr)
+        {
+            if (c.IsExtension(li)) continue;
+            if (!layersFull)
+            {
+                long lookupSize = g.Vertices[(int)li].TableSize;
+                long subtablesSize = g.FindSubgraphSize(li, new Set(), 1) - lookupSize;
+                long remaining = size - subtablesSize - lookupSize;
+                l3l4 += subtablesSize;
+                l3l4 -= ns * 8;
+                l4plus += subtablesSize + remaining;
+                if (l2l3 < (1 << 16) && l3l4 < (1 << 16) && l4plus < (1 << 16)) continue;
+                layersFull = true;
+            }
+            c.MakeExtension(li);
         }
     }
 

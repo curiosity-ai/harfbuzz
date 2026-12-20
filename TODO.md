@@ -359,6 +359,48 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       is read (a missing `Clear()` in the map builder made required features flaky)
 - [ ] Subsetting (hb-subset) — out of scope unless needed
 
+## GPU text (hb-gpu)
+
+`src/HarfBuzz/Gpu/`, namespace `HarfBuzz.Gpu`: HarfBuzz's GPU text library (hb-gpu.h, since 14.0),
+which encodes glyphs into blobs of RGBA16I texels that its fragment shaders render directly, without a
+glyph atlas bitmap: `GpuDraw` (Slug coverage of an outline), `GpuPaint` (COLRv0/v1 and monochrome glyphs
+as an op stream with clip outlines and gradient blobs, premultiplied RGBA), `GpuShaders` (the GLSL, WGSL,
+MSL and HLSL sources, as the C API returns them), `GpuBlob` (recyclable encode output), `GpuBudget`.
+
+| C++ | C# |
+|---|---|
+| hb-gpu.h, hb-gpu.cc (`hb_gpu_shader_source`) | `Gpu/GpuShaders.cs` |
+| hb-gpu-draw.cc, hb-gpu-draw.hh | `Gpu/GpuDraw.cs` |
+| hb-gpu-cu2qu.hh (and glibc's `hypot`, which its tolerance tests depend on) | `Gpu/Cu2Qu.cs` |
+| hb-gpu-paint.cc, hb-gpu-paint.hh (with `hb_paint_reduce_linear_anchors`, `hb_paint_normalize_color_line`) | `Gpu/GpuPaint.cs` |
+| hb-gpu-{,vertex-,draw-fragment-,paint-fragment-}*.{glsl,wgsl,msl,hlsl} | `Gpu/GpuShaderSources.Generated.cs` (`scripts/gen-gpu-shaders.py`) |
+| `hb_blob_t::recycle_*` (hb-blob.hh) | `Gpu/GpuBlob.cs` |
+| `hb_qsort_inline` (hb-algs.hh; not stable, so band order needs it) | `Gpu/HbSort.cs` |
+
+- [x] Encoders ported line by line; COLR walks spend the paint session's budget (`Colr.PaintGlyph` uses
+      `GpuPaint`'s live budget, as for `hb_paint_extents`); steady-state encoding with recycled blobs
+      allocates nothing (`GpuAllocationTests`)
+- [x] `test/api/test-gpu.cc`: all 36 tests ported (`GpuDrawTests`, `GpuPaintTests`); reference counting,
+      user data and the `hb_draw_funcs_t` singleton have no C# counterpart (the encoders implement
+      `IGlyphOutlineSink` / `IPaintFuncs`), and `test_recycle_blob_immutable` (hb_blob_t sub-blobs) became
+      `BlobNotRecycledKeepsItsData`. The `hb_draw_*` state functions and `hb_draw_line`/`rectangle`/`circle`
+      the tests use are a test helper (`tests/HarfBuzz.Tests/Gpu/HbDrawState.cs`), not public API
+- [x] Byte-for-byte against native hb-gpu 15.2 (`scripts/gpu-oracle.cc`, built from `.references`):
+      `GpuOracleTests` encode the first 400 glyphs of 698 fonts (api, fuzzing color fonts, in-house,
+      text-rendering-tests) in 5 modes (draw at upem, at scale 128, synthetic bold; paint; paint with palette 1
+      and a custom color): 2 827/2 828 font modes equal. The one left, `drawbold` of `varc-6868.ttf`, is an
+      outline difference, not the encoder's: `Font.DrawGlyph` gives VARC glyph 1 a few float ulps off 15.2
+      and emboldening moves a point across a quarter-unit rounding boundary. `GpuScenarioTests` (310 direct
+      sequences: shapes, random cubic/quadratic contours, transformed clips, all gradients, groups, path and
+      rectangle clips) all equal
+- [x] The blobs render: `GpuShaderEvaluationTests` transcribe `_hb_gpu_slug_single` and the LAYER_SOLID path
+      of `hb_gpu_paint` to C# and compare with supersampled winding coverage (mean error < 0.03);
+      `GpuShaderCompileTests` compile the assembled GLSL (draw, paint; vertex, fragment) with glslangValidator
+      when installed
+- [ ] Not ported: `hb_gpu_draw_get_funcs`/`hb_gpu_paint_get_funcs` as objects (the encoders are the sinks),
+      user data, the hb-gpu demo (`util/hb-gpu-demo`, GLFW). WGSL/MSL/HLSL sources are embedded verbatim but
+      only GLSL is compiled in tests (no naga/tint/dxc here)
+
 ## C++ → C# map
 
 | C++ | C# |
@@ -402,3 +444,46 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 | hb-draw, hb-raster-draw | `Outline.cs`, `Raster/*.cs` |
 | util/hb-shape | `tools/HbShape`, `tests/HarfBuzz.Tests/ShapeSuite/HbShape.cs` |
 | (not HarfBuzz) pixel-space convenience shaper and font matching for GPUI | `Shaping/TextShaper.cs`, `FontFace.cs`, `Collection/` |
+
+## hb-raster and hb-vector (`Raster/HbRaster/`, `Vector/`)
+
+Ports of HarfBuzz 15.2's output libraries, with the public API of hb-raster.h and hb-vector.h.
+They are separate from `GlyphRasterizer`/`ColorGlyphRasterizer`, which match swash for GPUI and are
+unchanged (their golden tests pass). Neither library renders SVG-in-OpenType glyphs in 15.2 (raster
+paints BGRA/PNG images, vector SVG embeds PNG images), so neither does the port.
+
+| C++ | C# |
+|---|---|
+| hb-raster-image.cc, hb-raster.hh (PNG via libpng) | `Raster/HbRaster/RasterImage.cs`, `PngCodec.cs` (managed PNG codec emulating libpng's checks) |
+| hb-raster-draw.cc (24.8 edges, area/cover sweep, flattening, budgets) | `Raster/HbRaster/RasterDraw.cs` |
+| hb-raster-paint.cc (surfaces, clips, gradients, images, composite modes) | `Raster/HbRaster/RasterPaint.cs` |
+| hb-vector-buf.hh | `Vector/VectorBuffer.cs` |
+| hb-vector-path.cc/hh, hb-vector-internal.hh | `Vector/VectorPath.cs`, `VectorDraw.cs` (`VectorInternal`) |
+| hb-vector-draw.cc | `Vector/VectorDraw.cs` |
+| hb-vector-paint.cc/hh | `Vector/VectorPaint.cs` |
+| hb-vector-paint-svg.cc | `Vector/VectorPaint.Svg.cs` |
+| hb-vector-paint-pdf.cc, hb-vector-paint-pdf-image.hh, hb-zlib (System.IO.Compression) | `Vector/VectorPaint.Pdf.cs` |
+| hb-draw.cc state machine, hb_draw_line/rectangle/circle | `DrawState.cs` (`DrawStateMachine`, `DrawSession`, `DrawShapes`) |
+| hb-paint.cc color-line helpers shared by raster and vector | `PaintHelpers.cs`, `HbFloat.cs` (hb's `roundf` is `floor (x + .5)`) |
+
+Shared changes: CFF1/CFF2/VARC interpreters add their budget spend to the caller's budget instead of
+overwriting it (a sink that charges while drawing, as the raster flattener does, kept its charges
+lost); COLR uses a class paint funcs' own live budget (`IPaintBudget`) and `fill_glyph` (`IPaintFillGlyph`).
+
+Validation (all pass, `HbRaster`/`HbVector` test namespaces):
+- `RasterReferenceTests`: draw and paint of every glyph (≤400) of 37 fonts (`scripts/raster-oracle/fonts.txt`),
+  upright and sheared, against native 15.2 built from `.references` (`scripts/raster-oracle/rasterdump.c`):
+  extents, pixel hash and budget left are bit-exact.
+- `RasterApiTests` (test/api/test-raster.cc, 33 cases) and `RasterPaintInternalTests` (src/test-raster-paint.cc).
+- `VectorGoldenTests`: test/vector basic.tests and varc.tests (29 SVG/PDF documents) byte for byte, through a
+  port of util/vector-output.hh.
+- `VectorReferenceTests`: SVG and PDF draw and paint of every glyph (≤160) of the same 37 fonts against
+  native 15.2 (`scripts/vector-oracle/vectordump.c`): 9 232 documents, length, hash and budget.
+- Ports of every test/vector/test-vector-*.c program (`Vector*Tests`). src/test-vector.cc tests
+  `hb_vector_t`, the container, not hb-vector: nothing to port.
+
+Tolerances: PDF image streams that hb deflates (`compress2 (Z_BEST_SPEED)`, images of 256 bytes or
+more) are deflated with `ZLibStream` (zlib-ng), whose bytes differ: such documents (28 of the 9 232)
+are compared by their inflated streams, with `/Length` and the xref table left out. `RasterImage.SerializeToPngOrFail`
+writes the same pixels as libpng but not the same PNG bytes. `render` returns a new `byte[]`, so there is
+no `recycle_blob`.

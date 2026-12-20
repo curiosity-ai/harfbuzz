@@ -343,12 +343,16 @@ internal static class Colr
             return false;
         }
         var cpal = new Cpal(font.Face.Ot.Cpal);
-        // funcs->get_budget_remaining_ptr (data): only hb_paint_extents has one.
+        // funcs->get_budget_remaining_ptr (data): hb_paint_extents and hb_gpu_paint have one.
         long localBudget = GlyphBudget;
         ref long budget = ref localBudget;
         if (typeof(TPaint) == typeof(PaintExtentsContext))
         {
             budget = ref Unsafe.As<TPaint, PaintExtentsContext>(ref funcs).BudgetRemaining;
+        }
+        else if (!typeof(TPaint).IsValueType && funcs is IPaintBudget paintBudget)
+        {
+            budget = ref paintBudget.PaintBudgetRemaining();
         }
         Span<uint> glyphPath = stackalloc uint[MaxNestingLevel + 2];
         Span<uint> layerPath = stackalloc uint[MaxNestingLevel + 2];

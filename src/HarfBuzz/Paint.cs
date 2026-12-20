@@ -154,6 +154,24 @@ public interface IPaintFuncs
     bool CustomPaletteColor(uint colorIndex, out Color color);
 }
 
+/// <summary>
+/// Paint funcs (a class) with a <c>fill_glyph</c> callback of their own, as hb-raster's and hb-vector's
+/// have; <see cref="Font.PaintGlyph{TPaint}"/> and COLR call it in place of clip, fill, unclip.
+/// </summary>
+internal interface IPaintFillGlyph
+{
+    void FillGlyph(uint glyph, Font font, bool isForeground, Color color);
+}
+
+/// <summary>
+/// Paint funcs (a class) with a live work budget (<c>get_budget_remaining</c>), which the COLR walk
+/// charges in place of its local one.
+/// </summary>
+internal interface IPaintBudget
+{
+    ref long PaintBudgetRemaining();
+}
+
 /// <summary>An affine transform as HarfBuzz stores it (<c>hb_transform_t</c>): x' = xx·x + xy·y + x0, y' = yx·x + yy·y + y0.</summary>
 public readonly record struct PaintTransform(float XX, float YX, float XY, float YY, float X0, float Y0)
 {
@@ -237,10 +255,18 @@ internal static class PaintFuncsExtensions
         p.PushTransform(upem / xs, 0, 0, upem / ys, 0, 0);
     }
 
-    /// <summary>The default <c>fill_glyph</c>: clip to the glyph, fill, unclip.</summary>
+    /// <summary>
+    /// <c>fill_glyph</c>: the paint funcs' own when they have one (<see cref="IPaintFillGlyph"/>), else the
+    /// default: clip to the glyph, fill, unclip.
+    /// </summary>
     public static void FillGlyph<TPaint>(ref TPaint p, uint glyph, Font font, bool isForeground, Color color)
         where TPaint : IPaintFuncs
     {
+        if (!typeof(TPaint).IsValueType && p is IPaintFillGlyph f)
+        {
+            f.FillGlyph(glyph, font, isForeground, color);
+            return;
+        }
         p.PushClipGlyph(glyph, font);
         p.Color(isForeground, color);
         p.PopClip();

@@ -384,6 +384,48 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       checks plus a truncated DMAP, both checked against 15.2. (No face-level collect_unicodes/mapping API here yet,
       so their DMAP union is not ported.)
 
+## GPU text (hb-gpu)
+
+`src/HarfBuzz/Gpu/`, namespace `HarfBuzz.Gpu`: HarfBuzz's GPU text library (hb-gpu.h, since 14.0),
+which encodes glyphs into blobs of RGBA16I texels that its fragment shaders render directly, without a
+glyph atlas bitmap: `GpuDraw` (Slug coverage of an outline), `GpuPaint` (COLRv0/v1 and monochrome glyphs
+as an op stream with clip outlines and gradient blobs, premultiplied RGBA), `GpuShaders` (the GLSL, WGSL,
+MSL and HLSL sources, as the C API returns them), `GpuBlob` (recyclable encode output), `GpuBudget`.
+
+| C++ | C# |
+|---|---|
+| hb-gpu.h, hb-gpu.cc (`hb_gpu_shader_source`) | `Gpu/GpuShaders.cs` |
+| hb-gpu-draw.cc, hb-gpu-draw.hh | `Gpu/GpuDraw.cs` |
+| hb-gpu-cu2qu.hh (and glibc's `hypot`, which its tolerance tests depend on) | `Gpu/Cu2Qu.cs` |
+| hb-gpu-paint.cc, hb-gpu-paint.hh (with `hb_paint_reduce_linear_anchors`, `hb_paint_normalize_color_line`) | `Gpu/GpuPaint.cs` |
+| hb-gpu-{,vertex-,draw-fragment-,paint-fragment-}*.{glsl,wgsl,msl,hlsl} | `Gpu/GpuShaderSources.Generated.cs` (`scripts/gen-gpu-shaders.py`) |
+| `hb_blob_t::recycle_*` (hb-blob.hh) | `Gpu/GpuBlob.cs` |
+| `hb_qsort_inline` (hb-algs.hh; not stable, so band order needs it) | `Gpu/HbSort.cs` |
+
+- [x] Encoders ported line by line; COLR walks spend the paint session's budget (`Colr.PaintGlyph` uses
+      `GpuPaint`'s live budget, as for `hb_paint_extents`); steady-state encoding with recycled blobs
+      allocates nothing (`GpuAllocationTests`)
+- [x] `test/api/test-gpu.cc`: all 36 tests ported (`GpuDrawTests`, `GpuPaintTests`); reference counting,
+      user data and the `hb_draw_funcs_t` singleton have no C# counterpart (the encoders implement
+      `IGlyphOutlineSink` / `IPaintFuncs`), and `test_recycle_blob_immutable` (hb_blob_t sub-blobs) became
+      `BlobNotRecycledKeepsItsData`. The `hb_draw_*` state functions and `hb_draw_line`/`rectangle`/`circle`
+      the tests use are a test helper (`tests/HarfBuzz.Tests/Gpu/HbDrawState.cs`), not public API
+- [x] Byte-for-byte against native hb-gpu 15.2 (`scripts/gpu-oracle.cc`, built from `.references`):
+      `GpuOracleTests` encode the first 400 glyphs of 698 fonts (api, fuzzing color fonts, in-house,
+      text-rendering-tests) in 5 modes (draw at upem, at scale 128, synthetic bold; paint; paint with palette 1
+      and a custom color): 2 827/2 828 font modes equal. The one left, `drawbold` of `varc-6868.ttf`, is an
+      outline difference, not the encoder's: `Font.DrawGlyph` gives VARC glyph 1 a few float ulps off 15.2
+      and emboldening moves a point across a quarter-unit rounding boundary. `GpuScenarioTests` (310 direct
+      sequences: shapes, random cubic/quadratic contours, transformed clips, all gradients, groups, path and
+      rectangle clips) all equal
+- [x] The blobs render: `GpuShaderEvaluationTests` transcribe `_hb_gpu_slug_single` and the LAYER_SOLID path
+      of `hb_gpu_paint` to C# and compare with supersampled winding coverage (mean error < 0.03);
+      `GpuShaderCompileTests` compile the assembled GLSL (draw, paint; vertex, fragment) with glslangValidator
+      when installed
+- [ ] Not ported: `hb_gpu_draw_get_funcs`/`hb_gpu_paint_get_funcs` as objects (the encoders are the sinks),
+      user data, the hb-gpu demo (`util/hb-gpu-demo`, GLFW). WGSL/MSL/HLSL sources are embedded verbatim but
+      only GLSL is compiled in tests (no naga/tint/dxc here)
+
 ## C++ → C# map
 
 | C++ | C# |

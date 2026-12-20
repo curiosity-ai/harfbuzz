@@ -28,6 +28,7 @@ src/HarfBuzz                  the library (package HarfBuzz.Net), namespace Harf
   Tables/                     sfnt parsers used for outlines/rasterization (glyf, CFF, name, ...)
   Raster/                     outlines → coverage (hb-raster*, hb-draw)
   Raster/Hinting/             swash/skrifa-compatible hinting (TrueType interpreter, CFF/CFF2 hints, AutoHint/, variations); oracle in scripts/hinting-oracle
+  Gpu/                        hb-gpu: GPU text encoders (GpuDraw, GpuPaint) and their shader sources
   Shaping/TextShaper.cs       pixel-space convenience shaper used by GPUI (not HarfBuzz API)
   Collection/                 font discovery and matching (not part of HarfBuzz; used by GPUI)
 tests/HarfBuzz.Tests          xUnit v3 tests (Microsoft Testing Platform), incl. the upstream .tests suites

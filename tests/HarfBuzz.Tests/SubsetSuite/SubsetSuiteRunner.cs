@@ -72,9 +72,8 @@ public static class SubsetSuiteRunner
         foreach (string line in meson[start..end].Split('\n'))
         {
             string l = line.Trim();
-            if (l.StartsWith('#')) continue;
-            int q = l.IndexOf('\'');
-            if (q < 0) continue;
+            if (!l.StartsWith('\'')) continue;
+            int q = 0;
             int q2 = l.IndexOf('\'', q + 1);
             names.Add(l[(q + 1)..q2]);
         }

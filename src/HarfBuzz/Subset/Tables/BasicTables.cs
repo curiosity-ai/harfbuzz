@@ -56,21 +56,21 @@ internal static class BasicTables
             if (v1 < 0) return false;
             if ((c.Plan.Flags & SubsetFlags.NoHinting) != 0)
             {
-                s.PutU16(v1 + 4, 1); // maxZones
-                s.PutU16(v1 + 6, 0); // maxTwilightPoints
-                s.PutU16(v1 + 8, 0); // maxStorage
-                s.PutU16(v1 + 10, 0); // maxFunctionDefs
-                s.PutU16(v1 + 12, 0); // maxInstructionDefs
-                s.PutU16(v1 + 14, 0); // maxStackElements
-                s.PutU16(v1 + 16, 0); // maxSizeOfInstructions
+                s.PutU16(v1 + 8, 1); // maxZones
+                s.PutU16(v1 + 10, 0); // maxTwilightPoints
+                s.PutU16(v1 + 12, 0); // maxStorage
+                s.PutU16(v1 + 14, 0); // maxFunctionDefs
+                s.PutU16(v1 + 16, 0); // maxInstructionDefs
+                s.PutU16(v1 + 18, 0); // maxStackElements
+                s.PutU16(v1 + 20, 0); // maxSizeOfInstructions
             }
             if (c.Plan.HasNormalizedCoords)
             {
                 HeadMaxpInfo i = c.Plan.HeadMaxpInfo;
                 s.PutU16(v1, i.MaxPoints);
                 s.PutU16(v1 + 2, i.MaxContours);
-                s.PutU16(v1 + 18, i.MaxCompositePoints);
-                s.PutU16(v1 + 20, i.MaxCompositeContours);
+                s.PutU16(v1 + 4, i.MaxCompositePoints);
+                s.PutU16(v1 + 6, i.MaxCompositeContours);
                 s.PutU16(v1 + 22, i.MaxComponentElements);
                 s.PutU16(v1 + 24, i.MaxComponentDepth);
             }

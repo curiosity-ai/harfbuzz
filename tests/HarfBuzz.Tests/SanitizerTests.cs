@@ -413,7 +413,7 @@ public sealed class SanitizerTests
         // A file cut inside VARC (the corruption fuzz's variant): the table is dropped, and the glyph's own glyf
         // outline gives the extents (HarfBuzz 15.2: 90,698,750,-733).
         byte[] longer = File.ReadAllBytes(ApiFont("varc-coverage-longer.ttf"));
-        Assert.True(new Font(new Face(longer[..1081])).TryGetGlyphExtents(10, out e));
+        Assert.True(new Font(new Face(longer.AsMemory(0, 1081))).TryGetGlyphExtents(10, out e));
         Assert.Equal(new GlyphExtents(90, 698, 750, -733), e);
     }
 

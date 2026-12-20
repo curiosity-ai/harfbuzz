@@ -169,7 +169,7 @@ public sealed class CommonTests
     public void test_version()
     {
         (int major, int minor, int micro) = (HarfBuzzVersion.Major, HarfBuzzVersion.Minor, HarfBuzzVersion.Micro);
-        Assert.Equal($"{major}.{minor}.{micro}", HarfBuzzVersion.String);
+        Assert.Equal(HarfBuzzVersion.String, $"{major}.{minor}.{micro}");
         Assert.True(HarfBuzzVersion.AtLeast(major, minor, micro));
         Assert.True(HarfBuzzVersion.AtLeast(major - 1, minor, micro));
         if (minor != 0)

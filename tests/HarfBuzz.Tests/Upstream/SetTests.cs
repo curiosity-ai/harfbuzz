@@ -1132,6 +1132,8 @@ public sealed class SetTests
       hb_set_destroy (a);
       hb_set_destroy (b);
 
+      // Upstream prints the failing operation.
+      if (!has_expected) Console.Error.WriteLine($"Failed {op_name}");
       return has_expected;
     }
 

@@ -63,7 +63,7 @@ public sealed class GetTableTagsTests
     public void test_get_table_tags_builder_unsorted()
     {
         string[] added = ["maxp", "GSUB", "head", "zzzz", "head", "cmap", "GDEF"];
-        Tag[] expected = [.. new[] { "GDEF", "GSUB", "cmap", "head", "maxp", "zzzz" }.Select(t => Tag.Create(t))];
+        Tag[] expected = [Tag.Create("GDEF"), Tag.Create("GSUB"), Tag.Create("cmap"), Tag.Create("head"), Tag.Create("maxp"), Tag.Create("zzzz")];
         Face face = Face.CreateBuilder();
         foreach (string tag in added)
         {

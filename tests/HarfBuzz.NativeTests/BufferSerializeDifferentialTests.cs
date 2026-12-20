@@ -117,14 +117,14 @@ public sealed class BufferSerializeDifferentialTests
                 sb.Append($"@{p[i].XOffset},{p[i].YOffset}+{p[i].XAdvance},{p[i].YAdvance}");
             }
         }
+        byte* serialized = stackalloc byte[4096];
         foreach (SerializeFormat f in new[] { SerializeFormat.Text, SerializeFormat.Json })
         {
             foreach (SerializeFlags flags in new[] { SerializeFlags.Default, SerializeFlags.NoGlyphNames | SerializeFlags.GlyphFlags, SerializeFlags.NoAdvances | SerializeFlags.NoClusters })
             {
-                byte* buf = stackalloc byte[4096];
                 uint c = 0;
-                uint items = OracleNative.hb_buffer_serialize(b, 0, len, buf, 4096, &c, 0, (uint)f, (uint)flags);
-                sb.Append($" | {items} {Encoding.ASCII.GetString(buf, (int)c)}");
+                uint items = OracleNative.hb_buffer_serialize(b, 0, len, serialized, 4096, &c, 0, (uint)f, (uint)flags);
+                sb.Append($" | {items} {Encoding.ASCII.GetString(serialized, (int)c)}");
             }
         }
         return sb.ToString();

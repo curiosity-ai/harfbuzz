@@ -2,6 +2,9 @@
 using HarfBuzz.Subset;
 using static HarfBuzz.Tests.Upstream.HbApi;
 
+
+// A C-shaped port: C pointers are nullable, and the asserts check them as upstream does.
+#nullable disable warnings
 namespace HarfBuzz.Tests.Upstream;
 
 #pragma warning disable IDE1006, CA1822, xUnit1013

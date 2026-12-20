@@ -81,8 +81,8 @@ public sealed class SubsetSuiteTests
         ["32bit_var_store"] = 16, // of 16
         ["pin_all_at_default"] = 2, // of 2
         ["instantiate_base"] = 2, // of 2
-        ["instantiate_colrv1"] = 0, // of 8
-        ["colrv1_alpha_instance"] = 0, // of 3
+        ["instantiate_colrv1"] = 8, // of 8
+        ["colrv1_alpha_instance"] = 3, // of 3
         ["instantiate_glyf"] = 4, // of 4
         ["instantiate_cff2"] = 0, // of 1
         ["instantiate_cff2_partial"] = 0, // of 16
@@ -113,7 +113,7 @@ public sealed class SubsetSuiteTests
         ["feature_variation_instance_collect_lookups"] = 2, // of 2
         ["sync_vmetrics"] = 2, // of 2
         ["empty_region_vardata"] = 4, // of 4
-        ["colrv1_partial_instance"] = 0, // of 1
+        ["colrv1_partial_instance"] = 1, // of 1
         ["instantiate_gvar_padding"] = 2, // of 2
         ["avar2_full_instance"] = 2, // of 2
         ["avar2_null_varstore_partial_instance"] = 0, // of 1

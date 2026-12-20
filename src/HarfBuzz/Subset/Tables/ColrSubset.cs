@@ -386,7 +386,58 @@ internal static class ColrSubset
         public readonly Serializer S = c.Serializer;
         public readonly SubsetPlan Plan = c.Plan;
         public readonly byte[] T = t;
+
+        // ItemVarStoreInstancer over the source store and delta-set index map at the plan's coordinates.
+        public int VarStore, VarIdxMap;
+        public int[] Coords = [];
+
+        public bool Instancing => Coords.Length != 0;
+
+        /// <summary><c>instancer (varIdx, offset)</c>.</summary>
+        public float Delta(uint varIdx, uint offset)
+        {
+            if (Coords.Length == 0 || varIdx == ColrTable.NoVariation) return 0;
+            ulong index = (ulong)varIdx + offset;
+            if (index >= ColrTable.NoVariation) return 0;
+            uint v = (uint)index;
+            if (VarIdxMap != 0) v = VarStoreReader.IndexMapMap(T, VarIdxMap, v);
+            return VarStore == 0 ? 0 : HarfBuzz.OT.Var.ItemVariationStore.GetDelta(T, VarStore, v, Coords);
+        }
+
+        /// <summary>The instancer applies to a value with this var index base.</summary>
+        public bool Applies(uint varIdxBase) => Instancing && !Plan.PinnedAtDefault && varIdxBase != ColrTable.NoVariation;
     }
+
+    private static float RoundF(float v) => HbMath.RoundF(v);
+
+    private static int ClampI16(double v) => v >= 32767 ? 32767 : v <= -32768 ? -32768 : (int)v;
+
+    private static int ClampU16(double v) => v >= 65535 ? 65535 : v <= 0 ? 0 : (int)v;
+
+    /// <summary><c>F2DOT14::to_float (offset)</c>.</summary>
+    private static float F2Dot14(byte[] t, int at, float offset) => (R.I16(t, at) + offset) * (1f / 16384);
+
+    /// <summary><c>set_fixed_clamped</c> for an F2DOT14 field.</summary>
+    private static void SetF2Dot14Clamped(Serializer s, int pos, float value)
+    {
+        float r = RoundF(value / (1f / 16384));
+        s.PutI16(pos, r >= 32767 ? 32767 : r <= -32768 ? -32768 : (int)r);
+    }
+
+    /// <summary><c>set_fixed_clamped</c> for a 16.16 field.</summary>
+    private static void SetFixedClamped(Serializer s, int pos, float value)
+    {
+        double r = RoundF(value / (1f / 65536));
+        s.PutI32(pos, r >= int.MaxValue ? int.MaxValue : r <= int.MinValue ? int.MinValue : (int)r);
+    }
+
+    /// <summary>A FWORD field plus a rounded delta, clamped to int16.</summary>
+    private static void FoldI16(Ctx x, int o, int src, uint varIdxBase, uint offset) =>
+        x.S.PutI16(o, ClampI16(R.I16(x.T, src) + (double)RoundF(x.Delta(varIdxBase, offset))));
+
+    /// <summary>An F2DOT14 field with its delta, <c>set_fixed_clamped</c>.</summary>
+    private static void FoldF2Dot14(Ctx x, int o, int src, uint varIdxBase, uint offset) =>
+        SetF2Dot14Clamped(x.S, o, F2Dot14(x.T, src, x.Delta(varIdxBase, offset)));
 
     /// <summary><c>Variable&lt;T&gt;::subset</c>'s tail: the remapped var index base.</summary>
     private static bool EmbedVarIdx(Ctx x, uint varIdxBase)
@@ -426,8 +477,15 @@ internal static class ColrSubset
             int stop = line + 3 + (i * size);
             int o = Embed(x, stop, 6);
             if (o < 0) return false;
+            uint vib = var ? R.U32(x.T, stop + 6) : ColrTable.NoVariation;
+            if (x.Applies(vib))
+            {
+                FoldF2Dot14(x, o, stop, vib, 0);
+                float a = F2Dot14(x.T, stop + 4, x.Delta(vib, 1));
+                SetF2Dot14Clamped(s, o + 4, x.Plan.AllAxesPinned ? Math.Clamp(a, 0f, 1f) : a);
+            }
             if (!PaletteFix(x, o + 2, R.U16(x.T, stop + 2))) return false;
-            if (var && !EmbedVarIdx(x, R.U32(x.T, stop + 6))) return false;
+            if (var && !EmbedVarIdx(x, vib)) return false;
         }
         return true;
     }
@@ -454,6 +512,12 @@ internal static class ColrSubset
             {
                 int o = Embed(x, p, 5);
                 if (o < 0) return false;
+                uint vib = format == 3 ? R.U32(t, p + 5) : ColrTable.NoVariation;
+                if (x.Applies(vib))
+                {
+                    float a = F2Dot14(t, p + 3, x.Delta(vib, 0));
+                    SetF2Dot14Clamped(s, o + 3, pinned ? Math.Clamp(a, 0f, 1f) : a);
+                }
                 if (format == 3 && pinned) s.PutU8(o, 2);
                 if (!PaletteFix(x, o + 1, R.U16(t, p + 1))) return false;
                 return format == 2 || EmbedVarIdx(x, R.U32(t, p + 5));
@@ -467,8 +531,37 @@ internal static class ColrSubset
             {
                 int size = format <= 7 ? 16 : 12;
                 bool var = (format & 1) == 1;
+                uint vib = var ? R.U32(t, p + size) : ColrTable.NoVariation;
+                if (format == 7 && x.Applies(vib) && (pinned || ConstantAfterPinning(x)) &&
+                    (R.U16(t, p + 8) + (double)RoundF(x.Delta(vib, 2)) < 0 || R.U16(t, p + 14) + (double)RoundF(x.Delta(vib, 5)) < 0))
+                {
+                    if (!RadialSubsetNonnegative(x, p, vib)) return false;
+                    return EmbedVarIdx(x, vib);
+                }
                 int o = Embed(x, p, size);
                 if (o < 0) return false;
+                if (x.Applies(vib))
+                {
+                    if (format == 5)
+                    {
+                        for (int k = 0; k < 6; k++) FoldI16(x, o + 4 + (k * 2), p + 4 + (k * 2), vib, (uint)k);
+                    }
+                    else if (format == 7)
+                    {
+                        for (int k = 0; k < 6; k++)
+                        {
+                            if (k == 2 || k == 5) s.PutU16(o + 4 + (k * 2), (uint)ClampU16(R.U16(t, p + 4 + (k * 2)) + (double)RoundF(x.Delta(vib, (uint)k))));
+                            else FoldI16(x, o + 4 + (k * 2), p + 4 + (k * 2), vib, (uint)k);
+                        }
+                    }
+                    else
+                    {
+                        FoldI16(x, o + 4, p + 4, vib, 0);
+                        FoldI16(x, o + 6, p + 6, vib, 1);
+                        FoldF2Dot14(x, o + 8, p + 8, vib, 2);
+                        FoldF2Dot14(x, o + 10, p + 10, vib, 3);
+                    }
+                }
                 if (var && pinned) s.PutU8(o, (uint)format - 1);
                 if (!SerializeSubset24(s, o + 1, Off24(t, p, 1), l => ColorLineSubset(x, l, var))) return false;
                 return !var || EmbedVarIdx(x, R.U32(t, p + size));
@@ -506,8 +599,18 @@ internal static class ColrSubset
                 bool var = format == 13;
                 if (!SerializeSubset24(s, o + 4, Off24(t, p, 4), a =>
                     {
-                        if (Embed(x, a, 24) < 0) return false;
-                        return !var || EmbedVarIdx(x, R.U32(t, a + 24));
+                        int ao = Embed(x, a, 24);
+                        if (ao < 0) return false;
+                        uint vib = var ? R.U32(t, a + 24) : ColrTable.NoVariation;
+                        if (x.Applies(vib))
+                        {
+                            for (int k = 0; k < 6; k++)
+                            {
+                                double r = Math.Floor(R.I32(t, a + (k * 4)) + (double)x.Delta(vib, (uint)k) + 0.5);
+                                s.PutI32(ao + (k * 4), r >= int.MaxValue ? int.MaxValue : r <= int.MinValue ? int.MinValue : (int)r);
+                            }
+                        }
+                        return !var || EmbedVarIdx(x, vib);
                     }))
                     return false;
                 if (var && pinned) s.PutU8(o, 12);
@@ -526,13 +629,294 @@ internal static class ColrSubset
         {
             (int size, _) = ColrClosure.TransformInfo(format);
             bool var = (format & 1) == 1;
+            uint vib = var ? R.U32(t, p + size) : ColrTable.NoVariation;
+            if (pinned && x.Applies(vib) && format is 17 or 19 or 21 or 23)
+            {
+                bool uniform = format >= 21;
+                float sx = RoundF(F2Dot14(t, p + 4, x.Delta(vib, 0)) * 16384) / 16384;
+                float sy = uniform ? sx : RoundF(F2Dot14(t, p + 6, x.Delta(vib, 1)) * 16384) / 16384;
+                if (sx < -2 || sx >= 2 || sy < -2 || sy >= 2)
+                {
+                    float cx = 0, cy = 0;
+                    if (format == 19)
+                    {
+                        cx = R.I16(t, p + 8) + RoundF(x.Delta(vib, 2));
+                        cy = R.I16(t, p + 10) + RoundF(x.Delta(vib, 3));
+                    }
+                    else if (format == 23)
+                    {
+                        cx = R.I16(t, p + 6) + RoundF(x.Delta(vib, 1));
+                        cy = R.I16(t, p + 8) + RoundF(x.Delta(vib, 2));
+                    }
+                    return SubsetScaleAsTransform(x, Off24(t, p, 1), sx, sy, cx, cy);
+                }
+            }
             int o = Embed(x, p, size);
             if (o < 0) return false;
+            if (x.Applies(vib))
+            {
+                switch (format)
+                {
+                    case 15:
+                        FoldI16(x, o + 4, p + 4, vib, 0);
+                        FoldI16(x, o + 6, p + 6, vib, 1);
+                        break;
+                    case 17:
+                    case 29:
+                        FoldF2Dot14(x, o + 4, p + 4, vib, 0);
+                        FoldF2Dot14(x, o + 6, p + 6, vib, 1);
+                        break;
+                    case 19:
+                    case 31:
+                        FoldF2Dot14(x, o + 4, p + 4, vib, 0);
+                        FoldF2Dot14(x, o + 6, p + 6, vib, 1);
+                        FoldI16(x, o + 8, p + 8, vib, 2);
+                        FoldI16(x, o + 10, p + 10, vib, 3);
+                        break;
+                    case 21:
+                    case 25:
+                        FoldF2Dot14(x, o + 4, p + 4, vib, 0);
+                        break;
+                    case 23:
+                    case 27:
+                        FoldF2Dot14(x, o + 4, p + 4, vib, 0);
+                        FoldI16(x, o + 6, p + 6, vib, 1);
+                        FoldI16(x, o + 8, p + 8, vib, 2);
+                        break;
+                }
+            }
             if (var && pinned) s.PutU8(o, (uint)format - 1);
             if (!SerializeSubset24(s, o + 1, Off24(t, p, 1), q => PaintSubset(x, q))) return false;
             return !var || EmbedVarIdx(x, R.U32(t, p + size));
         }
         return false;
+    }
+
+    /// <summary><c>PaintRadialGradient::constant_after_pinning</c>.</summary>
+    private static bool ConstantAfterPinning(Ctx x)
+    {
+        SubsetPlan plan = x.Plan;
+        if (plan.HasAvar2) return false;
+        if (plan.Colrv1ConstantAfterPinning >= 0) return plan.Colrv1ConstantAfterPinning != 0;
+        byte[] t = x.T;
+        int regions = VarStoreReader.Regions(t, x.VarStore);
+        int axisCount = VarStoreReader.RegionAxisCount(t, regions);
+        int regionCount = VarStoreReader.RegionCount(t, regions) & 0x7FFF;
+        for (int r = 0; r < regionCount; r++)
+        {
+            int rec = regions + 4 + (r * axisCount * 6);
+            for (int i = 0; i < axisCount; i++)
+            {
+                if (!plan.AxesOldIndexTagMap.TryGetValue((uint)i, out uint tag))
+                {
+                    x.S.Err(SerializeError.OutOfRoom);
+                    return false;
+                }
+                if (R.I16(t, rec + (i * 6) + 2) == 0) continue;
+                if (!plan.UserAxesLocation.TryGetValue(tag, out AxisRange limit) || limit.Minimum != limit.Maximum)
+                {
+                    plan.Colrv1ConstantAfterPinning = 0;
+                    return false;
+                }
+            }
+        }
+        plan.Colrv1ConstantAfterPinning = 1;
+        return true;
+    }
+
+    /// <summary><c>PaintRadialGradient::subset_nonnegative</c>: a static radial gradient with both radii non-negative.</summary>
+    private static bool RadialSubsetNonnegative(Ctx x, int p, uint vib)
+    {
+        byte[] t = x.T;
+        Serializer s = x.S;
+        double[] source =
+        [
+            R.I16(t, p + 4) + (double)RoundF(x.Delta(vib, 0)),
+            R.I16(t, p + 6) + (double)RoundF(x.Delta(vib, 1)),
+            R.U16(t, p + 8) + (double)RoundF(x.Delta(vib, 2)),
+            R.I16(t, p + 10) + (double)RoundF(x.Delta(vib, 3)),
+            R.I16(t, p + 12) + (double)RoundF(x.Delta(vib, 4)),
+            R.U16(t, p + 14) + (double)RoundF(x.Delta(vib, 5)),
+        ];
+        bool Transparent()
+        {
+            int o = s.AllocateSize(5);
+            if (o < 0) return false;
+            s.PutU8(o, 2);
+            s.PutU16(o + 1, 0xFFFF);
+            s.PutI16(o + 3, 0);
+            return true;
+        }
+        int line = Off24(t, p, 1);
+        int stopCount = line == 0 ? 0 : R.U16(t, line + 1);
+        int extend = line == 0 ? 0 : t[line];
+        if (source[2] == source[5] || stopCount == 0) return Transparent();
+        var stops = new (double Offset, double Alpha, uint Palette, uint Order)[stopCount];
+        for (int i = 0; i < stopCount; i++)
+        {
+            // The color line of a PaintVarRadialGradient holds variable stops.
+            int stop = line + 3 + (i * 10);
+            uint svib = R.U32(t, stop + 6);
+            double off = RoundF(F2Dot14(t, stop, x.Delta(svib, 0)) * 16384f) / 16384.0;
+            double alpha = Math.Clamp(F2Dot14(t, stop + 4, x.Delta(svib, 1)), 0f, 1f);
+            stops[i] = (off, alpha, R.U16(t, stop + 2), (uint)i);
+        }
+        HbSort.Sort(stops.AsSpan(), new StopComparer());
+        double dr = source[5] - source[2];
+        uint lattice = 16384;
+        for (int j = 0; j < 3; j++)
+        {
+            double remainder = Math.Abs(source[j + 3] - source[j]) % 16384.0;
+            if (!(remainder >= 0 && remainder < 16384))
+            {
+                s.Err(SerializeError.IntOverflow);
+                return false;
+            }
+            uint right = (uint)remainder;
+            while (right != 0)
+            {
+                uint r = lattice % right;
+                lattice = right;
+                right = r;
+            }
+        }
+        for (int shift = 0; shift < 16; shift++)
+        {
+            double b = 1u << shift;
+            double coarse = dr > 0 ? Math.Ceiling(-source[2] / dr) : Math.Floor(source[2] / -dr) - b;
+            double fine = dr > 0 ? Math.Ceiling(-source[2] / dr * lattice) / lattice : (Math.Floor(source[2] / -dr * lattice) / lattice) - b;
+            foreach (double a in (ReadOnlySpan<double>)[coarse, fine])
+            {
+                double[] geometry = new double[6];
+                bool fits = true;
+                for (int j = 0; j < 3; j++)
+                {
+                    double difference = source[j + 3] - source[j];
+                    geometry[j] = source[j] + (a * difference);
+                    geometry[j + 3] = source[j] + ((a + b) * difference);
+                    double low = j == 2 ? 0 : -32768, high = j == 2 ? 65535 : 32767;
+                    fits &= geometry[j] >= low && geometry[j] <= high && geometry[j + 3] >= low && geometry[j + 3] <= high;
+                }
+                if (!fits) continue;
+                int first = 0, count = stops.Length;
+                double min = (stops[0].Offset - a) / b, max = (stops[^1].Offset - a) / b;
+                double bias = 0;
+                bool constant = false;
+                if (extend == 0)
+                {
+                    double tip = -geometry[2] / (b * dr);
+                    if ((dr > 0 && max <= tip) || (dr < 0 && min > tip))
+                    {
+                        first = dr > 0 ? stops.Length - 1 : 0;
+                        count = 1;
+                        constant = true;
+                    }
+                }
+                else
+                {
+                    double period = max - min;
+                    if (extend == 2) period *= 2;
+                    if (period <= 0) return Transparent();
+                    double n = Math.Ceiling((-2 - min) / period);
+                    if (n > Math.Floor(((32767.0 / 16384.0) - max) / period)) continue;
+                    bias = n * period;
+                }
+                for (int j = 0; j < count; j++)
+                {
+                    double bits = constant ? 0 : ((stops[first + j].Offset - a) / b + bias) * 16384;
+                    fits &= bits >= -32768 && bits <= 32767 && bits == Math.Round(bits, MidpointRounding.AwayFromZero);
+                }
+                if (!fits) continue;
+                int o = s.AllocateSize(16);
+                if (o < 0) return false;
+                s.PutU8(o, 6);
+                s.PutI16(o + 4, (int)geometry[0]);
+                s.PutI16(o + 6, (int)geometry[1]);
+                s.PutU16(o + 8, (uint)geometry[2]);
+                s.PutI16(o + 10, (int)geometry[3]);
+                s.PutI16(o + 12, (int)geometry[4]);
+                s.PutU16(o + 14, (uint)geometry[5]);
+                s.Push();
+                int ol = s.AllocateSize(3 + (count * 6));
+                if (ol < 0)
+                {
+                    s.PopDiscard();
+                    return false;
+                }
+                s.PutU8(ol, (uint)extend);
+                s.PutU16(ol + 1, (uint)count);
+                for (int j = 0; j < count; j++)
+                {
+                    var stop = stops[first + j];
+                    int so = ol + 3 + (j * 6);
+                    s.PutI16(so, F2Dot14Set((float)(constant ? 0 : ((stop.Offset - a) / b) + bias)));
+                    s.PutI16(so + 4, F2Dot14Set((float)stop.Alpha));
+                    uint pal = x.Plan.ColrPalettes.TryGetValue(stop.Palette, out uint np) ? np : 0xFFFFFFFF;
+                    if (!s.CheckAssignU16(so + 2, pal, SerializeError.IntOverflow))
+                    {
+                        s.PopDiscard();
+                        return false;
+                    }
+                }
+                s.AddLink(o + 1, 3, s.PopPack());
+                return !s.InError;
+            }
+        }
+        s.Err(SerializeError.IntOverflow);
+        return false;
+    }
+
+    /// <summary><c>F2DOT14::set_float</c>.</summary>
+    private static int F2Dot14Set(float f)
+    {
+        double r = HbMath.RoundF(f / (1f / 16384));
+        return r >= 32767 ? 32767 : r <= -32768 ? -32768 : (int)r;
+    }
+
+    private readonly struct StopComparer : HbSort.IComparer<(double Offset, double Alpha, uint Palette, uint Order)>
+    {
+        public int Compare(in (double Offset, double Alpha, uint Palette, uint Order) a, in (double Offset, double Alpha, uint Palette, uint Order) b) =>
+            a.Offset < b.Offset ? -1 : a.Offset > b.Offset ? 1 : a.Order < b.Order ? -1 : a.Order > b.Order ? 1 : 0;
+    }
+
+    /// <summary><c>serialize_scale_transform</c>: a PaintTransform with a scale/translate matrix over <paramref name="source"/>.</summary>
+    private static bool SerializeScaleTransform(Ctx x, float sx, float sy, float dx, float dy, Func<bool> source)
+    {
+        Serializer s = x.S;
+        int o = s.AllocateSize(7);
+        if (o < 0) return false;
+        s.PutU8(o, 12);
+        s.Push();
+        int tr = s.AllocateSize(24);
+        if (tr < 0)
+        {
+            s.PopDiscard();
+            return false;
+        }
+        SetFixedClamped(s, tr, sx);
+        SetFixedClamped(s, tr + 12, sy);
+        SetFixedClamped(s, tr + 16, dx);
+        SetFixedClamped(s, tr + 20, dy);
+        s.AddLink(o + 4, 3, s.PopPack());
+        s.Push();
+        bool ret = source();
+        if (ret) s.AddLink(o + 1, 3, s.PopPack());
+        else s.PopDiscard();
+        return ret;
+    }
+
+    /// <summary><c>subset_scale_as_transform</c>.</summary>
+    private static bool SubsetScaleAsTransform(Ctx x, int src, float sx, float sy, float cx, float cy)
+    {
+        if (src == 0) return false;
+        bool Source() => PaintSubset(x, src);
+        float dx = cx * (1 - sx), dy = cy * (1 - sy);
+        if (dx >= -32768 && dx < 32768 && dy >= -32768 && dy < 32768) return SerializeScaleTransform(x, sx, sy, dx, dy, Source);
+        bool Inner() => SerializeScaleTransform(x, 1, 1, -cx / 2, -cy / 2, Source);
+        bool Inverse() => SerializeScaleTransform(x, 1, 1, -cx / 2, -cy / 2, Inner);
+        bool Scale() => SerializeScaleTransform(x, sx, sy, 0, 0, Inverse);
+        bool Outer() => SerializeScaleTransform(x, 1, 1, cx / 2, cy / 2, Scale);
+        return SerializeScaleTransform(x, 1, 1, cx / 2, cy / 2, Outer);
     }
 
     private static bool BaseGlyphListSubset(Ctx x, int list)
@@ -650,6 +1034,14 @@ internal static class ColrSubset
         if (format is not (1 or 2)) return false;
         int o = Embed(x, box, 9);
         if (o < 0) return false;
+        uint vib = format == 2 ? R.U32(x.T, box + 9) : ColrTable.NoVariation;
+        if (x.Applies(vib))
+        {
+            x.S.PutI16(o + 1, ClampI16(R.I16(x.T, box + 1) + Math.Floor((double)x.Delta(vib, 0))));
+            x.S.PutI16(o + 3, ClampI16(R.I16(x.T, box + 3) + Math.Floor((double)x.Delta(vib, 1))));
+            x.S.PutI16(o + 5, ClampI16(R.I16(x.T, box + 5) + Math.Ceiling((double)x.Delta(vib, 2))));
+            x.S.PutI16(o + 7, ClampI16(R.I16(x.T, box + 7) + Math.Ceiling((double)x.Delta(vib, 3))));
+        }
         if (format == 2 && x.Plan.AllAxesPinned) x.S.PutU8(o, 1);
         return format == 1 || EmbedVarIdx(x, R.U32(x.T, box + 9));
     }
@@ -695,7 +1087,6 @@ internal static class ColrSubset
         ColrTable colr = new(t);
         if (!colr.Valid) return false;
         SubsetPlan plan = c.Plan;
-        if (plan.HasNormalizedCoords && colr.Version >= 1) return false; // TODO(instancer): COLRv1 instancing.
         Ctx x = new(c, t);
         Set glyphset = plan.GlyphsetColred;
 
@@ -758,7 +1149,29 @@ internal static class ColrSubset
 
         // subset_varstore
         int vs = colr.VarStore;
-        if (vs != 0 && !plan.AllAxesPinned && plan.Colrv1VariationIdxDeltaMap.Count != 0)
+        if (vs != 0 && !plan.AllAxesPinned && plan.Colrv1VariationIdxDeltaMap.Count != 0 && plan.HasNormalizedCoords)
+        {
+            ItemVariations itemVars = new();
+            bool optimize = colr.VarIdxMap != 0;
+            if (!itemVars.Instantiate(t, vs, plan, optimize, optimize, plan.Colrv1VarstoreInnerMaps)) return false;
+            if (itemVars.RegionList.Count != 0 && itemVars.Encodings.Count != 0)
+            {
+                s.Push();
+                if (itemVars.Serialize(s, plan.AxisTags)) s.AddLink(outp + 30, 4, s.PopPack());
+                else
+                {
+                    s.PopDiscard();
+                    return false;
+                }
+            }
+            if (optimize)
+            {
+                Dictionary<uint, uint> m = plan.Colrv1NewDeltasetIdxVaridxMap;
+                foreach (uint key in m.Keys.ToArray())
+                    m[key] = itemVars.VaridxMap.TryGetValue(m[key], out uint nv) ? nv : ColrTable.NoVariation;
+            }
+        }
+        else if (vs != 0 && !plan.AllAxesPinned && plan.Colrv1VariationIdxDeltaMap.Count != 0)
         {
             s.Push();
             if (VarStoreSubset.Serialize(s, t, vs, plan.Colrv1VarstoreInnerMaps, null)) s.AddLink(outp + 30, 4, s.PopPack());
@@ -769,6 +1182,12 @@ internal static class ColrSubset
             }
         }
 
+        if (plan.HasNormalizedCoords && plan.NormalizedCoords.AsSpan().ContainsAnyExcept(0))
+        {
+            x.Coords = plan.NormalizedCoords;
+            x.VarStore = vs;
+            x.VarIdxMap = colr.VarIdxMap;
+        }
         if (!SerializeSubset(s, outp + 14, 4, colr.BaseGlyphList, l => BaseGlyphListSubset(x, l))) return false;
         SerializeSubset(s, outp + 18, 4, colr.LayerList, l => LayerListSubset(x, l));
         SerializeSubset(s, outp + 22, 4, colr.ClipList, l => ClipListSubset(x, l));

@@ -369,11 +369,10 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **1084 / 1132 byte-identical.** Every suite is at 100 % except:
+fallback) with per-suite baselines. **1096 / 1132 byte-identical.** Every suite is at 100 % except:
 instantiate_cff2 (0/1), instantiate_cff2_partial (0/16), instantiate_cff2_tsb (0/1),
 instantiate_cff2_update_metrics (0/2), downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (CFF2 instancing and the
-CFF2→CFF1 downgrade), instantiate_colrv1 (0/8), colrv1_alpha_instance (0/3), colrv1_partial_instance (0/1)
-(COLRv1 instancing), avar2_region_endpoints (0/6), avar2_region_endpoints_negative (0/6),
+CFF2→CFF1 downgrade), avar2_region_endpoints (0/6), avar2_region_endpoints_negative (0/6),
 avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
 
 - [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
@@ -402,19 +401,21 @@ avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
       tuples, instancing, optimized re-encoding with VarIdx map, region list/VarData serialize); full and partial
       instancing of glyf/gvar (`Tables/GlyfInstancer.cs`, `Var/GvarSubset.cs`), cvar→cvt, HVAR/VVAR, MVAR, GDEF
       var store + GPOS/GDEF device deltas, FeatureVariations (collect_feature_substitutes_with_variations,
-      condition formats 1-5 classified/evaluated), STAT, fvar, avar v1, OS/2/hhea/post metrics, head bbox
+      condition formats 1-5 classified/evaluated), COLRv1 (paint value deltas, scale→transform rewrites,
+      non-negative radial gradients, instanced var store and delta-set index map), STAT, fvar, avar v1,
+      OS/2/hhea/post metrics, head bbox
 - [ ] Instancer still missing: CFF2 instancing + CFF2→CFF1 downgrade (`hb-subset-cff2.cc` instancing plan,
       `hb-subset-cff2-round.hh`, `hb-subset-cff2-to-cff1.hh`, `hb-cff-specializer.hh`,
-      `hb-cff-width-optimizer.hh`), COLRv1 instancing (paint value deltas, scale→transform rewrites, varstore),
-      avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
+      `hb-cff-width-optimizer.hh`), avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)
-- [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map) and CPAL; COLRv1 instancing not ported
+- [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL
 - [x] MATH (closure, variation indices), BASE (variation indices; instancing not ported)
 - [ ] SVG, kern, STAT instancing, VARC subset
 - [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim
       (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
-      hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2: 0 failing,
+      hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, colr (4 of
+      test-subset-colr.c; the rest is parked unported): 0 failing,
       7 skipped with reasons (2 need CFF2 instancing, 4 beyond-64k tables, 1 non-lazy GPOS sanitize)
 - [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
       instancer); `hb_subset_depend_from_face_or_fail`

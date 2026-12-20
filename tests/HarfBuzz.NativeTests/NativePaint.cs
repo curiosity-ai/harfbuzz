@@ -70,6 +70,10 @@ public sealed class PaintTrace
 
     public void PushGroup() => Lines.Add("push_group");
 
+    public void PushGroupFor(uint mode) => Lines.Add($"push_group_for {(CompositeMode)mode}");
+
+    public void FillGlyph(uint glyph, bool isForeground, uint color) => Lines.Add($"fill_glyph {glyph} {(isForeground ? "fg " : "")}{C(color)}");
+
     public void PopGroup(uint mode) => Lines.Add($"pop_group {(CompositeMode)mode}");
 
     public static int Hash(ReadOnlySpan<byte> data)
@@ -126,6 +130,51 @@ public struct ManagedPaintRecorder(PaintTrace trace) : IPaintFuncs
     }
 }
 
+/// <summary>
+/// <see cref="ManagedPaintRecorder"/> that also implements <c>fill_glyph</c> and <c>push_group_for</c>, against
+/// native paint funcs that set them too.
+/// </summary>
+public struct ManagedFullPaintRecorder(PaintTrace trace) : IPaintFuncs
+{
+    private ManagedPaintRecorder _inner = new(trace);
+
+    public readonly void PushTransform(float xx, float yx, float xy, float yy, float dx, float dy) => _inner.PushTransform(xx, yx, xy, yy, dx, dy);
+
+    public readonly void PopTransform() => _inner.PopTransform();
+
+    public readonly bool ColorGlyph(uint glyph, Font font) => false;
+
+    public readonly void PushClipGlyph(uint glyph, Font font) => _inner.PushClipGlyph(glyph, font);
+
+    public readonly void PushClipRectangle(float xMin, float yMin, float xMax, float yMax) => _inner.PushClipRectangle(xMin, yMin, xMax, yMax);
+
+    public readonly void PopClip() => _inner.PopClip();
+
+    public readonly void Color(bool isForeground, Color color) => _inner.Color(isForeground, color);
+
+    public readonly bool Image(ReadOnlySpan<byte> data, uint width, uint height, Tag format, float slant, GlyphExtents? extents) =>
+        _inner.Image(data, width, height, format, slant, extents);
+
+    public readonly void LinearGradient(ColorLine colorLine, float x0, float y0, float x1, float y1, float x2, float y2) =>
+        _inner.LinearGradient(colorLine, x0, y0, x1, y1, x2, y2);
+
+    public readonly void RadialGradient(ColorLine colorLine, float x0, float y0, float r0, float x1, float y1, float r1) =>
+        _inner.RadialGradient(colorLine, x0, y0, r0, x1, y1, r1);
+
+    public readonly void SweepGradient(ColorLine colorLine, float x0, float y0, float startAngle, float endAngle) =>
+        _inner.SweepGradient(colorLine, x0, y0, startAngle, endAngle);
+
+    public readonly void PushGroup() => _inner.PushGroup();
+
+    public readonly void PopGroup(CompositeMode mode) => _inner.PopGroup(mode);
+
+    public readonly bool CustomPaletteColor(uint colorIndex, out Color color) => _inner.CustomPaletteColor(colorIndex, out color);
+
+    public readonly void FillGlyph(uint glyph, Font font, bool isForeground, Color color) => trace.FillGlyph(glyph, isForeground, color.Value);
+
+    public readonly void PushGroupFor(CompositeMode mode) => trace.PushGroupFor((uint)mode);
+}
+
 public sealed unsafe partial class NativeFont
 {
     public void SetNamedInstance(uint instance) => PaintNative.hb_font_set_var_named_instance(_font.Handle, instance);
@@ -149,14 +198,14 @@ public sealed unsafe partial class NativeFont
         }
     }
 
-    public List<string> Paint(uint glyph, uint palette, uint foreground)
+    public List<string> Paint(uint glyph, uint palette, uint foreground, bool full = false)
     {
         var trace = new PaintTrace();
         GCHandle handle = GCHandle.Alloc(trace);
         try
         {
             // SAFETY: the paint funcs are immutable statics; the handle outlives the synchronous paint call.
-            PaintNative.hb_font_paint_glyph(_font.Handle, glyph, PaintFuncs.Instance, GCHandle.ToIntPtr(handle), palette, foreground);
+            PaintNative.hb_font_paint_glyph(_font.Handle, glyph, full ? PaintFuncs.FullInstance : PaintFuncs.Instance, GCHandle.ToIntPtr(handle), palette, foreground);
         }
         finally
         {
@@ -211,9 +260,12 @@ public sealed unsafe partial class NativeFont
 
     private static class PaintFuncs
     {
-        public static readonly nint Instance = Create();
+        public static readonly nint Instance = Create(false);
 
-        private static nint Create()
+        /// <summary>With fill_glyph and push_group_for set too.</summary>
+        public static readonly nint FullInstance = Create(true);
+
+        private static nint Create(bool full)
         {
             nint f = PaintNative.hb_paint_funcs_create();
             PaintNative.hb_paint_funcs_set_push_transform_func(f, &PushTransform, 0, 0);
@@ -228,6 +280,11 @@ public sealed unsafe partial class NativeFont
             PaintNative.hb_paint_funcs_set_sweep_gradient_func(f, &Sweep, 0, 0);
             PaintNative.hb_paint_funcs_set_push_group_func(f, &PushGroup, 0, 0);
             PaintNative.hb_paint_funcs_set_pop_group_func(f, &PopGroup, 0, 0);
+            if (full)
+            {
+                PaintNative.hb_paint_funcs_set_push_group_for_func(f, &PushGroupFor, 0, 0);
+                PaintNative.hb_paint_funcs_set_fill_glyph_func(f, &FillGlyph, 0, 0);
+            }
             PaintNative.hb_paint_funcs_make_immutable(f);
             return f;
         }
@@ -313,6 +370,13 @@ public sealed unsafe partial class NativeFont
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
         private static void PopGroup(nint funcs, nint data, uint mode, nint user) => T(data).PopGroup(mode);
+
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        private static void PushGroupFor(nint funcs, nint data, uint mode, nint user) => T(data).PushGroupFor(mode);
+
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        private static void FillGlyph(nint funcs, nint data, uint glyph, nint font, int isForeground, uint color, nint user) =>
+            T(data).FillGlyph(glyph, isForeground != 0, color);
     }
 }
 
@@ -361,6 +425,12 @@ internal static unsafe partial class PaintNative
 
     [LibraryImport(Lib)]
     public static partial void hb_paint_funcs_set_pop_group_func(nint f, delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void> fn, nint u, nint d);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_paint_funcs_set_push_group_for_func(nint f, delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void> fn, nint u, nint d);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_paint_funcs_set_fill_glyph_func(nint f, delegate* unmanaged[Cdecl]<nint, nint, uint, nint, int, uint, nint, void> fn, nint u, nint d);
 
     [LibraryImport(Lib)]
     public static partial uint hb_color_line_get_color_stops(nint colorLine, uint start, uint* count, void* stops);

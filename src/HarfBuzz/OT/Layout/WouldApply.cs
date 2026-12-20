@@ -28,14 +28,15 @@ internal static class WouldApply
         }
     }
 
-    private static int Off16(ReadOnlySpan<byte> t, int b, int at)
+    /// <summary>An offset of <paramref name="size"/> bytes (2, 3 or 4) from <paramref name="b"/>; 0 when null (or the base is).</summary>
+    private static int Off(ReadOnlySpan<byte> t, int b, int at, int size = 2)
     {
         if (b == 0)
         {
             return 0;
         }
-        int o = R.U16(t, b + at);
-        return o == 0 ? 0 : b + o;
+        uint o = size switch { 2 => R.U16(t, b + at), 3 => R.U24(t, b + at), _ => R.U32(t, b + at) };
+        return o == 0 ? 0 : (int)Math.Min(b + (long)o, int.MaxValue);
     }
 
     /// <summary><c>hb_ot_layout_lookup_would_substitute_with_buffer</c>.</summary>
@@ -66,28 +67,30 @@ internal static class WouldApply
         return false;
     }
 
-    private static bool Covered(ref Ctx c, int sub) => Coverage.Get(c.T, Off16(c.T, sub, 2), c.Glyphs[0]) != Coverage.NotCovered;
+    private static bool Covered(ref Ctx c, int sub, int l) => Coverage.Get(c.T, Off(c.T, sub, 2, l), c.Glyphs[0]) != Coverage.NotCovered;
 
     private static bool Subtable(ref Ctx c, int type, int sub)
     {
         ReadOnlySpan<byte> t = c.T;
-        int format = R.U16(t, sub);
+        // w: Types::size (glyph ids, Types::HBUINT, Types::Offset); l: Types::LOffset (beyond-64k formats: 3 and 4).
+        int format = GsubGpos.SubtableFormat(gsub: true, t, sub, type, out bool medium);
+        int w = medium ? 3 : 2, l = medium ? 4 : 2;
         switch (type)
         {
             case 1 or 2 or 3 or 8:
-                return (type == 1 ? format is 1 or 2 : format == 1) && c.Glyphs.Length == 1 && Covered(ref c, sub);
+                return (type == 1 ? format is 1 or 2 : format == 1) && c.Glyphs.Length == 1 && Covered(ref c, sub, l);
             case 4:
             {
                 if (format != 1)
                 {
                     return false;
                 }
-                int index = Coverage.Get(t, Off16(t, sub, 2), c.Glyphs[0]);
+                int index = Coverage.Get(t, Off(t, sub, 2, l), c.Glyphs[0]);
                 if (index == Coverage.NotCovered)
                 {
                     return false;
                 }
-                int set = index < R.U16(t, sub + 4) ? Off16(t, sub, 6 + (index * 2)) : 0;
+                int set = index < LT.Value(t, sub + 2 + l, w) ? Off(t, sub, 2 + l + w + (index * w), w) : 0;
                 int n = set == 0 ? 0 : R.U16(t, set);
                 if (!c.ChargeOps(n))
                 {
@@ -95,8 +98,8 @@ internal static class WouldApply
                 }
                 for (int i = 0; i < n; i++)
                 {
-                    int lig = Off16(t, set, 2 + (i * 2));
-                    int compCount = R.U16(t, lig + 2);
+                    int lig = Off(t, set, 2 + (i * w), w);
+                    int compCount = R.U16(t, lig + w);
                     if (c.Glyphs.Length != compCount)
                     {
                         continue;
@@ -104,7 +107,7 @@ internal static class WouldApply
                     bool ok = true;
                     for (int k = 1; k < c.Glyphs.Length; k++)
                     {
-                        if (c.Glyphs[k] != R.U16(t, lig + 4 + ((k - 1) * 2)))
+                        if (c.Glyphs[k] != LT.Value(t, lig + w + 2 + ((k - 1) * w), w))
                         {
                             ok = false;
                             break;
@@ -118,15 +121,16 @@ internal static class WouldApply
                 return false;
             }
             case 5:
-                return Context(ref c, sub, format);
+                return Context(ref c, sub, format, w, l);
             case 6:
-                return ChainContext(ref c, sub, format);
+                return ChainContext(ref c, sub, format, w, l);
             default:
                 return false;
         }
     }
 
-    private static bool MatchInput(ref Ctx c, int count, int input, MatchKind kind, int data)
+    /// <summary><paramref name="input"/>: count-1 values of <paramref name="v"/> bytes.</summary>
+    private static bool MatchInput(ref Ctx c, int count, int input, int v, MatchKind kind, int data)
     {
         if (count != c.Glyphs.Length)
         {
@@ -135,7 +139,7 @@ internal static class WouldApply
         ReadOnlySpan<byte> t = c.T;
         for (int i = 1; i < count; i++)
         {
-            uint value = R.U16(t, input + ((i - 1) * 2));
+            uint value = LT.Value(t, input + ((i - 1) * v), v);
             uint g = c.Glyphs[i];
             bool m = kind switch
             {
@@ -152,7 +156,8 @@ internal static class WouldApply
         return true;
     }
 
-    private static bool RuleSet(ref Ctx c, int ruleSet, MatchKind kind, int data, bool chain)
+    /// <summary>A (chain) rule set with <paramref name="o"/>-byte rule offsets and <paramref name="v"/>-byte rule values.</summary>
+    private static bool RuleSet(ref Ctx c, int ruleSet, int o, int v, MatchKind kind, int data, bool chain)
     {
         ReadOnlySpan<byte> t = c.T;
         int n = ruleSet == 0 ? 0 : R.U16(t, ruleSet);
@@ -162,14 +167,14 @@ internal static class WouldApply
         }
         for (int i = 0; i < n; i++)
         {
-            int rule = Off16(t, ruleSet, 2 + (i * 2));
+            int rule = Off(t, ruleSet, 2 + (i * o), o);
             if (rule == 0)
             {
                 continue;
             }
             if (!chain)
             {
-                if (MatchInput(ref c, R.U16(t, rule), rule + 4, kind, data))
+                if (MatchInput(ref c, R.U16(t, rule), rule + 4, v, kind, data))
                 {
                     return true;
                 }
@@ -177,12 +182,12 @@ internal static class WouldApply
             else
             {
                 int backtrackCount = R.U16(t, rule);
-                int inputAt = rule + 2 + (backtrackCount * 2);
+                int inputAt = rule + 2 + (backtrackCount * v);
                 int inputCount = R.U16(t, inputAt);
-                int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * 2);
+                int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * v);
                 int lookaheadCount = R.U16(t, lookaheadAt);
                 if ((!c.ZeroContext || (backtrackCount == 0 && lookaheadCount == 0)) &&
-                    MatchInput(ref c, inputCount, inputAt + 2, kind, data))
+                    MatchInput(ref c, inputCount, inputAt + 2, v, kind, data))
                 {
                     return true;
                 }
@@ -191,48 +196,53 @@ internal static class WouldApply
         return false;
     }
 
-    private static bool Context(ref Ctx c, int sub, int format)
+    private static bool Context(ref Ctx c, int sub, int format, int w, int l)
     {
         ReadOnlySpan<byte> t = c.T;
         switch (format)
         {
             case 1:
             {
-                int index = Coverage.Get(t, Off16(t, sub, 2), c.Glyphs[0]);
-                int rs = (uint)index < R.U16(t, sub + 4) ? Off16(t, sub, 6 + (index * 2)) : 0;
-                return RuleSet(ref c, rs, MatchKind.Glyph, 0, chain: false);
+                // RuleSet<Types>: 16-bit rule offsets, Types::HBUINT glyphs.
+                int index = Coverage.Get(t, Off(t, sub, 2, l), c.Glyphs[0]);
+                int rs = (uint)index < LT.Value(t, sub + 2 + l, w) ? Off(t, sub, 2 + l + w + (index * w), w) : 0;
+                return RuleSet(ref c, rs, 2, w, MatchKind.Glyph, 0, chain: false);
             }
             case 2:
             {
-                int classDef = Off16(t, sub, 4);
+                // ClassRuleSet<Types>: Types::Offset rule offsets, 16-bit classes.
+                int classDef = Off(t, sub, 2 + l, l);
                 uint index = ClassDef.Get(t, classDef, c.Glyphs[0]);
-                int rs = index < R.U16(t, sub + 6) ? Off16(t, sub, 8 + ((int)index * 2)) : 0;
-                return RuleSet(ref c, rs, MatchKind.Class, classDef, chain: false);
+                int rs = index < LT.Value(t, sub + 2 + (2 * l), w) ? Off(t, sub, 2 + (2 * l) + w + ((int)index * w), w) : 0;
+                return RuleSet(ref c, rs, w, 2, MatchKind.Class, classDef, chain: false);
             }
             case 3:
-                return MatchInput(ref c, R.U16(t, sub + 2), sub + 8, MatchKind.Coverage, sub);
+                return MatchInput(ref c, R.U16(t, sub + 2), sub + 6 + w, w, MatchKind.Coverage, sub);
             default:
                 return false;
         }
     }
 
-    private static bool ChainContext(ref Ctx c, int sub, int format)
+    private static bool ChainContext(ref Ctx c, int sub, int format, int w, int l)
     {
         ReadOnlySpan<byte> t = c.T;
         switch (format)
         {
             case 1:
             {
-                int index = Coverage.Get(t, Off16(t, sub, 2), c.Glyphs[0]);
-                int rs = (uint)index < R.U16(t, sub + 4) ? Off16(t, sub, 6 + (index * 2)) : 0;
-                return RuleSet(ref c, rs, MatchKind.Glyph, 0, chain: true);
+                // ChainRuleSet<Types>: Types::Offset rule offsets, Types::HBUINT glyphs.
+                int index = Coverage.Get(t, Off(t, sub, 2, l), c.Glyphs[0]);
+                int rs = (uint)index < LT.Value(t, sub + 2 + l, w) ? Off(t, sub, 2 + l + w + (index * w), w) : 0;
+                return RuleSet(ref c, rs, w, w, MatchKind.Glyph, 0, chain: true);
             }
             case 2:
             {
-                int inputClassDef = Off16(t, sub, 6);
+                // ChainClassRuleSet<Types>: an Array16Of of Types::Offset rule set offsets, 16-bit classes.
+                int inputClassDef = Off(t, sub, 2 + (2 * l), l);
                 uint index = ClassDef.Get(t, inputClassDef, c.Glyphs[0]);
-                int rs = index < R.U16(t, sub + 10) ? Off16(t, sub, 12 + ((int)index * 2)) : 0;
-                return RuleSet(ref c, rs, MatchKind.Class, inputClassDef, chain: true);
+                int countAt = 2 + (4 * l);
+                int rs = index < R.U16(t, sub + countAt) ? Off(t, sub, countAt + 2 + ((int)index * w), w) : 0;
+                return RuleSet(ref c, rs, w, 2, MatchKind.Class, inputClassDef, chain: true);
             }
             case 3:
             {
@@ -242,7 +252,7 @@ internal static class WouldApply
                 int lookaheadAt = inputAt + 2 + (inputCount * 2);
                 int lookaheadCount = R.U16(t, lookaheadAt);
                 return (!c.ZeroContext || (backtrackCount == 0 && lookaheadCount == 0)) &&
-                    MatchInput(ref c, inputCount, inputAt + 4, MatchKind.Coverage, sub);
+                    MatchInput(ref c, inputCount, inputAt + 4, 2, MatchKind.Coverage, sub);
             }
             default:
                 return false;

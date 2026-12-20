@@ -605,9 +605,9 @@ internal static class Colr
             {
                 int mode = R.U8(t, p + 4);
                 CompositeMode composite = mode <= (int)CompositeMode.HslLuminosity ? (CompositeMode)mode : CompositeMode.Clear;
-                f.PushGroup();
+                PaintFuncsExtensions.PushGroupFor(ref f, CompositeMode.SrcOver);
                 Recurse(ref c, Offset24(t, p, 5));
-                c.Funcs.PushGroup();
+                PaintFuncsExtensions.PushGroupFor(ref c.Funcs, composite);
                 Recurse(ref c, Offset24(t, p, 1));
                 c.Funcs.PopGroup(composite);
                 c.Funcs.PopGroup(CompositeMode.SrcOver);

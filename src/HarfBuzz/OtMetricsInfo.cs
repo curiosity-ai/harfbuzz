@@ -52,11 +52,7 @@ public static class OtMetricsInfo
     private static bool Os2V2HasData(ReadOnlySpan<byte> os2) =>
         os2.Length >= 96 && R.U16(os2, 0) >= 2 && (R.U16(os2, 86) | R.U16(os2, 88)) != 0;
 
-    private static ReadOnlySpan<byte> Hea(Face face, uint tag)
-    {
-        ReadOnlySpan<byte> t = face.Table(tag);
-        return t.Length >= 36 && R.U16(t, 0) == 1 ? t : default;
-    }
+    private static ReadOnlySpan<byte> Hea(Face face, uint tag) => OT.MetricsAccelerator.Hea(face, tag == OtTags.Hhea);
 
     private static ReadOnlySpan<byte> Post(Face face)
     {

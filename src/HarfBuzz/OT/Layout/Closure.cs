@@ -5,7 +5,7 @@
 // the Coverage/ClassDef set operations of hb-ot-layout-common.hh and OT/Layout/Common/*, and the entry points
 // of hb-ot-layout.cc (hb_ot_layout_lookup(s)_substitute_closure, hb_ot_layout_lookup_collect_glyphs,
 // hb_ot_layout_collect_features/_lookups, GSUBGPOS::closure_lookups, feature_variation_collect_lookups).
-// Only the 16-bit (SmallTypes) subtable formats are visited; the beyond-64k formats are not applied either.
+// The beyond-64k (MediumTypes) formats are the same walks with other field sizes (w: Types::size, l: Types::LOffset).
 namespace HarfBuzz.OT.Layout;
 
 /// <summary>Set operations of Coverage tables (<c>OT::Layout::Common::Coverage</c>) at an absolute offset (0 = Null).</summary>
@@ -13,26 +13,37 @@ internal static class CoverageSet
 {
     internal static uint BitStorage(uint v) => v == 0 ? 0 : 32 - (uint)System.Numerics.BitOperations.LeadingZeroCount(v);
 
-    private static int Format(ReadOnlySpan<byte> t, int cov) => cov <= 0 ? 0 : R.U16(t, cov);
+    /// <summary>
+    /// The format as its 16-bit counterpart (formats 3 and 4 are CoverageFormat1_3/2_4 with MediumTypes) and
+    /// <paramref name="w"/>, the size of its glyph ids, counts and coverage indices; 0 for Null or unknown.
+    /// </summary>
+    internal static int Shape(ReadOnlySpan<byte> t, int cov, out int w)
+    {
+        int format = cov <= 0 ? 0 : R.U16(t, cov);
+        w = format is 3 or 4 ? 3 : 2;
+        return format is >= 1 and <= 4 ? ((format - 1) & 1) + 1 : 0;
+    }
+
+    private static uint V(ReadOnlySpan<byte> t, int o, int w) => LT.Value(t, o, w);
 
     /// <summary><c>get_record_count</c>: glyph or range records (what walking the table costs).</summary>
-    public static uint RecordCount(ReadOnlySpan<byte> t, int cov) => Format(t, cov) is 1 or 2 ? R.U16(t, cov + 2) : 0u;
+    public static uint RecordCount(ReadOnlySpan<byte> t, int cov) => Shape(t, cov, out int w) != 0 ? V(t, cov + 2, w) : 0u;
 
     /// <summary><c>get_population</c>.</summary>
     public static uint Population(ReadOnlySpan<byte> t, int cov)
     {
-        switch (Format(t, cov))
+        switch (Shape(t, cov, out int w))
         {
             case 1:
-                return R.U16(t, cov + 2);
+                return V(t, cov + 2, w);
             case 2:
             {
                 ulong ret = 0;
-                int n = R.U16(t, cov + 2);
+                int n = (int)V(t, cov + 2, w);
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cov + 4 + (i * 6);
-                    uint first = R.U16(t, rec), last = R.U16(t, rec + 2);
+                    int rec = cov + 2 + w + (i * 3 * w);
+                    uint first = V(t, rec, w), last = V(t, rec + w, w);
                     ret += last < first ? 0 : last - first + 1;
                 }
                 return ret > uint.MaxValue ? uint.MaxValue : (uint)ret;
@@ -46,44 +57,44 @@ internal static class CoverageSet
     public static void Iterate(ReadOnlySpan<byte> t, int cov, List<uint> glyphs)
     {
         glyphs.Clear();
-        switch (Format(t, cov))
+        switch (Shape(t, cov, out int w))
         {
             case 1:
             {
-                int n = R.U16(t, cov + 2);
+                int n = (int)V(t, cov + 2, w);
                 for (int i = 0; i < n; i++)
                 {
-                    glyphs.Add(R.U16(t, cov + 4 + (i * 2)));
+                    glyphs.Add(V(t, cov + 2 + w + (i * w), w));
                 }
                 return;
             }
             case 2:
             {
-                int n = R.U16(t, cov + 2);
+                int n = (int)V(t, cov + 2, w);
                 if (n == 0)
                 {
                     return;
                 }
                 int i = 0;
                 uint coverage = 0;
-                uint j = R.U16(t, cov + 4);
-                if (j > R.U16(t, cov + 6))
+                uint j = V(t, cov + 2 + w, w);
+                if (j > V(t, cov + 2 + (2 * w), w))
                 {
                     return;
                 }
                 while (i < n)
                 {
                     glyphs.Add(j);
-                    int rec = cov + 4 + (i * 6);
-                    if (j >= R.U16(t, rec + 2))
+                    int rec = cov + 2 + w + (i * 3 * w);
+                    if (j >= V(t, rec + w, w))
                     {
                         i++;
                         if (i < n)
                         {
                             uint old = coverage;
-                            rec = cov + 4 + (i * 6);
-                            j = R.U16(t, rec);
-                            coverage = R.U16(t, rec + 4);
+                            rec = cov + 2 + w + (i * 3 * w);
+                            j = V(t, rec, w);
+                            coverage = V(t, rec + (2 * w), w);
                             if (coverage != old + 1)
                             {
                                 return;
@@ -104,12 +115,12 @@ internal static class CoverageSet
     /// <summary><c>Coverage::intersects</c>.</summary>
     public static bool Intersects(ReadOnlySpan<byte> t, int cov, Set glyphs)
     {
-        int format = Format(t, cov);
+        int format = Shape(t, cov, out int w);
         if (format is not (1 or 2))
         {
             return false;
         }
-        uint n = R.U16(t, cov + 2);
+        uint n = V(t, cov + 2, w);
         if (n > unchecked(glyphs.Population * BitStorage(n)))
         {
             foreach (uint g in glyphs)
@@ -125,15 +136,15 @@ internal static class CoverageSet
         {
             if (format == 1)
             {
-                if (glyphs.Has(R.U16(t, cov + 4 + (i * 2))))
+                if (glyphs.Has(V(t, cov + 2 + w + (i * w), w)))
                 {
                     return true;
                 }
             }
             else
             {
-                int rec = cov + 4 + (i * 6);
-                if (glyphs.Intersects(R.U16(t, rec), R.U16(t, rec + 2)))
+                int rec = cov + 2 + w + (i * 3 * w);
+                if (glyphs.Intersects(V(t, rec, w), V(t, rec + w, w)))
                 {
                     return true;
                 }
@@ -145,12 +156,12 @@ internal static class CoverageSet
     /// <summary><c>Coverage::intersect_set</c>: adds the covered glyphs of <paramref name="glyphs"/> to <paramref name="output"/>.</summary>
     public static void IntersectSet(ReadOnlySpan<byte> t, int cov, Set glyphs, Set output)
     {
-        int format = Format(t, cov);
+        int format = Shape(t, cov, out int w);
         if (format is not (1 or 2))
         {
             return;
         }
-        uint n = R.U16(t, cov + 2);
+        uint n = V(t, cov + 2, w);
         if (n > unchecked(glyphs.Population * BitStorage(n)))
         {
             foreach (uint g in glyphs)
@@ -166,7 +177,7 @@ internal static class CoverageSet
         {
             for (int i = 0; i < n; i++)
             {
-                uint g = R.U16(t, cov + 4 + (i * 2));
+                uint g = V(t, cov + 2 + w + (i * w), w);
                 if (glyphs.Has(g))
                 {
                     output.Add(g);
@@ -178,13 +189,13 @@ internal static class CoverageSet
         uint last = 0;
         for (int i = 0; i < n; i++)
         {
-            int rec = cov + 4 + (i * 6);
-            uint first = R.U16(t, rec);
+            int rec = cov + 2 + w + (i * 3 * w);
+            uint first = V(t, rec, w);
             if (first < last)
             {
                 break;
             }
-            last = R.U16(t, rec + 2);
+            last = V(t, rec + w, w);
             uint g = first - 1;
             while (glyphs.Next(ref g) && g <= last)
             {
@@ -198,17 +209,17 @@ internal static class CoverageSet
     {
         if (glyphs is null)
         {
-            return true;
+            return Shape(t, cov, out _) != 0; // HarfBuzz adds to its Null set, which accepts anything: only an unknown format fails
         }
-        switch (Format(t, cov))
+        switch (Shape(t, cov, out int w))
         {
             case 1:
             {
-                int n = R.U16(t, cov + 2);
-                uint lastG = n > 0 ? R.U16(t, cov + 4) : 0u;
+                int n = (int)V(t, cov + 2, w);
+                uint lastG = n > 0 ? V(t, cov + 2 + w, w) : 0u;
                 for (int i = 0; i < n; i++)
                 {
-                    uint g = R.U16(t, cov + 4 + (i * 2));
+                    uint g = V(t, cov + 2 + w + (i * w), w);
                     if (g < lastG)
                     {
                         return false;
@@ -220,11 +231,11 @@ internal static class CoverageSet
             }
             case 2:
             {
-                int n = R.U16(t, cov + 2);
+                int n = (int)V(t, cov + 2, w);
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cov + 4 + (i * 6);
-                    if (!glyphs.AddRange(R.U16(t, rec), R.U16(t, rec + 2)))
+                    int rec = cov + 2 + w + (i * 3 * w);
+                    if (!glyphs.AddRange(V(t, rec, w), V(t, rec + w, w)))
                     {
                         return false;
                     }
@@ -232,7 +243,7 @@ internal static class CoverageSet
                 return true;
             }
             default:
-                return true;
+                return false; // an unknown format (or Null) looks broken
         }
     }
 }
@@ -240,13 +251,24 @@ internal static class CoverageSet
 /// <summary>Set operations of ClassDef tables (<c>OT::ClassDef</c>) at an absolute offset (0 = Null).</summary>
 internal static class ClassDefSet
 {
-    private static int Format(ReadOnlySpan<byte> t, int cd) => cd <= 0 ? 0 : R.U16(t, cd);
+    /// <summary>
+    /// The format as its 16-bit counterpart (formats 3 and 4 are ClassDefFormat1_3/2_4 with MediumTypes) and
+    /// <paramref name="w"/>, the size of its glyph ids and counts (and of format 3's class values); 0 for Null or unknown.
+    /// </summary>
+    internal static int Shape(ReadOnlySpan<byte> t, int cd, out int w)
+    {
+        int format = cd <= 0 ? 0 : R.U16(t, cd);
+        w = format is 3 or 4 ? 3 : 2;
+        return format is >= 1 and <= 4 ? ((format - 1) & 1) + 1 : 0;
+    }
+
+    private static uint V(ReadOnlySpan<byte> t, int o, int w) => LT.Value(t, o, w);
 
     /// <summary><c>get_record_count</c>.</summary>
-    public static uint RecordCount(ReadOnlySpan<byte> t, int cd) => Format(t, cd) switch
+    public static uint RecordCount(ReadOnlySpan<byte> t, int cd) => Shape(t, cd, out int w) switch
     {
-        1 => R.U16(t, cd + 4),
-        2 => R.U16(t, cd + 2),
+        1 => V(t, cd + 2 + w, w),
+        2 => V(t, cd + 2, w),
         _ => 0,
     };
 
@@ -255,18 +277,18 @@ internal static class ClassDefSet
     {
         if (glyphs is null)
         {
-            return true;
+            return Shape(t, cd, out _) != 0; // HarfBuzz adds to its Null set, which accepts anything: only an unknown format fails
         }
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
-                uint startGlyph = R.U16(t, cd + 2);
-                uint count = R.U16(t, cd + 4);
+                uint startGlyph = V(t, cd + 2, w);
+                uint count = V(t, cd + 2 + w, w);
                 uint start = 0;
                 for (uint i = 0; i < count; i++)
                 {
-                    if (R.U16(t, cd + 6 + (int)(i * 2)) != 0)
+                    if (V(t, cd + 2 + (2 * w) + (int)(i * w), w) != 0)
                     {
                         continue;
                     }
@@ -284,11 +306,11 @@ internal static class ClassDefSet
             }
             case 2:
             {
-                int n = R.U16(t, cd + 2);
+                int n = (int)V(t, cd + 2, w);
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (R.U16(t, rec + 4) != 0 && !glyphs.AddRange(R.U16(t, rec), R.U16(t, rec + 2)))
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (R.U16(t, rec + (2 * w)) != 0 && !glyphs.AddRange(V(t, rec, w), V(t, rec + w, w)))
                     {
                         return false;
                     }
@@ -305,17 +327,17 @@ internal static class ClassDefSet
     {
         if (glyphs is null)
         {
-            return true;
+            return Shape(t, cd, out _) != 0; // HarfBuzz adds to its Null set, which accepts anything: only an unknown format fails
         }
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
-                uint startGlyph = R.U16(t, cd + 2);
-                int count = R.U16(t, cd + 4);
+                uint startGlyph = V(t, cd + 2, w);
+                int count = (int)V(t, cd + 2 + w, w);
                 for (int i = 0; i < count; i++)
                 {
-                    if (R.U16(t, cd + 6 + (i * 2)) == klass)
+                    if (V(t, cd + 2 + (2 * w) + (i * w), w) == klass)
                     {
                         glyphs.Add(startGlyph + (uint)i);
                     }
@@ -324,11 +346,11 @@ internal static class ClassDefSet
             }
             case 2:
             {
-                int n = R.U16(t, cd + 2);
+                int n = (int)V(t, cd + 2, w);
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (R.U16(t, rec + 4) == klass && !glyphs.AddRange(R.U16(t, rec), R.U16(t, rec + 2)))
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (R.U16(t, rec + (2 * w)) == klass && !glyphs.AddRange(V(t, rec, w), V(t, rec + w, w)))
                     {
                         return false;
                     }
@@ -345,17 +367,17 @@ internal static class ClassDefSet
     {
         if (glyphs is null)
         {
-            return true;
+            return Shape(t, cd, out _) != 0; // HarfBuzz adds to its Null set, which accepts anything: only an unknown format fails
         }
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
-                uint startGlyph = R.U16(t, cd + 2);
-                int count = R.U16(t, cd + 4);
+                uint startGlyph = V(t, cd + 2, w);
+                int count = (int)V(t, cd + 2 + w, w);
                 for (int i = 0; i < count; i++)
                 {
-                    if (klasses.Has(R.U16(t, cd + 6 + (i * 2))))
+                    if (klasses.Has(V(t, cd + 2 + (2 * w) + (i * w), w)))
                     {
                         glyphs.Add(startGlyph + (uint)i);
                     }
@@ -364,11 +386,11 @@ internal static class ClassDefSet
             }
             case 2:
             {
-                int n = R.U16(t, cd + 2);
+                int n = (int)V(t, cd + 2, w);
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (klasses.Has(R.U16(t, rec + 4)) && !glyphs.AddRange(R.U16(t, rec), R.U16(t, rec + 2)))
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (klasses.Has(R.U16(t, rec + (2 * w))) && !glyphs.AddRange(V(t, rec, w), V(t, rec + w, w)))
                     {
                         return false;
                     }
@@ -383,15 +405,15 @@ internal static class ClassDefSet
     /// <summary><c>ClassDef::intersects</c>: some glyph of <paramref name="glyphs"/> has a nonzero class.</summary>
     public static bool Intersects(ReadOnlySpan<byte> t, int cd, Set glyphs)
     {
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
-                uint start = R.U16(t, cd + 2);
-                uint end = start + R.U16(t, cd + 4);
+                uint start = V(t, cd + 2, w);
+                uint end = start + V(t, cd + 2 + w, w);
                 for (uint g = start - 1; glyphs.Next(ref g) && g < end;)
                 {
-                    if (R.U16(t, cd + 6 + (int)((g - start) * 2)) != 0)
+                    if (V(t, cd + 2 + (2 * w) + (int)((g - start) * w), w) != 0)
                     {
                         return true;
                     }
@@ -400,7 +422,7 @@ internal static class ClassDefSet
             }
             case 2:
             {
-                uint n = R.U16(t, cd + 2);
+                uint n = V(t, cd + 2, w);
                 if (n > unchecked(glyphs.Population * CoverageSet.BitStorage(n)))
                 {
                     foreach (uint g in glyphs)
@@ -414,8 +436,8 @@ internal static class ClassDefSet
                 }
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (glyphs.Intersects(R.U16(t, rec), R.U16(t, rec + 2)) && R.U16(t, rec + 4) != 0)
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (glyphs.Intersects(V(t, rec, w), V(t, rec + w, w)) && R.U16(t, rec + (2 * w)) != 0)
                     {
                         return true;
                     }
@@ -430,12 +452,12 @@ internal static class ClassDefSet
     /// <summary><c>ClassDef::intersects_class</c>.</summary>
     public static bool IntersectsClass(ReadOnlySpan<byte> t, int cd, Set glyphs, uint klass)
     {
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
-                uint startGlyph = R.U16(t, cd + 2);
-                uint count = R.U16(t, cd + 4);
+                uint startGlyph = V(t, cd + 2, w);
+                uint count = V(t, cd + 2 + w, w);
                 if (klass == 0)
                 {
                     uint g = Set.Invalid;
@@ -455,7 +477,7 @@ internal static class ClassDefSet
                 }
                 for (uint i = 0; i < count; i++)
                 {
-                    if (R.U16(t, cd + 6 + (int)(i * 2)) == klass && glyphs.Has(startGlyph + i))
+                    if (V(t, cd + 2 + (2 * w) + (int)(i * w), w) == klass && glyphs.Has(startGlyph + i))
                     {
                         return true;
                     }
@@ -464,7 +486,7 @@ internal static class ClassDefSet
             }
             case 2:
             {
-                int n = R.U16(t, cd + 2);
+                int n = (int)V(t, cd + 2, w);
                 if (klass == 0)
                 {
                     if (n == 0)
@@ -474,8 +496,8 @@ internal static class ClassDefSet
                     uint g = Set.Invalid, last = Set.Invalid;
                     for (int i = 0; i < n; i++)
                     {
-                        int rec = cd + 4 + (i * 6);
-                        uint first = R.U16(t, rec);
+                        int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                        uint first = V(t, rec, w);
                         if (first != unchecked(last + 1))
                         {
                             if (!glyphs.Next(ref g))
@@ -487,7 +509,7 @@ internal static class ClassDefSet
                                 return true;
                             }
                         }
-                        g = last = R.U16(t, rec + 2);
+                        g = last = V(t, rec + w, w);
                     }
                     if (g != Set.Invalid && glyphs.Next(ref g))
                     {
@@ -496,8 +518,8 @@ internal static class ClassDefSet
                 }
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (R.U16(t, rec + 4) == klass && glyphs.Intersects(R.U16(t, rec), R.U16(t, rec + 2)))
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (R.U16(t, rec + (2 * w)) == klass && glyphs.Intersects(V(t, rec, w), V(t, rec + w, w)))
                     {
                         return true;
                     }
@@ -512,12 +534,12 @@ internal static class ClassDefSet
     /// <summary><c>ClassDef::intersected_class_glyphs</c>: the glyphs of <paramref name="glyphs"/> in class <paramref name="klass"/>.</summary>
     public static void IntersectedClassGlyphs(ReadOnlySpan<byte> t, int cd, Set glyphs, uint klass, Set output)
     {
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
-                uint startGlyph = R.U16(t, cd + 2);
-                uint count = R.U16(t, cd + 4);
+                uint startGlyph = V(t, cd + 2, w);
+                uint count = V(t, cd + 2 + w, w);
                 if (klass == 0)
                 {
                     for (uint g = Set.Invalid; glyphs.Next(ref g) && g < startGlyph;)
@@ -532,7 +554,7 @@ internal static class ClassDefSet
                 }
                 for (uint i = 0; i < count; i++)
                 {
-                    if (R.U16(t, cd + 6 + (int)(i * 2)) == klass && glyphs.Has(startGlyph + i))
+                    if (V(t, cd + 2 + (2 * w) + (int)(i * w), w) == klass && glyphs.Has(startGlyph + i))
                     {
                         output.Add(startGlyph + i);
                     }
@@ -541,18 +563,18 @@ internal static class ClassDefSet
             }
             case 2:
             {
-                uint n = R.U16(t, cd + 2);
+                uint n = V(t, cd + 2, w);
                 if (klass == 0)
                 {
                     uint g = Set.Invalid;
                     for (int i = 0; i < n; i++)
                     {
-                        int rec = cd + 4 + (i * 6);
+                        int rec = cd + 2 + w + (i * ((2 * w) + 2));
                         if (!glyphs.Next(ref g))
                         {
                             return;
                         }
-                        uint first = R.U16(t, rec);
+                        uint first = V(t, rec, w);
                         while (g < first)
                         {
                             output.Add(g);
@@ -561,7 +583,7 @@ internal static class ClassDefSet
                                 return;
                             }
                         }
-                        g = R.U16(t, rec + 2);
+                        g = V(t, rec + w, w);
                     }
                     while (glyphs.Next(ref g))
                     {
@@ -582,13 +604,13 @@ internal static class ClassDefSet
                 }
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (R.U16(t, rec + 4) != klass)
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (R.U16(t, rec + (2 * w)) != klass)
                     {
                         continue;
                     }
-                    uint end = (uint)R.U16(t, rec + 2) + 1;
-                    for (uint g = (uint)R.U16(t, rec) - 1; glyphs.Next(ref g) && g < end;)
+                    uint end = V(t, rec + w, w) + 1;
+                    for (uint g = V(t, rec, w) - 1; glyphs.Next(ref g) && g < end;)
                     {
                         output.Add(g);
                     }
@@ -603,7 +625,7 @@ internal static class ClassDefSet
     /// <summary><c>ClassDef::intersected_classes</c>: the classes of the glyphs of <paramref name="glyphs"/>.</summary>
     public static void IntersectedClasses(ReadOnlySpan<byte> t, int cd, Set glyphs, Set output)
     {
-        switch (Format(t, cd))
+        switch (Shape(t, cd, out int w))
         {
             case 1:
             {
@@ -611,8 +633,8 @@ internal static class ClassDefSet
                 {
                     return;
                 }
-                uint startGlyph = R.U16(t, cd + 2);
-                int count = R.U16(t, cd + 4);
+                uint startGlyph = V(t, cd + 2, w);
+                int count = (int)V(t, cd + 2 + w, w);
                 if (count == 0)
                 {
                     output.Add(0);
@@ -627,7 +649,7 @@ internal static class ClassDefSet
                 {
                     if (glyphs.Has(startGlyph + (uint)i))
                     {
-                        output.Add(R.U16(t, cd + 6 + (i * 2)));
+                        output.Add(V(t, cd + 2 + (2 * w) + (i * w), w));
                     }
                 }
                 return;
@@ -638,7 +660,7 @@ internal static class ClassDefSet
                 {
                     return;
                 }
-                int n = R.U16(t, cd + 2);
+                int n = (int)V(t, cd + 2, w);
                 if (n == 0)
                 {
                     output.Add(0);
@@ -647,17 +669,17 @@ internal static class ClassDefSet
                 uint g = Set.Invalid;
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
                     if (!glyphs.Next(ref g))
                     {
                         break;
                     }
-                    if (g < R.U16(t, rec))
+                    if (g < V(t, rec, w))
                     {
                         output.Add(0);
                         break;
                     }
-                    g = R.U16(t, rec + 2);
+                    g = V(t, rec + w, w);
                 }
                 if (g != Set.Invalid && glyphs.Next(ref g))
                 {
@@ -665,10 +687,10 @@ internal static class ClassDefSet
                 }
                 for (int i = 0; i < n; i++)
                 {
-                    int rec = cd + 4 + (i * 6);
-                    if (glyphs.Intersects(R.U16(t, rec), R.U16(t, rec + 2)))
+                    int rec = cd + 2 + w + (i * ((2 * w) + 2));
+                    if (glyphs.Intersects(V(t, rec, w), V(t, rec + w, w)))
                     {
-                        output.Add(R.U16(t, rec + 4));
+                        output.Add(R.U16(t, rec + (2 * w)));
                     }
                 }
                 return;
@@ -688,9 +710,13 @@ internal enum ContextFormat : byte
 }
 
 /// <summary>The data a contextual rule's values are read against (<c>ContextClosureLookupContext</c>).</summary>
-internal readonly struct ContextData(ContextFormat format, int backtrack, int input, int lookahead, Set? backtrackCache, Set? inputCache, Set? lookaheadCache)
+internal readonly struct ContextData(ContextFormat format, int backtrack, int input, int lookahead, Set? backtrackCache, Set? inputCache, Set? lookaheadCache,
+    int valueSize = 2)
 {
     public readonly ContextFormat Format = format;
+
+    /// <summary>The size of the rules' values: 2, or 3 for the glyphs and coverage offsets of the beyond-64k formats.</summary>
+    public readonly int V = valueSize;
 
     /// <summary>ClassDef offsets (class format) or the subtable offset (coverage format) per sequence part.</summary>
     public readonly int Backtrack = backtrack, Input = input, Lookahead = lookahead;
@@ -722,6 +748,28 @@ internal static class LayoutClosure
 
     /// <summary>An Offset16 stored at absolute <paramref name="pos"/>, relative to <paramref name="b"/>.</summary>
     internal static int OffAt(ReadOnlySpan<byte> t, int b, int pos) => Off16(t, b, pos - b);
+
+    /// <summary>An offset of <paramref name="size"/> bytes (2, 3 or 4) from <paramref name="b"/>; 0 when null (or the base is).</summary>
+    internal static int Off(ReadOnlySpan<byte> t, int b, int at, int size)
+    {
+        if (b <= 0)
+        {
+            return 0;
+        }
+        uint o = size switch { 2 => R.U16(t, b + at), 3 => R.U24(t, b + at), _ => R.U32(t, b + at) };
+        return o == 0 ? 0 : (int)Math.Min(b + (long)o, int.MaxValue);
+    }
+
+    private static uint Val(ReadOnlySpan<byte> t, int o, int w) => LT.Value(t, o, w);
+
+    /// <summary>A subtable's format as its 16-bit counterpart, with its Types::size (<paramref name="w"/>) and Types::LOffset size (<paramref name="l"/>).</summary>
+    private static int Format(ReadOnlySpan<byte> t, bool gsub, int type, int sub, out int w, out int l)
+    {
+        int format = GsubGpos.SubtableFormat(gsub, t, sub, type, out bool medium);
+        w = medium ? 3 : 2;
+        l = medium ? 4 : 2;
+        return format;
+    }
 
     private static bool IsContext(bool gsub, int type) => gsub ? type == 5 : type == 7;
 
@@ -793,12 +841,12 @@ internal static class LayoutClosure
             }
         }
 
-        public bool SpendCoverages(ReadOnlySpan<byte> t, int b, int countAt, int first)
+        public bool SpendCoverages(ReadOnlySpan<byte> t, int b, int countAt, int first, int w = 2)
         {
             int n = R.U16(t, countAt);
             for (int i = 0; i < n; i++)
             {
-                if (!SpendBudget(1, 1 + CoverageSet.RecordCount(t, Off16(t, b, first - b + (i * 2)))))
+                if (!SpendBudget(1, 1 + CoverageSet.RecordCount(t, Off(t, b, first - b + (i * w), w))))
                 {
                     return false;
                 }
@@ -902,82 +950,58 @@ internal static class LayoutClosure
 
     /// <summary>
     /// <c>get_coverage ()</c> of a leaf subtable (absolute offset, 0 for Null); -2 for a format that
-    /// is not visited (unknown or beyond-64k).
+    /// is not visited (unknown).
     /// </summary>
     internal static int SubtableCoverage(ReadOnlySpan<byte> t, bool gsub, int type, int sub)
     {
-        int format = R.U16(t, sub);
-        bool context = IsContext(gsub, type), chain = IsChain(gsub, type);
-        if (context)
+        int format = Format(t, gsub, type, sub, out int w, out int l);
+        if (format == 0 || type is < 1 or > 8 || type == (gsub ? 7 : 9))
         {
-            return format switch
-            {
-                1 or 2 => Off16(t, sub, 2),
-                3 => Off16(t, sub, 6),
-                _ => -2,
-            };
+            return -2;
         }
-        if (chain)
+        if (IsContext(gsub, type) && format == 3)
         {
-            switch (format)
-            {
-                case 1 or 2:
-                    return Off16(t, sub, 2);
-                case 3:
-                {
-                    int input = sub + 4 + (R.U16(t, sub + 2) * 2);
-                    return R.U16(t, input) == 0 ? 0 : Off16(t, sub, input + 2 - sub);
-                }
-                default:
-                    return -2;
-            }
+            return Off(t, sub, 6, w);
         }
-        if (gsub)
+        if (IsChain(gsub, type) && format == 3)
         {
-            return (type == 1 ? format is 1 or 2 : format == 1) && type is >= 1 and <= 8 ? Off16(t, sub, 2) : -2;
+            int input = sub + 4 + (R.U16(t, sub + 2) * 2);
+            return R.U16(t, input) == 0 ? 0 : Off16(t, sub, input + 2 - sub);
         }
-        return type switch
-        {
-            1 => format is 1 or 2 ? Off16(t, sub, 2) : -2,
-            2 => format is 1 or 2 ? Off16(t, sub, 2) : -2,
-            3 or 4 or 5 or 6 => format == 1 ? Off16(t, sub, 2) : -2,
-            _ => -2,
-        };
+        return Off(t, sub, 2, l);
     }
 
     private static void SubtableClosure(ClosureContext c, ReadOnlySpan<byte> t, int type, int sub)
     {
-        int format = R.U16(t, sub);
+        int format = Format(t, true, type, sub, out int w, out int l);
+        int countAt = sub + 2 + l; // the Types::ArrayOf after format and coverage
         switch (type)
         {
             case 1:
                 if (format == 1)
                 {
-                    SingleSubstClosure(c, t, Off16(t, sub, 2), R.U16(t, sub + 4), 0xFFFF);
+                    SingleSubstClosure(c, t, Off(t, sub, 2, l), Val(t, sub + 2 + l, w), (1u << (8 * w)) - 1);
                 }
                 else if (format == 2)
                 {
-                    ArrayClosure(c, t, sub, sub + 4, static (c, t, sub, i) => c.AddOutput(R.U16(t, sub + 6 + (i * 2))));
+                    ArrayClosure(c, t, sub, countAt, w, l, static (c, t, sub, i, w, l) => c.AddOutput(Val(t, sub + 2 + l + w + (i * w), w)));
                 }
                 break;
-            case 2 when format == 1:
-                // MultipleSubstFormat1 → Sequence::closure.
-                ArrayClosure(c, t, sub, sub + 4, static (c, t, sub, i) => GlyphArrayClosure(c, t, Off16(t, sub, 6 + (i * 2))));
-                break;
-            case 3 when format == 1:
-                ArrayClosure(c, t, sub, sub + 4, static (c, t, sub, i) => GlyphArrayClosure(c, t, Off16(t, sub, 6 + (i * 2))));
+            case 2 or 3 when format == 1:
+                // MultipleSubstFormat1_2 → Sequence::closure, AlternateSubstFormat1_2 → AlternateSet::closure.
+                ArrayClosure(c, t, sub, countAt, w, l, static (c, t, sub, i, w, l) => GlyphArrayClosure(c, t, Off(t, sub, 2 + l + w + (i * w), w), w));
                 break;
             case 4 when format == 1:
-                ArrayClosure(c, t, sub, sub + 4, static (c, t, sub, i) => LigatureSetClosure(c, t, Off16(t, sub, 6 + (i * 2))));
+                ArrayClosure(c, t, sub, countAt, w, l, static (c, t, sub, i, w, l) => LigatureSetClosure(c, t, Off(t, sub, 2 + l + w + (i * w), w), w));
                 break;
             case 5:
-                ContextClosure(c, t, sub, format);
+                ContextClosure(c, t, sub, format, w, l);
                 break;
             case 6:
-                ChainContextClosure(c, t, sub, format);
+                ChainContextClosure(c, t, sub, format, w, l);
                 break;
             case 8 when format == 1:
-                ReverseChainClosure(c, t, sub);
+                ReverseChainClosure(c, t, sub, w, l);
                 break;
             default:
                 break;
@@ -1011,17 +1035,17 @@ internal static class LayoutClosure
         }
     }
 
-    private delegate void ArrayItemClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int index);
+    private delegate void ArrayItemClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int index, int w, int l);
 
     /// <summary>
     /// The shared shape of Single format 2, Multiple, Alternate and Ligature closure: visit the array item of
     /// each active glyph, by glyph when the array is much larger than the active set, else by coverage.
     /// </summary>
-    private static void ArrayClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int countAt, ArrayItemClosure item)
+    private static void ArrayClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int countAt, int w, int l, ArrayItemClosure item)
     {
-        int cov = Off16(t, sub, 2);
+        int cov = Off(t, sub, 2, l);
         Set glyphSet = c.ParentActiveGlyphs;
-        uint len = R.U16(t, countAt);
+        uint len = Val(t, countAt, w);
         if (len > unchecked(glyphSet.Population * 4))
         {
             if (!c.SpendBudget(1, glyphSet.Population))
@@ -1035,7 +1059,7 @@ internal static class LayoutClosure
                 {
                     continue;
                 }
-                item(c, t, sub, i);
+                item(c, t, sub, i, w, l);
             }
             return;
         }
@@ -1049,13 +1073,13 @@ internal static class LayoutClosure
         {
             if (glyphSet.Has(glyphs[i]))
             {
-                item(c, t, sub, i);
+                item(c, t, sub, i, w, l);
             }
         }
     }
 
     /// <summary><c>Sequence::closure</c> / <c>AlternateSet::closure</c>.</summary>
-    private static void GlyphArrayClosure(ClosureContext c, ReadOnlySpan<byte> t, int arr)
+    private static void GlyphArrayClosure(ClosureContext c, ReadOnlySpan<byte> t, int arr, int w)
     {
         uint n = arr == 0 ? 0u : R.U16(t, arr);
         if (!c.SpendBudget(1, n))
@@ -1064,11 +1088,11 @@ internal static class LayoutClosure
         }
         for (int k = 0; k < n; k++)
         {
-            c.AddOutput(R.U16(t, arr + 2 + (k * 2)));
+            c.AddOutput(Val(t, arr + 2 + (k * w), w));
         }
     }
 
-    private static void LigatureSetClosure(ClosureContext c, ReadOnlySpan<byte> t, int set)
+    private static void LigatureSetClosure(ClosureContext c, ReadOnlySpan<byte> t, int set, int w)
     {
         uint n = set == 0 ? 0u : R.U16(t, set);
         if (!c.SpendBudget(1, n))
@@ -1077,27 +1101,27 @@ internal static class LayoutClosure
         }
         for (int k = 0; k < n; k++)
         {
-            int lig = Off16(t, set, 2 + (k * 2));
-            uint compCount = lig == 0 ? 0u : R.U16(t, lig + 2);
+            int lig = Off(t, set, 2 + (k * w), w);
+            uint compCount = lig == 0 ? 0u : R.U16(t, lig + w);
             if (!c.SpendBudget(1, compCount))
             {
                 return;
             }
-            if (!LigatureIntersects(t, lig, c.Glyphs))
+            if (!LigatureIntersects(t, lig, c.Glyphs, w))
             {
                 continue;
             }
-            c.AddOutput(lig == 0 ? 0u : R.U16(t, lig));
+            c.AddOutput(lig == 0 ? 0u : Val(t, lig, w));
         }
     }
 
     /// <summary><c>Ligature::intersects</c>: every component (after the first) is in the set.</summary>
-    private static bool LigatureIntersects(ReadOnlySpan<byte> t, int lig, Set glyphs)
+    private static bool LigatureIntersects(ReadOnlySpan<byte> t, int lig, Set glyphs, int w)
     {
-        int n = lig == 0 ? 0 : R.U16(t, lig + 2);
+        int n = lig == 0 ? 0 : R.U16(t, lig + w);
         for (int k = 1; k < n; k++)
         {
-            if (!glyphs.Has(R.U16(t, lig + 4 + ((k - 1) * 2))))
+            if (!glyphs.Has(Val(t, lig + w + 2 + ((k - 1) * w), w)))
             {
                 return false;
             }
@@ -1105,12 +1129,12 @@ internal static class LayoutClosure
         return true;
     }
 
-    private static void ReverseChainClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub)
+    private static void ReverseChainClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int w, int l)
     {
-        int backtrack = sub + 4;
-        int lookahead = backtrack + 2 + (R.U16(t, backtrack) * 2);
-        int substitute = lookahead + 2 + (R.U16(t, lookahead) * 2);
-        if (!c.SpendCoverages(t, sub, backtrack, backtrack + 2) || !c.SpendCoverages(t, sub, lookahead, lookahead + 2))
+        int backtrack = sub + 2 + l;
+        int lookahead = backtrack + 2 + (R.U16(t, backtrack) * w);
+        int substitute = lookahead + 2 + (R.U16(t, lookahead) * w);
+        if (!c.SpendCoverages(t, sub, backtrack, backtrack + 2, w) || !c.SpendCoverages(t, sub, lookahead, lookahead + 2, w))
         {
             return;
         }
@@ -1118,9 +1142,9 @@ internal static class LayoutClosure
         {
             return;
         }
-        int cov = Off16(t, sub, 2);
+        int cov = Off(t, sub, 2, l);
         Set glyphSet = c.ParentActiveGlyphs;
-        uint len = R.U16(t, substitute);
+        uint len = Val(t, substitute, w);
         if (len > unchecked(glyphSet.Population * 4))
         {
             if (!c.SpendBudget(1, glyphSet.Population))
@@ -1134,7 +1158,7 @@ internal static class LayoutClosure
                 {
                     continue;
                 }
-                c.AddOutput(R.U16(t, substitute + 2 + (i * 2)));
+                c.AddOutput(Val(t, substitute + w + (i * w), w));
             }
             return;
         }
@@ -1148,7 +1172,7 @@ internal static class LayoutClosure
         {
             if (glyphSet.Has(glyphs[i]))
             {
-                c.AddOutput(R.U16(t, substitute + 2 + (i * 2)));
+                c.AddOutput(Val(t, substitute + w + (i * w), w));
             }
         }
     }
@@ -1163,12 +1187,12 @@ internal static class LayoutClosure
         ContextFormat.CoverageBasedContext => CoverageSet.Intersects(t, value == 0 ? 0 : data + (int)value, glyphs),
     };
 
-    /// <summary><c>array_is_subset_of</c> over <paramref name="count"/> u16 values at <paramref name="values"/>.</summary>
-    private static bool ArrayIsSubsetOf(ReadOnlySpan<byte> t, Set glyphs, int count, int values, ContextFormat format, int data, Set? cache)
+    /// <summary><c>array_is_subset_of</c> over <paramref name="count"/> values of <paramref name="v"/> bytes at <paramref name="values"/>.</summary>
+    private static bool ArrayIsSubsetOf(ReadOnlySpan<byte> t, Set glyphs, int count, int values, int v, ContextFormat format, int data, Set? cache)
     {
         for (int i = 0; i < count; i++)
         {
-            if (!ValueIntersects(t, format, data, cache, glyphs, R.U16(t, values + (i * 2))))
+            if (!ValueIntersects(t, format, data, cache, glyphs, Val(t, values + (i * v), v)))
             {
                 return false;
             }
@@ -1179,9 +1203,9 @@ internal static class LayoutClosure
     /// <summary><c>chain_context_intersects</c> (and <c>context_intersects</c> with empty backtrack and lookahead).</summary>
     private static bool ChainIntersects(ReadOnlySpan<byte> t, Set glyphs, int btCount, int bt, int inputCount, int input, int laCount, int la, in ContextData d)
     {
-        bool btOk = ArrayIsSubsetOf(t, glyphs, btCount, bt, d.Format, d.Backtrack, d.BacktrackCache);
-        bool inOk = ArrayIsSubsetOf(t, glyphs, inputCount > 0 ? inputCount - 1 : 0, input, d.Format, d.Input, d.InputCache);
-        bool laOk = ArrayIsSubsetOf(t, glyphs, laCount, la, d.Format, d.Lookahead, d.LookaheadCache);
+        bool btOk = ArrayIsSubsetOf(t, glyphs, btCount, bt, d.V, d.Format, d.Backtrack, d.BacktrackCache);
+        bool inOk = ArrayIsSubsetOf(t, glyphs, inputCount > 0 ? inputCount - 1 : 0, input, d.V, d.Format, d.Input, d.InputCache);
+        bool laOk = ArrayIsSubsetOf(t, glyphs, laCount, la, d.V, d.Format, d.Lookahead, d.LookaheadCache);
         return btOk && inOk && laOk;
     }
 
@@ -1211,7 +1235,7 @@ internal static class LayoutClosure
     }
 
     /// <summary><c>context_closure_recurse_lookups</c>.</summary>
-    private static void ContextClosureRecurseLookups(ClosureContext c, ReadOnlySpan<byte> t, int inputCount, int input, int lookupCount, int records,
+    private static void ContextClosureRecurseLookups(ClosureContext c, ReadOnlySpan<byte> t, int inputCount, int input, int v, int lookupCount, int records,
         uint value, ContextFormat format, int data, Dictionary<uint, Set>? classCache)
     {
         var coveredSeqIndices = new Set();
@@ -1245,7 +1269,7 @@ internal static class LayoutClosure
                 }
                 else
                 {
-                    IntersectedGlyphs(t, format, data, c.Glyphs, R.U16(t, input + (int)((seqIndex - 1) * 2)), posGlyphs, classCache);
+                    IntersectedGlyphs(t, format, data, c.Glyphs, Val(t, input + (int)((seqIndex - 1) * v), v), posGlyphs, classCache);
                 }
             }
             coveredSeqIndices.Add(seqIndex);
@@ -1287,7 +1311,7 @@ internal static class LayoutClosure
         }
         if (ChainIntersects(t, c.Glyphs, btCount, bt, inputCount, input, laCount, la, d))
         {
-            ContextClosureRecurseLookups(c, t, inputCount, input, lookupCount, records, value, d.Format, d.Input, classCache);
+            ContextClosureRecurseLookups(c, t, inputCount, input, d.V, lookupCount, records, value, d.Format, d.Input, classCache);
         }
     }
 
@@ -1296,7 +1320,8 @@ internal static class LayoutClosure
     {
         public readonly int BtCount, Bt, InputCount, Input, LaCount, La, LookupCount, Records;
 
-        public RuleParts(ReadOnlySpan<byte> t, int rule, bool chain)
+        /// <param name="v">The size of the rule's values (Types::HBUINT, or 16-bit classes).</param>
+        public RuleParts(ReadOnlySpan<byte> t, int rule, bool chain, int v)
         {
             if (rule == 0)
             {
@@ -1309,24 +1334,25 @@ internal static class LayoutClosure
                 InputCount = R.U16(t, rule);
                 LookupCount = R.U16(t, rule + 2);
                 Input = rule + 4;
-                Records = Input + (Math.Max(InputCount - 1, 0) * 2);
+                Records = Input + (Math.Max(InputCount - 1, 0) * v);
                 return;
             }
             BtCount = R.U16(t, rule);
             Bt = rule + 2;
-            int i = Bt + (BtCount * 2);
+            int i = Bt + (BtCount * v);
             InputCount = R.U16(t, i);
             Input = i + 2;
-            int l = Input + (Math.Max(InputCount - 1, 0) * 2);
+            int l = Input + (Math.Max(InputCount - 1, 0) * v);
             LaCount = R.U16(t, l);
             La = l + 2;
-            int r = La + (LaCount * 2);
+            int r = La + (LaCount * v);
             LookupCount = R.U16(t, r);
             Records = r + 2;
         }
     }
 
-    private static void RuleSetClosure(ClosureContext c, ReadOnlySpan<byte> t, int ruleSet, bool chain, uint value, in ContextData d, Dictionary<uint, Set>? classCache)
+    /// <summary>A (chain) rule set with <paramref name="o"/>-byte rule offsets (RuleSetOf / ChainRuleSetOf).</summary>
+    private static void RuleSetClosure(ClosureContext c, ReadOnlySpan<byte> t, int ruleSet, int o, bool chain, uint value, in ContextData d, Dictionary<uint, Set>? classCache)
     {
         if (c.LookupLimitExceeded)
         {
@@ -1343,27 +1369,33 @@ internal static class LayoutClosure
             {
                 return;
             }
-            var r = new RuleParts(t, Off16(t, ruleSet, 2 + (i * 2)), chain);
+            var r = new RuleParts(t, Off(t, ruleSet, 2 + (i * o), o), chain, d.V);
             ChainClosureLookup(c, t, r.BtCount, r.Bt, r.InputCount, r.Input, r.LaCount, r.La, r.LookupCount, r.Records, value, d, classCache);
         }
     }
 
-    private static void ContextClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int format)
+    // Rule set offsets and rule values: RuleSet<Types> (context format 1/4) has 16-bit rule offsets and
+    // Types::HBUINT glyphs, ClassRuleSet<Types> (2/5) Types::Offset rule offsets and 16-bit classes,
+    // ChainRuleSet<Types> (chain 1/4) Types::Offset and Types::HBUINT, ChainClassRuleSet<Types> (chain 2/5)
+    // Types::Offset and 16-bit classes. Format 3/6 coverage offsets are Types::Offset.
+
+    private static void ContextClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int format, int w, int l)
     {
         switch (format)
         {
             case 1:
-                Format1Closure(c, t, sub, chain: false);
+                Format1Closure(c, t, sub, chain: false, w, l);
                 break;
             case 2:
             {
-                int cov = Off16(t, sub, 2);
+                int cov = Off(t, sub, 2, l);
                 if (!CoverageSet.Intersects(t, cov, c.Glyphs))
                 {
                     return;
                 }
-                int classDef = Off16(t, sub, 4);
-                uint n = R.U16(t, sub + 6);
+                int classDef = Off(t, sub, 2 + l, l);
+                int countAt = sub + 2 + (2 * l);
+                uint n = Val(t, countAt, w);
                 if (!c.SpendBudget(1, n) || !c.SpendBudget(2, 1 + ClassDefSet.RecordCount(t, classDef)))
                 {
                     return;
@@ -1373,26 +1405,26 @@ internal static class LayoutClosure
                 var cache = new Set();
                 ClassDefSet.IntersectedClasses(t, classDef, c.Glyphs, cache);
                 var d = new ContextData(ContextFormat.ClassBasedContext, 0, classDef, 0, null, cache, null);
-                ClassRuleSetsClosure(c, t, sub, sub + 6, classDef, chain: false, d);
+                ClassRuleSetsClosure(c, t, sub, countAt, w, w, classDef, chain: false, d);
                 c.PopCurDoneGlyphs();
                 break;
             }
             case 3:
             {
-                int cov = Off16(t, sub, 6);
+                int cov = Off(t, sub, 6, w);
                 if (!CoverageSet.Intersects(t, cov, c.Glyphs))
                 {
                     return;
                 }
-                if (!c.SpendCoverages(t, sub, sub + 2, sub + 6))
+                if (!c.SpendCoverages(t, sub, sub + 2, sub + 6, w))
                 {
                     return;
                 }
                 Set cur = c.PushCurActiveGlyphs();
                 CoverageSet.IntersectSet(t, cov, c.PreviousParentActiveGlyphs, cur);
                 int glyphCount = R.U16(t, sub + 2);
-                var d = new ContextData(ContextFormat.CoverageBasedContext, sub, sub, sub, null, null, null);
-                ChainClosureLookup(c, t, 0, 0, glyphCount, sub + 8, 0, 0, R.U16(t, sub + 4), sub + 6 + (glyphCount * 2), 0, d, null);
+                var d = new ContextData(ContextFormat.CoverageBasedContext, sub, sub, sub, null, null, null, w);
+                ChainClosureLookup(c, t, 0, 0, glyphCount, sub + 6 + w, 0, 0, R.U16(t, sub + 4), sub + 6 + (glyphCount * w), 0, d, null);
                 c.PopCurDoneGlyphs();
                 break;
             }
@@ -1402,17 +1434,18 @@ internal static class LayoutClosure
     }
 
     /// <summary>(Chain)ContextFormat1 closure: rule sets of the active coverage glyphs, by glyph value.</summary>
-    private static void Format1Closure(ClosureContext c, ReadOnlySpan<byte> t, int sub, bool chain)
+    private static void Format1Closure(ClosureContext c, ReadOnlySpan<byte> t, int sub, bool chain, int w, int l)
     {
-        uint n = R.U16(t, sub + 4);
+        uint n = Val(t, sub + 2 + l, w);
         if (!c.SpendBudget(1, n))
         {
             return;
         }
-        int cov = Off16(t, sub, 2);
+        int cov = Off(t, sub, 2, l);
+        int o = chain ? w : 2;
         Set cur = c.PushCurActiveGlyphs();
         CoverageSet.IntersectSet(t, cov, c.PreviousParentActiveGlyphs, cur);
-        var d = new ContextData(ContextFormat.SimpleContext, 0, 0, 0, null, null, null);
+        var d = new ContextData(ContextFormat.SimpleContext, 0, 0, 0, null, null, null, w);
         if (n > unchecked(c.PreviousParentActiveGlyphs.Population * 4))
         {
             uint g = Set.Invalid;
@@ -1423,7 +1456,7 @@ internal static class LayoutClosure
                 {
                     continue;
                 }
-                RuleSetClosure(c, t, Off16(t, sub, 6 + (i * 2)), chain, g, d, null);
+                RuleSetClosure(c, t, Off(t, sub, 2 + l + w + (i * w), w), o, chain, g, d, null);
             }
             c.PopCurDoneGlyphs();
             return;
@@ -1434,45 +1467,49 @@ internal static class LayoutClosure
         {
             if (c.PreviousParentActiveGlyphs.Has(glyphs[i]))
             {
-                RuleSetClosure(c, t, Off16(t, sub, 6 + (i * 2)), chain, glyphs[i], d, null);
+                RuleSetClosure(c, t, Off(t, sub, 2 + l + w + (i * w), w), o, chain, glyphs[i], d, null);
             }
         }
         c.PopCurDoneGlyphs();
     }
 
-    /// <summary>(Chain)ContextFormat2 closure: the class rule sets of the active input classes.</summary>
-    private static void ClassRuleSetsClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int countAt, int inputClassDef, bool chain, in ContextData d)
+    /// <summary>
+    /// (Chain)ContextFormat2 closure: the class rule sets of the active input classes; the rule set array's count
+    /// has <paramref name="countSize"/> bytes, its offsets <paramref name="w"/>.
+    /// </summary>
+    private static void ClassRuleSetsClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int countAt, int countSize, int w, int inputClassDef, bool chain, in ContextData d)
     {
         var classCache = new Dictionary<uint, Set>();
         var activeClasses = new Set();
         ClassDefSet.IntersectedClasses(t, inputClassDef, c.ParentActiveGlyphs, activeClasses);
-        int n = R.U16(t, countAt);
+        uint n = Val(t, countAt, countSize);
         for (int i = 0; i < n; i++)
         {
             if (!activeClasses.Has((uint)i))
             {
                 continue;
             }
-            RuleSetClosure(c, t, OffAt(t, sub, countAt + 2 + (i * 2)), chain, (uint)i, d, classCache);
+            RuleSetClosure(c, t, Off(t, sub, countAt - sub + countSize + (i * w), w), w, chain, (uint)i, d, classCache);
         }
     }
 
-    private static void ChainContextClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int format)
+    private static void ChainContextClosure(ClosureContext c, ReadOnlySpan<byte> t, int sub, int format, int w, int l)
     {
         switch (format)
         {
             case 1:
-                Format1Closure(c, t, sub, chain: true);
+                Format1Closure(c, t, sub, chain: true, w, l);
                 break;
             case 2:
             {
-                int cov = Off16(t, sub, 2);
+                int cov = Off(t, sub, 2, l);
                 if (!CoverageSet.Intersects(t, cov, c.Glyphs))
                 {
                     return;
                 }
-                int btCd = Off16(t, sub, 4), inCd = Off16(t, sub, 6), laCd = Off16(t, sub, 8);
-                if (!c.SpendBudget(1, R.U16(t, sub + 10)) ||
+                int btCd = Off(t, sub, 2 + l, l), inCd = Off(t, sub, 2 + (2 * l), l), laCd = Off(t, sub, 2 + (3 * l), l);
+                int countAt = sub + 2 + (4 * l);
+                if (!c.SpendBudget(1, R.U16(t, countAt)) ||
                     !c.SpendBudget(1, 1 + ClassDefSet.RecordCount(t, btCd)) ||
                     !c.SpendBudget(2, 1 + ClassDefSet.RecordCount(t, inCd)) ||
                     !c.SpendBudget(1, 1 + ClassDefSet.RecordCount(t, laCd)))
@@ -1488,7 +1525,7 @@ internal static class LayoutClosure
                 ClassDefSet.IntersectedClasses(t, inCd, c.Glyphs, inCache);
                 ClassDefSet.IntersectedClasses(t, laCd, c.Glyphs, laCache);
                 var d = new ContextData(ContextFormat.ClassBasedContext, btCd, inCd, laCd, btCache, inCache, laCache);
-                ClassRuleSetsClosure(c, t, sub, sub + 10, inCd, chain: true, d);
+                ClassRuleSetsClosure(c, t, sub, countAt, 2, w, inCd, chain: true, d);
                 c.PopCurDoneGlyphs();
                 break;
             }
@@ -1565,20 +1602,20 @@ internal static class LayoutClosure
         {
             return false;
         }
-        int format = R.U16(t, sub);
+        int format = Format(t, gsub, type, sub, out int w, out int l);
         if (IsContext(gsub, type))
         {
-            return ContextIntersects(t, sub, format, glyphs);
+            return ContextIntersects(t, sub, format, w, l, glyphs);
         }
         if (IsChain(gsub, type))
         {
-            return ChainContextIntersects(t, sub, format, glyphs);
+            return ChainContextIntersects(t, sub, format, w, l, glyphs);
         }
         if (SubtableCoverage(t, gsub, type, sub) < -1)
         {
             return false;
         }
-        int cov = Off16(t, sub, 2);
+        int cov = Off(t, sub, 2, l);
         if (gsub)
         {
             switch (type)
@@ -1589,18 +1626,18 @@ internal static class LayoutClosure
                 {
                     var cg = new List<uint>();
                     CoverageSet.Iterate(t, cov, cg);
-                    int n = R.U16(t, sub + 4);
+                    uint n = Val(t, sub + 2 + l, w);
                     for (int i = 0; i < cg.Count && i < n; i++)
                     {
                         if (!glyphs.Has(cg[i]))
                         {
                             continue;
                         }
-                        int set = Off16(t, sub, 6 + (i * 2));
+                        int set = Off(t, sub, 2 + l + w + (i * w), w);
                         int m = set == 0 ? 0 : R.U16(t, set);
                         for (int k = 0; k < m; k++)
                         {
-                            if (LigatureIntersects(t, Off16(t, set, 2 + (k * 2)), glyphs))
+                            if (LigatureIntersects(t, Off(t, set, 2 + (k * w), w), glyphs, w))
                             {
                                 return true;
                             }
@@ -1614,18 +1651,18 @@ internal static class LayoutClosure
                     {
                         return false;
                     }
-                    int backtrack = sub + 4;
-                    int lookahead = backtrack + 2 + (R.U16(t, backtrack) * 2);
+                    int backtrack = sub + 2 + l;
+                    int lookahead = backtrack + 2 + (R.U16(t, backtrack) * w);
                     for (int i = 0, n = R.U16(t, backtrack); i < n; i++)
                     {
-                        if (!CoverageSet.Intersects(t, Off16(t, sub, backtrack + 2 + (i * 2) - sub), glyphs))
+                        if (!CoverageSet.Intersects(t, Off(t, sub, backtrack + 2 + (i * w) - sub, w), glyphs))
                         {
                             return false;
                         }
                     }
                     for (int i = 0, n = R.U16(t, lookahead); i < n; i++)
                     {
-                        if (!CoverageSet.Intersects(t, Off16(t, sub, lookahead + 2 + (i * 2) - sub), glyphs))
+                        if (!CoverageSet.Intersects(t, Off(t, sub, lookahead + 2 + (i * w) - sub, w), glyphs))
                         {
                             return false;
                         }
@@ -1641,11 +1678,12 @@ internal static class LayoutClosure
             case 1 or 3:
                 return CoverageSet.Intersects(t, cov, glyphs);
             case 2 when format == 1:
-                return PairPosFormat1Intersects(t, sub, cov, glyphs);
+                return PairPosFormat1Intersects(t, sub, cov, w, l, glyphs);
             case 2:
-                return CoverageSet.Intersects(t, cov, glyphs) && ClassDefSet.Intersects(t, Off16(t, sub, 10), glyphs);
+                // PairPosFormat2_4: format, coverage, two value formats, classDef1, classDef2.
+                return CoverageSet.Intersects(t, cov, glyphs) && ClassDefSet.Intersects(t, Off(t, sub, 6 + (2 * l), l), glyphs);
             case 4 or 5 or 6:
-                return CoverageSet.Intersects(t, cov, glyphs) && CoverageSet.Intersects(t, Off16(t, sub, 4), glyphs);
+                return CoverageSet.Intersects(t, cov, glyphs) && CoverageSet.Intersects(t, Off(t, sub, 2 + l, l), glyphs);
             default:
                 return false;
         }
@@ -1653,10 +1691,12 @@ internal static class LayoutClosure
 
     private static int ValueRecordSize(uint format) => System.Numerics.BitOperations.PopCount(format & 0xFF) * 2;
 
-    private static bool PairPosFormat1Intersects(ReadOnlySpan<byte> t, int sub, int cov, Set glyphs)
+    private static bool PairPosFormat1Intersects(ReadOnlySpan<byte> t, int sub, int cov, int w, int l, Set glyphs)
     {
-        uint n = R.U16(t, sub + 8);
-        int recordSize = 2 + ValueRecordSize(R.U16(t, sub + 4)) + ValueRecordSize(R.U16(t, sub + 6));
+        int formats = sub + 2 + l;
+        int array = formats + 4;
+        uint n = Val(t, array, w);
+        int recordSize = w + ValueRecordSize(R.U16(t, formats)) + ValueRecordSize(R.U16(t, formats + 2));
         if (n > unchecked(glyphs.Population * CoverageSet.BitStorage(n)))
         {
             int next = 0;
@@ -1668,7 +1708,7 @@ internal static class LayoutClosure
                     continue;
                 }
                 next = i + 1;
-                if ((uint)i < n && PairSetIntersects(t, Off16(t, sub, 10 + (i * 2)), recordSize, glyphs))
+                if ((uint)i < n && PairSetIntersects(t, Off(t, sub, array - sub + w + (i * w), w), recordSize, w, glyphs))
                 {
                     return true;
                 }
@@ -1679,7 +1719,7 @@ internal static class LayoutClosure
         CoverageSet.Iterate(t, cov, cg);
         for (int i = 0; i < cg.Count && i < n; i++)
         {
-            if (glyphs.Has(cg[i]) && PairSetIntersects(t, Off16(t, sub, 10 + (i * 2)), recordSize, glyphs))
+            if (glyphs.Has(cg[i]) && PairSetIntersects(t, Off(t, sub, array - sub + w + (i * w), w), recordSize, w, glyphs))
             {
                 return true;
             }
@@ -1687,12 +1727,12 @@ internal static class LayoutClosure
         return false;
     }
 
-    private static bool PairSetIntersects(ReadOnlySpan<byte> t, int set, int recordSize, Set glyphs)
+    private static bool PairSetIntersects(ReadOnlySpan<byte> t, int set, int recordSize, int w, Set glyphs)
     {
-        int n = set == 0 ? 0 : R.U16(t, set);
+        uint n = set == 0 ? 0 : Val(t, set, w);
         for (int i = 0; i < n; i++)
         {
-            if (glyphs.Has(R.U16(t, set + 2 + (i * recordSize))))
+            if (glyphs.Has(Val(t, set + w + (i * recordSize), w)))
             {
                 return true;
             }
@@ -1700,12 +1740,12 @@ internal static class LayoutClosure
         return false;
     }
 
-    private static bool RuleSetIntersects(ReadOnlySpan<byte> t, int ruleSet, bool chain, Set glyphs, in ContextData d)
+    private static bool RuleSetIntersects(ReadOnlySpan<byte> t, int ruleSet, int o, bool chain, Set glyphs, in ContextData d)
     {
         int n = ruleSet == 0 ? 0 : R.U16(t, ruleSet);
         for (int i = 0; i < n; i++)
         {
-            var r = new RuleParts(t, Off16(t, ruleSet, 2 + (i * 2)), chain);
+            var r = new RuleParts(t, Off(t, ruleSet, 2 + (i * o), o), chain, d.V);
             if (ChainIntersects(t, glyphs, r.BtCount, r.Bt, r.InputCount, r.Input, r.LaCount, r.La, d))
             {
                 return true;
@@ -1714,15 +1754,15 @@ internal static class LayoutClosure
         return false;
     }
 
-    private static bool Format1Intersects(ReadOnlySpan<byte> t, int sub, bool chain, Set glyphs)
+    private static bool Format1Intersects(ReadOnlySpan<byte> t, int sub, bool chain, int w, int l, Set glyphs)
     {
-        var d = new ContextData(ContextFormat.SimpleContext, 0, 0, 0, null, null, null);
+        var d = new ContextData(ContextFormat.SimpleContext, 0, 0, 0, null, null, null, w);
         var cg = new List<uint>();
-        CoverageSet.Iterate(t, Off16(t, sub, 2), cg);
-        int n = R.U16(t, sub + 4);
+        CoverageSet.Iterate(t, Off(t, sub, 2, l), cg);
+        uint n = Val(t, sub + 2 + l, w);
         for (int i = 0; i < cg.Count && i < n; i++)
         {
-            if (glyphs.Has(cg[i]) && RuleSetIntersects(t, Off16(t, sub, 6 + (i * 2)), chain, glyphs, d))
+            if (glyphs.Has(cg[i]) && RuleSetIntersects(t, Off(t, sub, 2 + l + w + (i * w), w), chain ? w : 2, chain, glyphs, d))
             {
                 return true;
             }
@@ -1730,17 +1770,17 @@ internal static class LayoutClosure
         return false;
     }
 
-    private static bool Format2Intersects(ReadOnlySpan<byte> t, int sub, int countAt, int inputClassDef, bool chain, Set glyphs, in ContextData d)
+    private static bool Format2Intersects(ReadOnlySpan<byte> t, int sub, int countAt, int countSize, int w, int l, int inputClassDef, bool chain, Set glyphs, in ContextData d)
     {
-        int cov = Off16(t, sub, 2);
+        int cov = Off(t, sub, 2, l);
         var retained = new Set();
         CoverageSet.IntersectSet(t, cov, glyphs, retained);
         var coverageGlyphClasses = new Set();
         ClassDefSet.IntersectedClasses(t, inputClassDef, retained, coverageGlyphClasses);
-        int n = R.U16(t, countAt);
+        uint n = Val(t, countAt, countSize);
         for (int i = 0; i < n; i++)
         {
-            if (coverageGlyphClasses.Has((uint)i) && RuleSetIntersects(t, OffAt(t, sub, countAt + 2 + (i * 2)), chain, glyphs, d))
+            if (coverageGlyphClasses.Has((uint)i) && RuleSetIntersects(t, Off(t, sub, countAt - sub + countSize + (i * w), w), w, chain, glyphs, d))
             {
                 return true;
             }
@@ -1748,51 +1788,51 @@ internal static class LayoutClosure
         return false;
     }
 
-    private static bool ContextIntersects(ReadOnlySpan<byte> t, int sub, int format, Set glyphs)
+    private static bool ContextIntersects(ReadOnlySpan<byte> t, int sub, int format, int w, int l, Set glyphs)
     {
         switch (format)
         {
             case 1:
-                return Format1Intersects(t, sub, chain: false, glyphs);
+                return Format1Intersects(t, sub, chain: false, w, l, glyphs);
             case 2:
             {
-                if (!CoverageSet.Intersects(t, Off16(t, sub, 2), glyphs))
+                if (!CoverageSet.Intersects(t, Off(t, sub, 2, l), glyphs))
                 {
                     return false;
                 }
-                int cd = Off16(t, sub, 4);
+                int cd = Off(t, sub, 2 + l, l);
                 var cache = new Set();
                 ClassDefSet.IntersectedClasses(t, cd, glyphs, cache);
-                return Format2Intersects(t, sub, sub + 6, cd, chain: false, glyphs, new ContextData(ContextFormat.ClassBasedContext, 0, cd, 0, null, cache, null));
+                return Format2Intersects(t, sub, sub + 2 + (2 * l), w, w, l, cd, chain: false, glyphs, new ContextData(ContextFormat.ClassBasedContext, 0, cd, 0, null, cache, null));
             }
             case 3:
             {
-                if (!CoverageSet.Intersects(t, Off16(t, sub, 6), glyphs))
+                if (!CoverageSet.Intersects(t, Off(t, sub, 6, w), glyphs))
                 {
                     return false;
                 }
-                var d = new ContextData(ContextFormat.CoverageBasedContext, sub, sub, sub, null, null, null);
-                return ChainIntersects(t, glyphs, 0, 0, R.U16(t, sub + 2), sub + 8, 0, 0, d);
+                var d = new ContextData(ContextFormat.CoverageBasedContext, sub, sub, sub, null, null, null, w);
+                return ChainIntersects(t, glyphs, 0, 0, R.U16(t, sub + 2), sub + 6 + w, 0, 0, d);
             }
             default:
                 return false;
         }
     }
 
-    private static bool ChainContextIntersects(ReadOnlySpan<byte> t, int sub, int format, Set glyphs)
+    private static bool ChainContextIntersects(ReadOnlySpan<byte> t, int sub, int format, int w, int l, Set glyphs)
     {
         switch (format)
         {
             case 1:
-                return Format1Intersects(t, sub, chain: true, glyphs);
+                return Format1Intersects(t, sub, chain: true, w, l, glyphs);
             case 2:
             {
-                if (!CoverageSet.Intersects(t, Off16(t, sub, 2), glyphs))
+                if (!CoverageSet.Intersects(t, Off(t, sub, 2, l), glyphs))
                 {
                     return false;
                 }
-                ContextData d = ChainClassData(t, sub, glyphs);
-                return Format2Intersects(t, sub, sub + 10, d.Input, chain: true, glyphs, d);
+                ContextData d = ChainClassData(t, sub, l, glyphs);
+                return Format2Intersects(t, sub, sub + 2 + (4 * l), 2, w, l, d.Input, chain: true, glyphs, d);
             }
             case 3:
             {
@@ -1809,9 +1849,9 @@ internal static class LayoutClosure
         }
     }
 
-    private static ContextData ChainClassData(ReadOnlySpan<byte> t, int sub, Set glyphs)
+    private static ContextData ChainClassData(ReadOnlySpan<byte> t, int sub, int l, Set glyphs)
     {
-        int btCd = Off16(t, sub, 4), inCd = Off16(t, sub, 6), laCd = Off16(t, sub, 8);
+        int btCd = Off(t, sub, 2 + l, l), inCd = Off(t, sub, 2 + (2 * l), l), laCd = Off(t, sub, 2 + (3 * l), l);
         var btCache = new Set();
         var inCache = new Set();
         var laCache = new Set();
@@ -1919,7 +1959,7 @@ internal static class LayoutClosure
         }
     }
 
-    private static void RuleSetClosureLookups(ClosureLookupsContext c, ReadOnlySpan<byte> t, int ruleSet, bool chain, in ContextData d)
+    private static void RuleSetClosureLookups(ClosureLookupsContext c, ReadOnlySpan<byte> t, int ruleSet, int o, bool chain, in ContextData d)
     {
         if (c.LookupLimitExceeded)
         {
@@ -1932,7 +1972,7 @@ internal static class LayoutClosure
             {
                 return;
             }
-            var r = new RuleParts(t, Off16(t, ruleSet, 2 + (i * 2)), chain);
+            var r = new RuleParts(t, Off(t, ruleSet, 2 + (i * o), o), chain, d.V);
             if (!ChainIntersects(t, c.Glyphs, r.BtCount, r.Bt, r.InputCount, r.Input, r.LaCount, r.La, d))
             {
                 continue;
@@ -1943,57 +1983,62 @@ internal static class LayoutClosure
 
     private static void ContextClosureLookups(ClosureLookupsContext c, ReadOnlySpan<byte> t, int sub, bool chain)
     {
-        switch (R.U16(t, sub))
+        bool gsub = c.Table.IsGsub;
+        int type = chain ? (gsub ? 6 : 8) : (gsub ? 5 : 7);
+        int format = Format(t, gsub, type, sub, out int w, out int l);
+        switch (format)
         {
             case 1:
             {
-                var d = new ContextData(ContextFormat.SimpleContext, 0, 0, 0, null, null, null);
+                var d = new ContextData(ContextFormat.SimpleContext, 0, 0, 0, null, null, null, w);
                 var cg = new List<uint>();
-                CoverageSet.Iterate(t, Off16(t, sub, 2), cg);
-                int n = R.U16(t, sub + 4);
+                CoverageSet.Iterate(t, Off(t, sub, 2, l), cg);
+                uint n = Val(t, sub + 2 + l, w);
                 for (int i = 0; i < cg.Count && i < n; i++)
                 {
                     if (c.Glyphs.Has(cg[i]))
                     {
-                        RuleSetClosureLookups(c, t, Off16(t, sub, 6 + (i * 2)), chain, d);
+                        RuleSetClosureLookups(c, t, Off(t, sub, 2 + l + w + (i * w), w), chain ? w : 2, chain, d);
                     }
                 }
                 break;
             }
             case 2:
             {
-                if (!CoverageSet.Intersects(t, Off16(t, sub, 2), c.Glyphs))
+                if (!CoverageSet.Intersects(t, Off(t, sub, 2, l), c.Glyphs))
                 {
                     return;
                 }
                 ContextData d;
-                int countAt;
+                int countAt, countSize;
                 if (chain)
                 {
-                    d = ChainClassData(t, sub, c.Glyphs);
-                    countAt = sub + 10;
+                    d = ChainClassData(t, sub, l, c.Glyphs);
+                    countAt = sub + 2 + (4 * l);
+                    countSize = 2;
                 }
                 else
                 {
-                    int cd = Off16(t, sub, 4);
+                    int cd = Off(t, sub, 2 + l, l);
                     var cache = new Set();
                     ClassDefSet.IntersectedClasses(t, cd, c.Glyphs, cache);
                     d = new ContextData(ContextFormat.ClassBasedContext, 0, cd, 0, null, cache, null);
-                    countAt = sub + 6;
+                    countAt = sub + 2 + (2 * l);
+                    countSize = w;
                 }
-                int n = R.U16(t, countAt);
+                uint n = Val(t, countAt, countSize);
                 for (int i = 0; i < n; i++)
                 {
                     if (d.InputCache!.Has((uint)i))
                     {
-                        RuleSetClosureLookups(c, t, OffAt(t, sub, countAt + 2 + (i * 2)), chain, d);
+                        RuleSetClosureLookups(c, t, Off(t, sub, countAt - sub + countSize + (i * w), w), w, chain, d);
                     }
                 }
                 break;
             }
             case 3:
             {
-                if (chain ? !ChainContextIntersects(t, sub, 3, c.Glyphs) : !ContextIntersects(t, sub, 3, c.Glyphs))
+                if (chain ? !ChainContextIntersects(t, sub, 3, w, l, c.Glyphs) : !ContextIntersects(t, sub, 3, w, l, c.Glyphs))
                 {
                     return;
                 }
@@ -2004,7 +2049,7 @@ internal static class LayoutClosure
                 }
                 else
                 {
-                    RecurseRecords(c, t, R.U16(t, sub + 4), sub + 6 + (R.U16(t, sub + 2) * 2));
+                    RecurseRecords(c, t, R.U16(t, sub + 4), sub + 6 + (R.U16(t, sub + 2) * w));
                 }
                 break;
             }
@@ -2075,7 +2120,8 @@ internal static class LayoutClosure
         }
     }
 
-    private static void AddArray(Set? s, ReadOnlySpan<byte> t, int values, int count, int stride = 2)
+    /// <summary>Adds <paramref name="count"/> <paramref name="w"/>-byte values, <paramref name="stride"/> bytes apart.</summary>
+    private static void AddArray(Set? s, ReadOnlySpan<byte> t, int values, int count, int stride = 2, int w = 2)
     {
         if (s is null)
         {
@@ -2083,28 +2129,29 @@ internal static class LayoutClosure
         }
         for (int i = 0; i < count; i++)
         {
-            s.Add(R.U16(t, values + (i * stride)));
+            s.Add(Val(t, values + (i * stride), w));
         }
     }
 
     private static void SubtableCollectGlyphs(CollectGlyphsContext c, ReadOnlySpan<byte> t, int type, int sub)
     {
         bool gsub = c.Table.IsGsub;
-        int format = R.U16(t, sub);
+        int format = Format(t, gsub, type, sub, out int w, out int l);
         if (IsContext(gsub, type) || IsChain(gsub, type))
         {
-            ContextCollectGlyphs(c, t, sub, format, IsChain(gsub, type));
+            ContextCollectGlyphs(c, t, sub, format, w, l, IsChain(gsub, type));
             return;
         }
         if (SubtableCoverage(t, gsub, type, sub) < -1)
         {
             return;
         }
-        int cov = Off16(t, sub, 2);
+        int cov = Off(t, sub, 2, l);
         if (!CoverageSet.Collect(t, cov, c.Input))
         {
             return;
         }
+        int array = sub + 2 + l; // the Types::ArrayOf (or value) after format and coverage
         if (gsub)
         {
             var cg = new List<uint>();
@@ -2112,73 +2159,74 @@ internal static class LayoutClosure
             {
                 case 1 when format == 1:
                 {
-                    uint d = R.U16(t, sub + 4);
+                    uint d = Val(t, array, w);
+                    uint mask = (1u << (8 * w)) - 1;
                     CoverageSet.Iterate(t, cov, cg);
                     foreach (uint g in cg)
                     {
-                        c.Output?.Add((g + d) & 0xFFFF);
+                        c.Output?.Add((g + d) & mask);
                     }
                     break;
                 }
                 case 1:
                 {
                     CoverageSet.Iterate(t, cov, cg);
-                    int n = R.U16(t, sub + 4);
+                    uint n = Val(t, array, w);
                     for (int i = 0; i < cg.Count && i < n; i++)
                     {
-                        c.Output?.Add(R.U16(t, sub + 6 + (i * 2)));
+                        c.Output?.Add(Val(t, array + w + (i * w), w));
                     }
                     break;
                 }
                 case 2 or 3:
                 {
                     CoverageSet.Iterate(t, cov, cg);
-                    int n = R.U16(t, sub + 4);
+                    uint n = Val(t, array, w);
                     for (int i = 0; i < cg.Count && i < n; i++)
                     {
-                        int arr = Off16(t, sub, 6 + (i * 2));
-                        AddArray(c.Output, t, arr + 2, arr == 0 ? 0 : R.U16(t, arr));
+                        int arr = Off(t, sub, array - sub + w + (i * w), w);
+                        AddArray(c.Output, t, arr + 2, arr == 0 ? 0 : R.U16(t, arr), w, w);
                     }
                     break;
                 }
                 case 4:
                 {
                     CoverageSet.Iterate(t, cov, cg);
-                    int n = R.U16(t, sub + 4);
+                    uint n = Val(t, array, w);
                     for (int i = 0; i < cg.Count && i < n; i++)
                     {
-                        int set = Off16(t, sub, 6 + (i * 2));
+                        int set = Off(t, sub, array - sub + w + (i * w), w);
                         int m = set == 0 ? 0 : R.U16(t, set);
                         for (int k = 0; k < m; k++)
                         {
-                            int lig = Off16(t, set, 2 + (k * 2));
-                            int comps = lig == 0 ? 0 : R.U16(t, lig + 2);
-                            AddArray(c.Input, t, lig + 4, Math.Max(comps - 1, 0));
-                            c.Output?.Add(lig == 0 ? 0u : R.U16(t, lig));
+                            int lig = Off(t, set, 2 + (k * w), w);
+                            int comps = lig == 0 ? 0 : R.U16(t, lig + w);
+                            AddArray(c.Input, t, lig + w + 2, Math.Max(comps - 1, 0), w, w);
+                            c.Output?.Add(lig == 0 ? 0u : Val(t, lig, w));
                         }
                     }
                     break;
                 }
                 case 8:
                 {
-                    int backtrack = sub + 4;
+                    int backtrack = array;
                     for (int i = 0, n = R.U16(t, backtrack); i < n; i++)
                     {
-                        if (!CoverageSet.Collect(t, Off16(t, sub, backtrack + 2 + (i * 2) - sub), c.Before))
+                        if (!CoverageSet.Collect(t, Off(t, sub, backtrack + 2 + (i * w) - sub, w), c.Before))
                         {
                             return;
                         }
                     }
-                    int lookahead = backtrack + 2 + (R.U16(t, backtrack) * 2);
+                    int lookahead = backtrack + 2 + (R.U16(t, backtrack) * w);
                     for (int i = 0, n = R.U16(t, lookahead); i < n; i++)
                     {
-                        if (!CoverageSet.Collect(t, Off16(t, sub, lookahead + 2 + (i * 2) - sub), c.After))
+                        if (!CoverageSet.Collect(t, Off(t, sub, lookahead + 2 + (i * w) - sub, w), c.After))
                         {
                             return;
                         }
                     }
-                    int substitute = lookahead + 2 + (R.U16(t, lookahead) * 2);
-                    AddArray(c.Output, t, substitute + 2, R.U16(t, substitute));
+                    int substitute = lookahead + 2 + (R.U16(t, lookahead) * w);
+                    AddArray(c.Output, t, substitute + w, (int)Val(t, substitute, w), w, w);
                     break;
                 }
                 default:
@@ -2190,26 +2238,27 @@ internal static class LayoutClosure
         {
             case 2 when format == 1:
             {
-                int recordSize = 2 + ValueRecordSize(R.U16(t, sub + 4)) + ValueRecordSize(R.U16(t, sub + 6));
-                for (int i = 0, n = R.U16(t, sub + 8); i < n; i++)
+                int recordSize = w + ValueRecordSize(R.U16(t, array)) + ValueRecordSize(R.U16(t, array + 2));
+                int sets = array + 4;
+                for (int i = 0, n = (int)Val(t, sets, w); i < n; i++)
                 {
-                    int set = Off16(t, sub, 10 + (i * 2));
-                    AddArray(c.Input, t, set + 2, set == 0 ? 0 : R.U16(t, set), recordSize);
+                    int set = Off(t, sub, sets - sub + w + (i * w), w);
+                    AddArray(c.Input, t, set + w, set == 0 ? 0 : (int)Val(t, set, w), recordSize, w);
                 }
                 break;
             }
             case 2:
-                ClassDefSet.CollectCoverage(t, Off16(t, sub, 10), c.Input);
+                ClassDefSet.CollectCoverage(t, Off(t, sub, 6 + (2 * l), l), c.Input);
                 break;
             case 4 or 5 or 6:
-                CoverageSet.Collect(t, Off16(t, sub, 4), c.Input);
+                CoverageSet.Collect(t, Off(t, sub, 2 + l, l), c.Input);
                 break;
             default:
                 break;
         }
     }
 
-    private static void CollectValues(Set? s, ReadOnlySpan<byte> t, int count, int values, ContextFormat format, int data)
+    private static void CollectValues(Set? s, ReadOnlySpan<byte> t, int count, int values, int v, ContextFormat format, int data)
     {
         if (s is null)
         {
@@ -2217,53 +2266,58 @@ internal static class LayoutClosure
         }
         for (int i = 0; i < count; i++)
         {
-            uint v = R.U16(t, values + (i * 2));
+            uint value = Val(t, values + (i * v), v);
             if (format == ContextFormat.CoverageBasedContext)
             {
-                CoverageSet.Collect(t, v == 0 ? 0 : data + (int)v, s);
+                CoverageSet.Collect(t, value == 0 ? 0 : data + (int)value, s);
             }
             else
             {
-                s.Add(v);
+                s.Add(value);
             }
         }
     }
 
-    private static void CollectRule(CollectGlyphsContext c, ReadOnlySpan<byte> t, in RuleParts r, ContextFormat format, int data)
+    private static void CollectRule(CollectGlyphsContext c, ReadOnlySpan<byte> t, in RuleParts r, int v, ContextFormat format, int data)
     {
-        CollectValues(c.Before, t, r.BtCount, r.Bt, format, data);
-        CollectValues(c.Input, t, Math.Max(r.InputCount - 1, 0), r.Input, format, data);
-        CollectValues(c.After, t, r.LaCount, r.La, format, data);
+        CollectValues(c.Before, t, r.BtCount, r.Bt, v, format, data);
+        CollectValues(c.Input, t, Math.Max(r.InputCount - 1, 0), r.Input, v, format, data);
+        CollectValues(c.After, t, r.LaCount, r.La, v, format, data);
         for (int i = 0; i < r.LookupCount; i++)
         {
             c.Recurse(R.U16(t, r.Records + (i * 4) + 2));
         }
     }
 
-    private static void CollectRuleSets(CollectGlyphsContext c, ReadOnlySpan<byte> t, int sub, int countAt, bool chain)
+    /// <summary>
+    /// The rule sets of a (chain) context format 1/2 subtable: a <paramref name="countSize"/>-byte count of
+    /// <paramref name="w"/>-byte rule set offsets, rule sets of <paramref name="o"/>-byte rule offsets and
+    /// rules of <paramref name="v"/>-byte values.
+    /// </summary>
+    private static void CollectRuleSets(CollectGlyphsContext c, ReadOnlySpan<byte> t, int sub, int countAt, int countSize, int w, int o, int v, bool chain)
     {
-        for (int i = 0, n = R.U16(t, countAt); i < n; i++)
+        for (int i = 0, n = (int)Val(t, countAt, countSize); i < n; i++)
         {
-            int ruleSet = OffAt(t, sub, countAt + 2 + (i * 2));
+            int ruleSet = Off(t, sub, countAt - sub + countSize + (i * w), w);
             for (int k = 0, m = ruleSet == 0 ? 0 : R.U16(t, ruleSet); k < m; k++)
             {
-                var r = new RuleParts(t, Off16(t, ruleSet, 2 + (k * 2)), chain);
-                CollectRule(c, t, r, ContextFormat.SimpleContext, 0);
+                var r = new RuleParts(t, Off(t, ruleSet, 2 + (k * o), o), chain, v);
+                CollectRule(c, t, r, v, ContextFormat.SimpleContext, 0);
             }
         }
     }
 
-    private static void ContextCollectGlyphs(CollectGlyphsContext c, ReadOnlySpan<byte> t, int sub, int format, bool chain)
+    private static void ContextCollectGlyphs(CollectGlyphsContext c, ReadOnlySpan<byte> t, int sub, int format, int w, int l, bool chain)
     {
         switch (format)
         {
             case 1:
-                CoverageSet.Collect(t, Off16(t, sub, 2), c.Input);
-                CollectRuleSets(c, t, sub, sub + 4, chain);
+                CoverageSet.Collect(t, Off(t, sub, 2, l), c.Input);
+                CollectRuleSets(c, t, sub, sub + 2 + l, w, w, chain ? w : 2, w, chain);
                 break;
             case 2:
             {
-                CoverageSet.Collect(t, Off16(t, sub, 2), c.Input);
+                CoverageSet.Collect(t, Off(t, sub, 2, l), c.Input);
                 // Rules repeat classes: collect the class values first, then walk each ClassDef once.
                 Set? before = c.Before, input = c.Input, after = c.After;
                 var btClasses = new Set();
@@ -2275,19 +2329,26 @@ internal static class LayoutClosure
                     c.Before = btClasses;
                     c.After = laClasses;
                 }
-                CollectRuleSets(c, t, sub, chain ? sub + 10 : sub + 6, chain);
+                if (chain)
+                {
+                    CollectRuleSets(c, t, sub, sub + 2 + (4 * l), 2, w, w, 2, chain);
+                }
+                else
+                {
+                    CollectRuleSets(c, t, sub, sub + 2 + (2 * l), w, w, w, 2, chain);
+                }
                 c.Before = before;
                 c.Input = input;
                 c.After = after;
                 if (chain)
                 {
-                    ClassDefSet.CollectClasses(t, Off16(t, sub, 4), c.Before, btClasses);
-                    ClassDefSet.CollectClasses(t, Off16(t, sub, 6), c.Input, inClasses);
-                    ClassDefSet.CollectClasses(t, Off16(t, sub, 8), c.After, laClasses);
+                    ClassDefSet.CollectClasses(t, Off(t, sub, 2 + l, l), c.Before, btClasses);
+                    ClassDefSet.CollectClasses(t, Off(t, sub, 2 + (2 * l), l), c.Input, inClasses);
+                    ClassDefSet.CollectClasses(t, Off(t, sub, 2 + (3 * l), l), c.After, laClasses);
                 }
                 else
                 {
-                    ClassDefSet.CollectClasses(t, Off16(t, sub, 4), c.Input, inClasses);
+                    ClassDefSet.CollectClasses(t, Off(t, sub, 2 + l, l), c.Input, inClasses);
                 }
                 break;
             }
@@ -2301,10 +2362,10 @@ internal static class LayoutClosure
                 }
                 else
                 {
-                    CoverageSet.Collect(t, Off16(t, sub, 6), c.Input);
+                    CoverageSet.Collect(t, Off(t, sub, 6, w), c.Input);
                     int glyphCount = R.U16(t, sub + 2);
-                    CollectValues(c.Input, t, Math.Max(glyphCount - 1, 0), sub + 8, ContextFormat.CoverageBasedContext, sub);
-                    int records = sub + 6 + (glyphCount * 2);
+                    CollectValues(c.Input, t, Math.Max(glyphCount - 1, 0), sub + 6 + w, w, ContextFormat.CoverageBasedContext, sub);
+                    int records = sub + 6 + (glyphCount * w);
                     for (int i = 0, n = R.U16(t, sub + 4); i < n; i++)
                     {
                         c.Recurse(R.U16(t, records + (i * 4) + 2));
@@ -2319,9 +2380,9 @@ internal static class LayoutClosure
 
     private static void CollectChainFormat3(CollectGlyphsContext c, ReadOnlySpan<byte> t, int sub, in ChainFormat3 p)
     {
-        CollectValues(c.Before, t, p.BtCount, p.Bt, ContextFormat.CoverageBasedContext, sub);
-        CollectValues(c.Input, t, Math.Max(p.InputCount - 1, 0), p.Input + 2, ContextFormat.CoverageBasedContext, sub);
-        CollectValues(c.After, t, p.LaCount, p.La, ContextFormat.CoverageBasedContext, sub);
+        CollectValues(c.Before, t, p.BtCount, p.Bt, 2, ContextFormat.CoverageBasedContext, sub);
+        CollectValues(c.Input, t, Math.Max(p.InputCount - 1, 0), p.Input + 2, 2, ContextFormat.CoverageBasedContext, sub);
+        CollectValues(c.After, t, p.LaCount, p.La, 2, ContextFormat.CoverageBasedContext, sub);
         for (int i = 0; i < p.LookupCount; i++)
         {
             c.Recurse(R.U16(t, p.Records + (i * 4) + 2));

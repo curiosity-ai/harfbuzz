@@ -11,8 +11,8 @@ internal static class OtMetrics
         e = default;
         Face face = font.Face;
         ReadOnlySpan<byte> os2 = face.Ot.Os2;
-        ReadOnlySpan<byte> hhea = face.Table(OtTags.Hhea);
-        bool hasHhea = hhea.Length >= 36 && R.U16(hhea, 0) == 1;
+        ReadOnlySpan<byte> hhea = MetricsAccelerator.Hea(face, horizontal: true);
+        bool hasHhea = !hhea.IsEmpty;
         // use_typo_metrics () && OS2::has_data (): a weight, width or first/last character index.
         bool typo = os2.Length >= 78 && (R.U16(os2, 62) & (1 << 7)) != 0 &&
             (R.U16(os2, 4) | R.U16(os2, 6) | R.U16(os2, 64) | R.U16(os2, 66)) != 0;
@@ -36,8 +36,8 @@ internal static class OtMetrics
     public static bool TryGetVExtents(Font font, out FontExtents e)
     {
         e = default;
-        ReadOnlySpan<byte> vhea = font.Face.Table(OtTags.Vhea);
-        if (vhea.Length < 36 || R.U16(vhea, 0) != 1)
+        ReadOnlySpan<byte> vhea = MetricsAccelerator.Hea(font.Face, horizontal: false);
+        if (vhea.IsEmpty)
         {
             return false;
         }

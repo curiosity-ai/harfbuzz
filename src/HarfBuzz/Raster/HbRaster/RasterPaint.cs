@@ -78,7 +78,7 @@ internal sealed class RasterClip
 /// <see cref="Font.PaintGlyph{TPaint}"/>, or use <see cref="PaintGlyph"/>) that render into a
 /// premultiplied <see cref="RasterFormat.Bgra32"/> <see cref="RasterImage"/>.
 /// </summary>
-public sealed class RasterPaint : IPaintFuncs, IPaintFillGlyph, IPaintBudget
+public sealed class RasterPaint : IPaintFuncs, IPaintBudget
 {
     private const int GradientLutSize = 256;
     private const uint GradientLutMinPixels = 64u * 64u;

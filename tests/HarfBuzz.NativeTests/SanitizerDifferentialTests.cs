@@ -21,7 +21,9 @@ public sealed class SanitizerDifferentialTests
 
     private static readonly string[] TargetTables =
         ["cmap", "glyf", "loca", "hmtx", "hhea", "vmtx", "head", "maxp", "fvar", "CPAL", "COLR", "sbix",
-         "VARC", "HVAR", "VVAR", "MVAR", "avar", "gvar", "post", "OS/2", "vhea"];
+         "VARC", "HVAR", "VVAR", "MVAR", "avar", "gvar", "post", "OS/2", "vhea",
+         // The beyond-64k companion tables (in the extra corpus of converted fonts, HB_NATIVE_EXTRA_FONTS).
+         "MAXP", "HHEA", "HMTX", "GLYF", "LOCA", "GVAR", "VHEA", "VMTX", "VORG"];
 
     private static readonly Tag[] SpecialTables = [Tag.Create("COLR"), Tag.Create("CPAL"), Tag.Create("sbix"), Tag.Create("fvar"), Tag.Create("VARC")];
 
@@ -112,7 +114,8 @@ public sealed class SanitizerDifferentialTests
             }
             bool special = font.Index > 0 || Face.Count(font.Data) > 1 ||
                 SpecialTables.Any(face.HasTable);
-            if (special || (n++ % 12) == 0)
+            // The extra corpus (e.g. fonts converted to the beyond-64k tables) is sampled more densely.
+            if (special || (n++ % (font.Group == "extra" ? 4 : 12)) == 0)
             {
                 yield return font;
             }
@@ -168,18 +171,26 @@ public sealed class SanitizerDifferentialTests
         try
         {
             var face = new Face(font, index);
-            ReadOnlySpan<byte> t = face.ReferenceTable(Tag.Create("gvar")).Span;
-            if (t.Length < 20 || glyph >= (uint)face.GlyphCount)
+            // GVAR (beyond 64k, used when it sanitizes) has a 24-bit glyph count, which moves the later header fields
+            // by one byte, and 24-bit GlyphVariationData data offsets.
+            ReadOnlySpan<byte> t = face.ReferenceTable(Tag.Create("GVAR")).Span;
+            int w = 1;
+            if (t.Length < 21)
+            {
+                t = face.ReferenceTable(Tag.Create("gvar")).Span;
+                w = 0;
+            }
+            if (t.Length < 20 + w || glyph >= (uint)face.GlyphCount)
             {
                 return false;
             }
-            bool longOffsets = (BinaryPrimitives.ReadUInt16BigEndian(t[14..]) & 1) != 0;
-            static long Offset(ReadOnlySpan<byte> t, bool longOffsets, uint i) =>
-                longOffsets ? BinaryPrimitives.ReadUInt32BigEndian(t[(20 + ((int)i * 4))..]) : BinaryPrimitives.ReadUInt16BigEndian(t[(20 + ((int)i * 2))..]) * 2L;
-            long array = BinaryPrimitives.ReadUInt32BigEndian(t[16..]);
-            long start = array + Offset(t, longOffsets, glyph), end = array + Offset(t, longOffsets, glyph + 1);
-            return end - start >= 4 && end <= t.Length && (BinaryPrimitives.ReadUInt16BigEndian(t[(int)start..]) & 0x8000) != 0
-                && BinaryPrimitives.ReadUInt16BigEndian(t[((int)start + 2)..]) == 0;
+            bool longOffsets = (BinaryPrimitives.ReadUInt16BigEndian(t[(14 + w)..]) & 1) != 0;
+            long Offset(ReadOnlySpan<byte> t, uint i) =>
+                longOffsets ? BinaryPrimitives.ReadUInt32BigEndian(t[(20 + w + ((int)i * 4))..]) : BinaryPrimitives.ReadUInt16BigEndian(t[(20 + w + ((int)i * 2))..]) * 2L;
+            long array = BinaryPrimitives.ReadUInt32BigEndian(t[(16 + w)..]);
+            long start = array + Offset(t, glyph), end = array + Offset(t, glyph + 1);
+            return end - start >= 4 + w && end <= t.Length && (BinaryPrimitives.ReadUInt16BigEndian(t[(int)start..]) & 0x8000) != 0
+                && (w == 0 ? BinaryPrimitives.ReadUInt16BigEndian(t[((int)start + 2)..]) : (t[(int)start + 2] << 16) | BinaryPrimitives.ReadUInt16BigEndian(t[((int)start + 3)..])) == 0;
         }
         catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException)
         {
@@ -424,7 +435,7 @@ public sealed class SanitizerDifferentialTests
         return sb.ToString();
     }
 
-    private static bool DrawGlyf(IEnumerable<string> tags) => tags.Contains("glyf") && !tags.Contains("CFF ") && !tags.Contains("CFF2");
+    private static bool DrawGlyf(IEnumerable<string> tags) => (tags.Contains("glyf") || tags.Contains("GLYF")) && !tags.Contains("CFF ") && !tags.Contains("CFF2");
 
     internal static unsafe List<string> NativeDigest(byte[] data, int index)
     {

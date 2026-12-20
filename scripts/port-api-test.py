@@ -74,7 +74,7 @@ directions = {"LTR": "LeftToRight", "RTL": "RightToLeft", "TTB": "TopToBottom", 
 src = re.sub(r"\bHB_DIRECTION_(LTR|RTL|TTB|BTT|INVALID)\b", lambda m: "Direction." + directions[m.group(1)], src)
 src = re.sub(r"\bINT32_MAX\b", "int.MaxValue", src)
 # Struct fields: entries[0].max_correction_height -> entries[0].MaxCorrectionHeight.
-parts = re.split(r'("(?:[^"\\\\]|\\\\.)*")', src)
+parts = re.split(r'("(?:[^"\\\\]|\\\\.)*"|/\*.*?\*/|//[^\n]*)', src, flags=re.S)
 src = "".join(p if i % 2 else re.sub(r"(?<=[\w\]])\.([a-z]+(?:_[a-z0-9]+)+|[a-z]+)\b(?!\s*\()", lambda m: "." + pascal(m.group(1)), p) for i, p in enumerate(parts))
 
 # Function definitions: "static void\nname (args)" or "static void name (args)".
@@ -97,6 +97,16 @@ src = re.sub(r"(g_assert_cmp\w+\s*\([^;]*?),\s*(==|!=|<=|>=|<|>)\s*,", r'\1, "\2
 # Arrays.
 src = re.sub(r"\b(uint|int|float|bool)\s+(\w+)\s*\[\s*\w*\s*\]\s*=\s*\{([^;]*)\}\s*;", r"\1[] \2 = [\3];", src)
 src = re.sub(r"\b(uint|int|float|bool|MathKernEntry|MathGlyphVariant|MathGlyphPart)\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"\1[] \2 = new \1[\3];", src)
+src = re.sub(r"\bchar\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"char[] \1 = new char[\2];", src)
+tables = set(re.findall(r"HB_FACE_ADD_TABLE\s*\(\s*\w+\s*,\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)", src))
+def char_array(m):
+    name, body = m.group(1), re.sub(r"/\*.*?\*/", "", m.group(2), flags=re.S)
+    values = [re.sub(r"^\(char\)\s*", "", v.strip()) for v in body.split(",") if v.strip()]
+    if name in tables:
+        return f"byte[] {name} = [" + ", ".join(f"(byte){v}" for v in values) + "];"
+    return f"char[] {name} = [" + ", ".join(f"(char){v}" for v in values) + "];"
+src = re.sub(r"\bchar\s+(\w+)\s*\[\s*\w*\s*\]\s*=\s*\{([^;]*)\}\s*;", char_array, src)
+src = re.sub(r"sizeof\s*\((\w+)\)", r"(uint)\1.Length", src)
 src = re.sub(r"G_N_ELEMENTS\s*\(\s*(\w+)\s*\)", r"(uint)\1.Length", src)
 
 # Uninitialized locals get their default (C# requires definite assignment).

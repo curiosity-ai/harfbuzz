@@ -950,6 +950,28 @@ public sealed class Font
         return name.Length > 0;
     }
 
+    /// <summary><c>hb_font_get_glyph_name</c> into a buffer: writes as much of the name as fits in
+    /// <paramref name="buffer"/> minus one, then a NUL (nothing into an empty buffer).</summary>
+    public bool TryGetGlyphName(uint glyph, Span<char> buffer, out int written)
+    {
+        written = 0;
+        if (!buffer.IsEmpty)
+        {
+            buffer[0] = '\0';
+        }
+        if (!TryGetGlyphName(glyph, out string name))
+        {
+            return false;
+        }
+        if (!buffer.IsEmpty)
+        {
+            written = Math.Min(buffer.Length - 1, name.Length);
+            name.AsSpan(0, written).CopyTo(buffer);
+            buffer[written] = '\0';
+        }
+        return true;
+    }
+
     /// <summary>The glyph's name, or gidDDD.</summary>
     public string GlyphToString(uint glyph) => TryGetGlyphName(glyph, out string name) ? name : "gid" + glyph.ToString(System.Globalization.CultureInfo.InvariantCulture);
 

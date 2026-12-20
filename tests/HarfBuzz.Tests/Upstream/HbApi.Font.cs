@@ -86,3 +86,14 @@ internal static partial class HbApi
     public static void hb_font_set_var_named_instance(Font font, uint instance) => font.SetVariationNamedInstance(instance);
     public static void hb_font_set_synthetic_slant(Font font, float slant) => font.SetSyntheticSlant(slant);
 }
+
+internal static partial class HbApi
+{
+    public static bool hb_font_get_glyph_name(Font font, uint glyph, char[]? name, uint size) =>
+        font.TryGetGlyphName(glyph, name is null ? [] : name.AsSpan(0, (int)size), out _);
+    public static void g_assert_cmpstr(char[] a, string op, string b) => g_assert_cmpstr(new string(a, 0, Array.IndexOf(a, '\0') is int n and >= 0 ? n : a.Length), op, b);
+    public static void g_assert_cmpint(char a, string op, long b) => g_assert_cmpint((long)a, op, b);
+    public static Font hb_font_create_sub_font(Font parent) => Font.CreateSubFont(parent);
+    public static void hb_face_set_glyph_count(Face face, uint count) => face.SetGlyphCount((int)count);
+    public static void hb_face_set_index(Face face, uint index) => face.SetIndex((int)index);
+}

@@ -274,6 +274,52 @@ public sealed class Face
         }
     }
 
+    /// <summary>The tables a face made by <see cref="CreateForTables"/> lists (<c>hb_face_set_get_table_tags_func</c>).</summary>
+    private sealed record TablesFace(Tag[] Tags);
+
+    private TablesFace? _tablesFace;
+
+    // The tables HarfBuzz reads; CreateForTables asks its callback for each of these.
+    private static readonly string[] s_knownTables =
+    [
+        "BASE", "CBDT", "CBLC", "CFF ", "CFF2", "COLR", "CPAL", "DMAP", "EBDT", "EBLC", "EBSC", "GDEF", "GPOS", "GSUB", "HVAR", "JSTF",
+        "MATH", "MVAR", "OS/2", "STAT", "SVG ", "VARC", "VORG", "VVAR", "ankr", "avar", "bsln", "cmap", "cvar", "cvt ", "feat", "fpgm",
+        "fvar", "gasp", "glyf", "gvar", "hdmx", "head", "hhea", "hmtx", "just", "kern", "kerx", "lcar", "loca", "ltag", "maxp", "meta",
+        "mort", "morx", "name", "opbd", "post", "prep", "prop", "sbix", "trak", "vhea", "vmtx",
+    ];
+
+    /// <summary>
+    /// <c>hb_face_create_for_tables</c>: a face whose tables come from <paramref name="referenceTable"/> (empty for a
+    /// missing table). The callback is asked, once, for every table HarfBuzz reads and every tag
+    /// <paramref name="tableTags"/> lists; those tags are what <see cref="GetTableTags"/> returns
+    /// (<c>hb_face_set_get_table_tags_func</c>; none without it).
+    /// </summary>
+    public static Face CreateForTables(Func<Tag, ReadOnlyMemory<byte>> referenceTable, IEnumerable<Tag>? tableTags = null)
+    {
+        ArgumentNullException.ThrowIfNull(referenceTable);
+        Tag[] listed = tableTags is null ? [] : [.. tableTags];
+        var tables = new Dictionary<uint, ReadOnlyMemory<byte>>();
+        foreach (Tag tag in s_knownTables.Select(t => Tag.Create(t)).Concat(listed))
+        {
+            if (!tables.ContainsKey(tag.Value) && referenceTable(tag) is { IsEmpty: false } table)
+            {
+                tables[tag.Value] = table;
+            }
+        }
+        uint[] tags = [.. tables.Keys];
+        Array.Sort(tags);
+        var face = new Face(Compile(tags, tables)) { _tablesFace = new TablesFace(listed) };
+        return face;
+    }
+
+    /// <summary><c>hb_face_create_or_fail</c>: like the constructor, but false when <paramref name="data"/> is not a
+    /// font file or has no face <paramref name="index"/> (its low 16 bits; the high bits pick a named instance).</summary>
+    public static bool TryCreate(ReadOnlyMemory<byte> data, int index, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Face? face)
+    {
+        face = (index & 0xFFFF) < Count(data.Span) ? new Face(data, index) : null;
+        return face is not null;
+    }
+
     /// <summary>Loads face <paramref name="index"/> of a font file.</summary>
     public static Face FromFile(string path, int index = 0) => new(File.ReadAllBytes(path), index);
 
@@ -486,6 +532,13 @@ public sealed class Face
     /// <summary><c>hb_face_get_table_tags</c>: the table tags from <paramref name="start"/>, in directory order; returns the total.</summary>
     public int GetTableTags(int start, Span<Tag> tags, out int count)
     {
+        if (_tablesFace is not null)
+        {
+            Tag[] listed = _tablesFace.Tags;
+            count = (uint)start < (uint)listed.Length ? Math.Min(tags.Length, listed.Length - start) : 0;
+            listed.AsSpan(Math.Min(Math.Max(start, 0), listed.Length), count).CopyTo(tags);
+            return listed.Length;
+        }
         count = 0;
         if ((uint)start < (uint)_tables.Length)
         {

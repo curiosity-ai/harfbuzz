@@ -100,7 +100,7 @@ internal sealed class Cff2Accelerator
 
         if (FdSelectOffset != 0)
         {
-            FdSelect = FdSelect.Read(t, FdSelectOffset, FdArray.Count, NumGlyphs);
+            FdSelect = FdSelect.Read(t, FdSelectOffset, FdArray.Count, NumGlyphs, faceGlyphs);
             if (FdSelect.IsNull) return false;
         }
 
@@ -949,7 +949,7 @@ internal sealed partial class Cff2Subset
     public static bool Subset(SubsetContext c)
     {
         Cff2Accelerator acc = new(c.SourceArray, c.Plan.Source);
-        if (!acc.IsValid) return false;
+        if (!acc.IsValid) { Console.Error.WriteLine("DBG acc invalid"); return false; }
         Cff2Subset s = new(acc, c.Plan);
         if (!s.Create())
         {

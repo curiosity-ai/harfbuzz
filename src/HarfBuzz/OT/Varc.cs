@@ -479,7 +479,7 @@ internal static class Varc
         private float _element0;
     }
 
-    private static bool ReadUInt32Var(ReadOnlySpan<byte> r, ref int p, out uint value)
+    internal static bool ReadUInt32Var(ReadOnlySpan<byte> r, ref int p, out uint value)
     {
         value = 0;
         if (p >= r.Length)
@@ -505,7 +505,7 @@ internal static class Varc
     }
 
     /// <summary><c>TupleValues::count_values</c>.</summary>
-    private static bool CountTupleValues(ReadOnlySpan<byte> p, out int count)
+    internal static bool CountTupleValues(ReadOnlySpan<byte> p, out int count)
     {
         count = 0;
         long total = 0;
@@ -539,7 +539,7 @@ internal static class Varc
     };
 
     /// <summary><c>TupleValues::decompile</c> of exactly <c>values.Length</c> values.</summary>
-    private static bool DecompileTupleValues<T>(ReadOnlySpan<byte> d, ref int p, Span<T> values)
+    internal static bool DecompileTupleValues<T>(ReadOnlySpan<byte> d, ref int p, Span<T> values)
         where T : struct, System.Numerics.INumberBase<T>
     {
         int i = 0, count = values.Length;
@@ -578,7 +578,7 @@ internal static class Varc
     }
 
     /// <summary><c>TupleValues::skip</c>.</summary>
-    private static bool SkipTupleValues(ReadOnlySpan<byte> d, ref int p, int count)
+    internal static bool SkipTupleValues(ReadOnlySpan<byte> d, ref int p, int count)
     {
         int seen = 0;
         while (seen < count)

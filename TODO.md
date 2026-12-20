@@ -411,12 +411,19 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       regions, privatized shared rows, offset-compensation knots and `_avar2_estimate_offset_error`; gvar
       `cull_tuple_variations` / `cull_unreachable`); `SubsetAvar2Tests` ports test-subset-avar2.c (19/19), and the
       TestAvar2Instance.ttf instances of those tests are byte-identical with native 15.2 hb-subset
-- [ ] Instancer still missing: BASE instancing, VARC, layout condition values
+- [x] VARC (`Tables/VarcSubset.cs`: `VARC::closure_glyphs`, `VARC::subset` / `varc_subset_plan_t` with record
+      recompilation, ConditionList / Condition serialize and `collect_var_indices`, MultiItemVariationStore /
+      SparseVarRegionList / MultiVarData subset with axis remapping; instancing an axis VARC references fails as
+      upstream); `SubsetVarcTests` ports test-subset-varc.c (13/13); the upstream VARC test fonts subset
+      byte-identically with native 15.2. FDSelect sanitizing uses the face glyph count (VARC fonts whose CharStrings
+      INDEX is shorter than the face)
+- [ ] Instancer still missing: BASE instancing, layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL
 - [x] MATH (closure, variation indices), BASE (variation indices; instancing not ported)
-- [ ] SVG, kern, VARC subset
+- [x] SVG and kern: HarfBuzz 15.2 does not subset them (they are dropped, or passed through with
+      `PassthroughUnrecognized`), as here
 - [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim
       (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
       hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, colr (4 of

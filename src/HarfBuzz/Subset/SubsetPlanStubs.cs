@@ -19,12 +19,7 @@ internal static partial class SubsetClosures
 
     public static void ColrClosure(SubsetPlan plan, Set glyphset) => Tables.ColrClosure.Closure(plan, glyphset);
 
-    public static bool VarcClosure(SubsetPlan plan, Set glyphset)
-    {
-        _ = plan;
-        _ = glyphset;
-        return true;
-    }
+    public static bool VarcClosure(SubsetPlan plan, Set glyphset) => Tables.VarcSubset.Closure(plan, glyphset);
 
 
     /// <summary>The seac part of <c>_populate_gids_to_retain</c> (<c>_add_cff_seac_components</c>).</summary>

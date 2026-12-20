@@ -711,8 +711,11 @@ internal readonly struct FdSelect(int offset, int format)
 
     public bool IsNull => Offset <= 0;
 
-    public static FdSelect Read(ReadOnlySpan<byte> t, long offset, uint fdCount, uint numGlyphs)
+    /// <param name="numGlyphs">The glyphs the FDSelect must cover (the CharStrings count).</param>
+    /// <param name="faceGlyphs">The sanitizer's glyph count (the face's); ranges start and end within it.</param>
+    public static FdSelect Read(ReadOnlySpan<byte> t, long offset, uint fdCount, uint numGlyphs, uint faceGlyphs = uint.MaxValue)
     {
+        if (faceGlyphs == uint.MaxValue) faceGlyphs = numGlyphs;
         if (offset <= 0 || offset >= t.Length) return default;
         int o = (int)offset;
         int format = t[o];
@@ -733,11 +736,11 @@ internal readonly struct FdSelect(int offset, int format)
                 if (s.RangeFirst(t, 0) != 0) return default;
                 for (uint i = 0; i < n; i++)
                 {
-                    if (s.RangeFd(t, i) >= fdCount || s.RangeFirst(t, i) >= numGlyphs) return default;
+                    if (s.RangeFd(t, i) >= fdCount || s.RangeFirst(t, i) >= faceGlyphs) return default;
                     if (i > 0 && s.RangeFirst(t, i - 1) >= s.RangeFirst(t, i)) return default;
                 }
                 uint sentinel = s.Sentinel(t);
-                if (!(sentinel > s.RangeFirst(t, n - 1) && sentinel <= numGlyphs)) return default;
+                if (!(sentinel > s.RangeFirst(t, n - 1) && sentinel <= faceGlyphs && sentinel >= numGlyphs)) return default;
                 return s;
             }
         }

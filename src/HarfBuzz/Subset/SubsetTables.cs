@@ -63,6 +63,7 @@ internal static class SubsetTables
             case "VVAR": return Var.HvarSubset.SubsetVvar;
             case "gvar": return Var.GvarSubset.SubsetGvar;
             case "GVAR": return Var.GvarSubset.SubsetGVAR;
+            case "VARC": return VarcSubset.Subset;
             case "fvar":
                 if (plan.UserAxesLocation.Count == 0)
                 {

@@ -280,6 +280,42 @@ internal sealed class GlyfInstancer
         return true;
     }
 
+    /// <summary><c>Glyph::get_all_points_without_var</c>: the points (or component offsets) and the phantom points.</summary>
+    public static bool GetAllPointsWithoutVar(OtFace ot, GlyfGlyph glyph, List<ContourPoint> points)
+    {
+        ReadOnlySpan<byte> g = glyph.Bytes.Span;
+        bool hasHeader = g.Length >= 10;
+        int numContours = hasHeader ? R.I16(g, 0) : 0;
+        switch (glyph.Type)
+        {
+            case GlyfGlyphType.Simple:
+            {
+                long budget = long.MaxValue;
+                if (ReadSimple(g, numContours, points, ref budget) is null) return false;
+                break;
+            }
+            case GlyfGlyphType.Composite:
+                foreach (Glyf.Component item in Glyf.Components(g, glyph.Extended))
+                    points.Add(new ContourPoint { X = item.Trans.X, Y = item.Trans.Y });
+                break;
+        }
+        uint gid = glyph.Gid;
+        int lsb = 0;
+        ot.Hmtx.TryGetLeadingBearing(gid, ref lsb);
+        int xMin = hasHeader ? R.I16(g, 2) : 0, yMax = hasHeader ? R.I16(g, 8) : 0;
+        int hDelta = xMin - lsb;
+        int tsb = 0;
+        ot.Vmtx.TryGetLeadingBearing(gid, ref tsb);
+        int vOrig = yMax + tsb;
+        int hAdv = ot.Hmtx.GetAdvance(gid);
+        int vAdv = ot.Vmtx.GetAdvance(gid);
+        points.Add(new ContourPoint { X = hDelta });
+        points.Add(new ContourPoint { X = hAdv + hDelta });
+        points.Add(new ContourPoint { Y = vOrig });
+        points.Add(new ContourPoint { Y = vOrig - vAdv });
+        return true;
+    }
+
     /// <summary><c>hb_decycler_node_t::visit</c>: a glyph is refused while one of its ancestors is visiting it.</summary>
     private static bool Visit(Walk walk, int node, uint gid)
     {

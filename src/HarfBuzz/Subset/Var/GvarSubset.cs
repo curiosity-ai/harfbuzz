@@ -52,7 +52,7 @@ internal static class GvarSubset
         uint srcGlyphs = (uint)plan.Source.GlyphCount;
         if (!Sanitize(t, countSize, srcGlyphs)) return false;
         if (plan.AllAxesPinned) return false;
-        if (plan.HasNormalizedCoords) return false; // TODO(instancer): gvar instantiate.
+        if (plan.HasNormalizedCoords) return Instantiate(c, t, countSize, srcGlyphs);
 
         uint glyphCount = R.U32(t, 0) != 0 ? srcGlyphs : 0;
         Serializer s = c.Serializer;
@@ -139,5 +139,161 @@ internal static class GvarSubset
         }
         for (; last < numGlyphs; last++) PutOffset((int)last, glyphOffset);
         return true;
+    }
+
+    /// <summary><c>gvar_GVAR::instantiate</c> with <c>glyph_variations_t</c>.</summary>
+    private static bool Instantiate(SubsetContext c, byte[] t, int countSize, uint srcGlyphs)
+    {
+        SubsetPlan plan = c.Plan;
+        uint glyphCount = R.U32(t, 0) != 0 ? srcGlyphs : 0;
+        int axisCount = R.U16(t, 4), sharedTupleCount = R.U16(t, 6);
+        int sharedTuplesOff = (int)R.U32(t, 8);
+        ReadOnlySpan<byte> sharedTuples = sharedTuplesOff + ((long)sharedTupleCount * axisCount * 2) <= t.Length
+            ? t.AsSpan(sharedTuplesOff, sharedTupleCount * axisCount * 2) : default;
+
+        // decompile_glyph_variations / create_from_glyphs_var_data
+        List<(uint New, uint Old)> list = plan.NewToOldGidList;
+        List<TupleVariations> glyphVariations = new(list.Count);
+        long budget = Math.Max((long)t.Length * 64, 1L << 20);
+        List<int> sharedIndices = [];
+        for (int k = 0; k < list.Count; k++)
+        {
+            (uint newGid, uint oldGid) = list[k];
+            TupleVariations vars = new();
+            (int start, int length) = k == 0 && newGid == 0 && (plan.Flags & SubsetFlags.NotdefOutline) == 0
+                ? (0, 0) : GlyphVarDataBytes(t, countSize, glyphCount, oldGid);
+            if (!plan.NewGidContourPointsMap.TryGetValue(newGid, out List<ContourPoint>? allPoints)) return false;
+            if (length == 0 || (R.U16(t, start) & TupleVariationReader.CountMask) == 0 || allPoints.Count == 0)
+            {
+                glyphVariations.Add(vars);
+                continue;
+            }
+            ReadOnlySpan<byte> d = t.AsSpan(start, length);
+            TupleVariationReader.Iterator it = new(d, 0, d.Length, axisCount, 0);
+            if (!it.GetSharedIndices(sharedIndices) || !it.IsValid())
+            {
+                glyphVariations.Add(vars);
+                continue;
+            }
+            bool isComposite = plan.CompositeNewGids.Contains(newGid);
+            if (!vars.CreateFromTupleVarData(d, ref it, axisCount, allPoints.Count, true, plan.AxesOldIndexTagMap, sharedIndices, sharedTuples,
+                    isComposite, ref budget))
+                return false;
+            glyphVariations.Add(vars);
+        }
+
+        // glyph_variations_t::instantiate
+        bool iupOptimize = (plan.Flags & SubsetFlags.OptimizeIupDeltas) != 0;
+        for (int i = 0; i < list.Count; i++)
+        {
+            List<ContourPoint> allPoints = plan.NewGidContourPointsMap[list[i].New];
+            if (iupOptimize) allPoints = [.. allPoints];
+            if (!glyphVariations[i].Instantiate(plan.AxesLocation, plan.AxesTripleDistances, allPoints, iupOptimize)) return false;
+        }
+
+        // compile_bytes: shared tuples first.
+        Dictionary<string, int> sharedTuplesIdxMap = [];
+        List<short[]> compiledSharedTuples = [];
+        Dictionary<string, (short[] Coords, int Count, int Order)> coordsCount = [];
+        foreach (TupleVariations vars in glyphVariations)
+        {
+            foreach (TupleDelta var in vars.TupleVars)
+            {
+                var.CompileCoords(plan.AxesIndexMap, plan.AxesOldIndexTagMap);
+                string key = TupleDelta.CoordsKey(var.CompiledPeakCoords);
+                coordsCount[key] = coordsCount.TryGetValue(key, out var e) ? (e.Coords, e.Count + 1, e.Order) : (var.CompiledPeakCoords, 1, coordsCount.Count);
+            }
+        }
+        List<(string Key, short[] Coords, int Count)> shared = [];
+        foreach (KeyValuePair<string, (short[] Coords, int Count, int Order)> kv in coordsCount)
+            if (kv.Value.Count > 1) shared.Add((kv.Key, kv.Value.Coords, kv.Value.Count));
+        if (coordsCount.Count == 0)
+        {
+            // No tuple at all: compile_shared_tuples fails, as HarfBuzz's does on an empty map.
+            if (glyphVariations.Exists(v => !v.IsEmpty)) return false;
+        }
+        shared.Sort(static (a, b) =>
+        {
+            if (a.Count != b.Count) return b.Count - a.Count;
+            // b->first->as_array ().cmp (a->first->as_array ()): length, then the big-endian bytes.
+            if (a.Coords.Length != b.Coords.Length) return a.Coords.Length - b.Coords.Length;
+            for (int i = 0; i < a.Coords.Length; i++)
+            {
+                int ah = (ushort)a.Coords[i] >> 8, bh = (ushort)b.Coords[i] >> 8;
+                if (ah != bh) return ah - bh;
+                int al = (ushort)a.Coords[i] & 0xFF, bl = (ushort)b.Coords[i] & 0xFF;
+                if (al != bl) return al - bl;
+            }
+            return 0;
+        });
+        int sharedCount = Math.Min(0x1000, shared.Count);
+        for (int i = 0; i < sharedCount; i++)
+        {
+            sharedTuplesIdxMap[shared[i].Key] = i;
+            compiledSharedTuples.Add(shared[i].Coords);
+        }
+        foreach (TupleVariations vars in glyphVariations)
+            if (!vars.CompileBytes(plan.AxesIndexMap, plan.AxesOldIndexTagMap, true, true, sharedTuplesIdxMap)) return false;
+
+        // serialize
+        Serializer s = c.Serializer;
+        int hdr = 18 + countSize;
+        int outp = s.AllocateSize(hdr);
+        if (outp < 0) return false;
+        s.PutU16(outp, 1);
+        s.PutU16(outp + 2, 0);
+        s.PutU16(outp + 4, (uint)plan.AxesIndexMap.Count);
+        uint numGlyphs = plan.NumOutputGlyphs;
+        uint gc = Math.Min(GlyphCountMax(countSize), numGlyphs);
+        if (countSize == 2) s.PutU16(outp + 12, gc);
+        else s.PutU24(outp + 12, gc);
+        long glyphVarDataSize = 0;
+        foreach (TupleVariations v in glyphVariations) glyphVarDataSize += v.CompiledByteSize;
+        bool longOffset = glyphVarDataSize > 0x1FFFEu || (plan.Flags & SubsetFlags.IftbRequirements) != 0;
+        s.PutU16(outp + 12 + countSize, longOffset ? 1u : 0u);
+        int offsetsSize = (longOffset ? 4 : 2) * ((int)numGlyphs + 1);
+        int offsets = s.AllocateSize(offsetsSize, false);
+        if (offsets < 0) return false;
+        s.PutU16(outp + 6, (uint)sharedCount);
+        if (sharedCount == 0)
+        {
+            s.PutU32(outp + 8, (uint)(offsets + offsetsSize - outp));
+        }
+        else
+        {
+            int tuplesPos = s.HeadPos;
+            foreach (short[] coords in compiledSharedTuples)
+            {
+                foreach (short v in coords)
+                {
+                    if (s.WriteU16((ushort)v) < 0) return false;
+                }
+            }
+            s.PutU32(outp + 8, (uint)(tuplesPos - outp));
+        }
+        int dataStart = s.HeadPos;
+        s.PutU32(outp + 14 + countSize, (uint)(dataStart - outp));
+
+        void PutOffset(int index, uint value)
+        {
+            if (longOffset) s.PutU32(offsets + (index * 4), value);
+            else s.PutU16(offsets + (index * 2), value / 2);
+        }
+
+        PutOffset(0, 0);
+        offsets += longOffset ? 4 : 2;
+        uint glyphOffset = 0, last = 0;
+        for (int idx = 0; idx < list.Count; idx++)
+        {
+            uint gid = list[idx].New;
+            for (; last < gid; last++) PutOffset((int)last, glyphOffset);
+            int before = s.Length;
+            if (!glyphVariations[idx].Serialize(s, true)) return false;
+            glyphOffset += (uint)(s.Length - before);
+            PutOffset((int)gid, glyphOffset);
+            last++;
+        }
+        for (; last < numGlyphs; last++) PutOffset((int)last, glyphOffset);
+        return !s.InError;
     }
 }

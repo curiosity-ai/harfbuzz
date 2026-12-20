@@ -99,5 +99,30 @@ internal static partial class SubsetPlanVar
         return true;
     }
 
+    /// <summary><c>get_instance_glyphs_contour_points</c>: the source points of every glyph, for gvar instancing.</summary>
+    public static bool GetInstanceGlyphsContourPoints(SubsetPlan plan)
+    {
+        if (plan.UserAxesLocation.Count == 0 || plan.AllAxesPinned) return true;
+        Tables.GlyfAccelerator glyf = new(plan.Source);
+        long budget = Math.Max(1L << 23, glyf.TableLength);
+        OtFace ot = plan.Source.Ot;
+        foreach ((uint newGid, uint oldGid) in plan.NewToOldGidList)
+        {
+            List<ContourPoint> allPoints = [];
+            if (newGid == 0 && (plan.Flags & SubsetFlags.NotdefOutline) == 0)
+            {
+                plan.NewGidContourPointsMap[newGid] = allPoints;
+                continue;
+            }
+            Tables.GlyfGlyph glyph = glyf.GlyphForGid(oldGid);
+            if (!Tables.GlyfInstancer.GetAllPointsWithoutVar(ot, glyph, allPoints)) return false;
+            if ((budget -= allPoints.Count) < 0) return false;
+            plan.NewGidContourPointsMap[newGid] = allPoints;
+            if ((plan.Flags & SubsetFlags.OptimizeIupDeltas) != 0 && glyph.Type == Tables.GlyfGlyphType.Composite)
+                plan.CompositeNewGids.Add(newGid);
+        }
+        return true;
+    }
+
     private static float Round214(float v) => HbMath.RoundF(v * 16384f) / 16384f;
 }

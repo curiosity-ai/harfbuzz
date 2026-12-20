@@ -64,7 +64,21 @@ internal static class SubsetTables
             case "gvar": return Var.GvarSubset.SubsetGvar;
             case "GVAR": return Var.GvarSubset.SubsetGVAR;
             case "fvar":
+                if (plan.UserAxesLocation.Count == 0)
+                {
+                    handled = true;
+                    result = Subsetter.Passthrough(plan, tag);
+                    return null;
+                }
+                return FvarSubset.Subset;
             case "avar":
+                if (plan.UserAxesLocation.Count == 0)
+                {
+                    handled = true;
+                    result = Subsetter.Passthrough(plan, tag);
+                    return null;
+                }
+                return AvarSubset.Subset;
             case "MVAR":
                 if (plan.UserAxesLocation.Count == 0)
                 {

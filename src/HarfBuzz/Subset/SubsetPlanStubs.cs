@@ -13,7 +13,6 @@ internal static partial class SubsetPlanVar
 
     public static void UpdateInstanceMetricsMapFromCff2(SubsetPlan plan) => _ = plan;
 
-    public static bool GetInstanceGlyphsContourPoints(SubsetPlan plan) => plan.UserAxesLocation.Count == 0 || plan.AllAxesPinned; // TODO(instancer): partial instancing contour points
 }
 
 internal static partial class SubsetClosures

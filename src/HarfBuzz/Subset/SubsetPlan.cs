@@ -110,6 +110,8 @@ public sealed partial class SubsetPlan
 
     internal readonly Dictionary<uint, AxisRange> AxesLocation = [];
     internal readonly Dictionary<uint, AxisRange> AxesLocationPreAvar = [];
+    internal readonly Dictionary<uint, List<ContourPoint>> NewGidContourPointsMap = [];
+    internal readonly Set CompositeNewGids = new();
     internal int[] NormalizedCoords = [];
     internal readonly Dictionary<uint, AxisRange> UserAxesLocation = [];
     internal readonly Dictionary<uint, (double Negative, double Positive)> AxesTripleDistances = [];

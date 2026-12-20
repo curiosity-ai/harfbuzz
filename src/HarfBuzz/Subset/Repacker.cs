@@ -1,10 +1,10 @@
 // Port of the overflow resolution of hb-repacker.hh, graph/graph.hh and graph/serialize.hh: the
 // packed object graph is re-sorted (shortest distance with priorities), 32-bit subgraphs get their
 // own spaces, shared children are duplicated, and the result is serialized again.
-// The GSUB/GPOS specializations (extension promotion, subtable splitting) are not ported yet.
+// The GSUB/GPOS specializations (extension promotion, subtable splitting) are in RepackerSplit.cs.
 namespace HarfBuzz.Subset;
 
-internal static class Repacker
+internal static partial class Repacker
 {
     private const int MaxIterations = 500;
     private const int MaxVertices = 800000;
@@ -19,7 +19,9 @@ internal static class Repacker
         public uint Space;
         public long Start, End;
         public uint Priority;
+        /// <summary>The object's bytes: the first <see cref="Size"/> bytes of <see cref="Data"/>, which duplicates share.</summary>
         public byte[] Data = [];
+        public int Size;
         public List<SerializeLink> RealLinks = [];
         public List<SerializeLink> VirtualLinks = [];
         public uint IncomingEdges;
@@ -28,7 +30,60 @@ internal static class Repacker
         public readonly Dictionary<uint, uint> Parents = [];
         public readonly HashSet<uint> VirtualParents = [];
 
-        public int TableSize => Data.Length;
+        public int TableSize => Size;
+
+        public Span<byte> Bytes => Data.AsSpan(0, Size);
+
+        /// <summary><c>set_buffer</c> with a new buffer.</summary>
+        public void SetBuffer(byte[] data)
+        {
+            Data = data;
+            Size = data.Length;
+        }
+
+        /// <summary><c>shrink_buffer</c> / <c>set_buffer (head, head + size)</c>: keeps the first <paramref name="size"/> bytes.</summary>
+        public void Truncate(int size) => Size = size;
+
+        /// <summary><c>sort_real_links</c> (<c>link_t::cmp</c>: position, then object index).</summary>
+        public void SortRealLinks() => RealLinks.Sort(static (a, b) => a.Position != b.Position ? a.Position.CompareTo(b.Position) : a.ObjIdx.CompareTo(b.ObjIdx));
+
+        /// <summary><c>hb_vector_t::remove_unordered</c> on the real links.</summary>
+        public void RemoveRealLinkUnordered(int i)
+        {
+            int last = RealLinks.Count - 1;
+            if (i != last) RealLinks[i] = RealLinks[last];
+            RealLinks.RemoveAt(last);
+        }
+
+        public void AddRealLink(int width, uint objIdx, int position) =>
+            RealLinks.Add(new SerializeLink { Width = (byte)width, ObjIdx = (int)objIdx, Position = position });
+
+        /// <summary><c>position_to_index_map</c>.</summary>
+        public Dictionary<int, uint> PositionToIndexMap()
+        {
+            Dictionary<int, uint> r = new(RealLinks.Count);
+            foreach (SerializeLink l in RealLinks) r[l.Position] = (uint)l.ObjIdx;
+            return r;
+        }
+
+        /// <summary><c>dedup_virtual_links</c>.</summary>
+        public void DedupVirtualLinks(List<uint> removed)
+        {
+            if (VirtualLinks.Count <= 1) return;
+            HashSet<int> seen = [];
+            int w = 0;
+            for (int r = 0; r < VirtualLinks.Count; r++)
+            {
+                int objIdx = VirtualLinks[r].ObjIdx;
+                if (!seen.Add(objIdx))
+                {
+                    removed.Add((uint)objIdx);
+                    continue;
+                }
+                VirtualLinks[w++] = VirtualLinks[r];
+            }
+            VirtualLinks.RemoveRange(w, VirtualLinks.Count - w);
+        }
 
         public bool IsShared => Parents.Count > VirtualParents.Count + 1;
 
@@ -147,7 +202,7 @@ internal static class Repacker
         }
     }
 
-    private sealed class Graph
+    private sealed partial class Graph
     {
         public readonly List<Vertex> Vertices = [];
         public List<uint> Ordering = [];
@@ -176,6 +231,7 @@ internal static class Repacker
                 Vertex v = new()
                 {
                     Data = buf.AsSpan(o.Head, o.Tail - o.Head).ToArray(),
+                    Size = o.Tail - o.Head,
                     RealLinks = [.. o.RealLinks],
                     VirtualLinks = [.. o.VirtualLinks],
                 };
@@ -536,14 +592,20 @@ internal static class Repacker
             });
         }
 
-        public uint Duplicate(uint nodeIdx)
+        public uint Duplicate(uint nodeIdx, bool copyTable = false)
         {
             if (nodeIdx >= Vertices.Count) throw new RepackException("out of bounds");
             if (Vertices.Count >= MaxVertices) throw new RepackException("limit");
             _positionsInvalid = true;
             _distanceInvalid = true;
             Vertex child = Vertices[(int)nodeIdx];
-            Vertex clone = new() { Data = child.Data, Distance = child.Distance, Space = child.Space };
+            Vertex clone = new()
+            {
+                Data = copyTable && child.Size != 0 ? child.Bytes.ToArray() : child.Data,
+                Size = child.Size,
+                Distance = child.Distance,
+                Space = child.Space,
+            };
             Vertices.Add(clone);
             uint cloneIdx = (uint)Vertices.Count - 1;
             Ordering.Add(cloneIdx);
@@ -691,7 +753,7 @@ internal static class Repacker
             if (Vertices.Count >= MaxVertices) throw new RepackException("limit");
             _positionsInvalid = true;
             _distanceInvalid = true;
-            Vertices.Add(new Vertex { Data = data });
+            Vertices.Add(new Vertex { Data = data, Size = data.Length });
             uint idx = (uint)Vertices.Count - 1;
             Ordering.Add(idx);
             return idx;
@@ -807,7 +869,7 @@ internal static class Repacker
                 Vertex v = Vertices[(int)i];
                 int start = c.AllocateSize(v.TableSize);
                 if (start < 0) return null;
-                v.Data.CopyTo(c.Span(start, v.TableSize));
+                v.Bytes.CopyTo(c.Span(start, v.TableSize));
                 foreach (SerializeLink link in v.RealLinks)
                 {
                     if (link.Width == 0) continue;
@@ -888,15 +950,15 @@ internal static class Repacker
             AssignSpacesAndSort(g);
             return;
         }
-        // TODO: _presplit_subtables_if_needed (PairPos, MarkBasePos, LigatureSubst splitting).
+        PresplitSubtablesIfNeeded(ctx);
         PromoteExtensionsIfNeeded(ctx);
         g.SortShortestDistanceIfNeeded();
         if (!g.WillOverflow()) return;
         AssignSpacesAndSort(g);
     }
 
-    /// <summary><c>gsubgpos_graph_context_t</c> (without subtable splitting).</summary>
-    private sealed class GsubGposContext
+    /// <summary><c>gsubgpos_graph_context_t</c>.</summary>
+    private sealed partial class GsubGposContext
     {
         public uint TableTag;
         public Graph G = null!;
@@ -906,38 +968,41 @@ internal static class Repacker
 
         public uint ExtensionType => TableTag == OT.OtTags.Gpos ? 9u : 7u;
 
-        private static ushort U16(byte[] d, int o) => (ushort)((d[o] << 8) | d[o + 1]);
-
         public static GsubGposContext? Create(uint tag, Graph g)
         {
-            byte[] root = g.Vertices[(int)g.RootIdx].Data;
-            // GSTAR::sanitize
-            if (root.Length < 10 || U16(root, 0) != 1) return null;
-            int size = U16(root, 2) >= 1 ? 14 : 10;
-            if (root.Length < size) return null;
+            Vertex rootV = g.Vertices[(int)g.RootIdx];
+            byte[] root = rootV.Data;
+            // GSTAR::sanitize (GSUBGPOS::get_size). The offsets themselves are links, so lookupList2 reads 0 and
+            // find_lookups always takes the 16-bit LookupList.
+            if (rootV.Size < 10 || U16(root, 0) != 1) return null;
+            int minor = U16(root, 2);
+            int size = 10 + (minor >= 1 ? 4 : 0) + (minor >= 2 ? 12 : 0);
+            if (rootV.Size < size) return null;
             GsubGposContext c = new() { TableTag = tag, G = g };
             uint list = g.IndexForOffset(g.RootIdx, 8);
             if (list == Invalid) throw new RepackException("invalid");
             c.LookupListIndex = list;
-            byte[] ll = g.Vertices[(int)list].Data;
-            if (ll.Length < 2) return null;
+            Vertex llV = g.Vertices[(int)list];
+            byte[] ll = llV.Data;
+            if (llV.Size < 2) return null;
             int n = U16(ll, 0);
-            if (ll.Length < 2 * n) return null;
+            if (llV.Size < 2 * n) return null;
             for (int i = 0; i < n; i++)
             {
                 uint lookup = g.IndexForOffset(list, 2 + (i * 2));
                 if (lookup == Invalid) throw new RepackException("invalid");
-                if (!LookupSanitize(g.Vertices[(int)lookup].Data)) continue;
+                if (!LookupSanitize(g.Vertices[(int)lookup])) continue;
                 c.Lookups.Add(lookup);
             }
             return c;
         }
 
-        public static bool LookupSanitize(byte[] d)
+        public static bool LookupSanitize(Vertex v)
         {
-            if (d.Length < 6) return false;
+            byte[] d = v.Data;
+            if (v.Size < 6) return false;
             int size = 6 + (2 * U16(d, 4)) + ((U16(d, 2) & 0x10) != 0 ? 2 : 0);
-            return d.Length >= size;
+            return v.Size >= size;
         }
 
         public int NumberOfSubtables(uint lookup) => U16(G.Vertices[(int)lookup].Data, 4);
@@ -964,7 +1029,7 @@ internal static class Repacker
             d[1] = (byte)ExtensionType;
         }
 
-        private uint CreateExtensionSubtable(uint subtable, uint type)
+        public uint CreateExtensionSubtable(uint subtable, uint type)
         {
             byte[] ext = new byte[8];
             ext[1] = 1;

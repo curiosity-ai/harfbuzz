@@ -42,8 +42,6 @@ public sealed class RepackSuiteTests
         }
         foreach (string tag in new[] { "GPOS", "GSUB", "GDEF" }) input.DropTables.Remove(OtTags.T(tag));
         byte[]? result = Subsetter.Subset(face, input);
-        // Needs GSUB LigatureSubst subtable splitting (graph/ligature-graph.hh), not ported yet.
-        if (result is null && name == "duplicate_before_mutation") Assert.Skip("needs repacker subtable splitting");
         Assert.NotNull(result);
         Face subset = new(result);
         foreach ((string tag, bool gsub) in new[] { ("GSUB", true), ("GPOS", false) })

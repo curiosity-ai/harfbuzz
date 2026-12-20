@@ -384,8 +384,11 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
 - [x] Repacker (`hb-repacker.hh`, `graph/graph.hh`, `graph/serialize.hh`): shortest-distance sort with
       priorities, 32-bit spaces, isolation, duplication of shared children, GSUB/GPOS extension promotion;
       `RepackSuiteTests` runs upstream's `repack_tests` (6 of 7 succeed with valid GSUB/GPOS)
-- [ ] Repacker subtable splitting (`graph/pairpos-graph.hh`, `markbasepos-graph.hh`, `ligature-graph.hh`):
-      repack_tests/duplicate_before_mutation needs it (skipped)
+- [x] Repacker subtable splitting (`RepackerSplit.cs`: `_presplit_subtables_if_needed`, `Lookup::split_subtables_if_needed`
+      / `add_sub_tables`, `graph/pairpos-graph.hh` formats 1/2, `markbasepos-graph.hh`, `ligature-graph.hh`,
+      `coverage-graph.hh`, `classdef-graph.hh` with `class_def_size_estimator_t`, `split-helpers.hh`, and the graph
+      helpers `move_child(ren)`, `mutable_index_for_child`, `remap_child`, `unshare_duplicate_children`); all 7
+      `repack_tests` pass and are byte-identical with native 15.2
 - [x] CFF2 without instancing (`Cff/Cff2Subset.cs`: blend operands, vsindex prefixes, subroutine subsetting,
       desubroutinize, hint dropping, FDSelect 3/4, var store copy); the instantiate_cff2*/downgrade_cff2
       suites and the CFF2→CFF1 downgrade need the instancer

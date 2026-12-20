@@ -67,6 +67,8 @@ enums = [
     ("HB_STYLE_TAG_", "StyleTag"),
     ("HB_OT_METRICS_TAG_", "MetricsTag"),
     ("HB_OT_LAYOUT_BASELINE_TAG_", "LayoutBaselineTag"),
+    ("HB_OT_BITS_TAG_", "OtBitsTag"),
+    ("HB_OT_NUMBER_TAG_", "OtNumberTag"),
 ]
 for prefix, cs in enums:
     src = re.sub(r"\b" + prefix + r"([A-Z0-9_]+)\b", lambda m, cs=cs: f"{cs}.{pascal(m.group(1))}", src)

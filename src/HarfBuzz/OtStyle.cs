@@ -99,18 +99,21 @@ public static class OtStyle
         }
     }
 
-    /// <summary>post's italicAngle, if post sanitizes (<c>post::sanitize</c>).</summary>
-    private static float PostItalicAngle(Face face)
+    /// <summary>post's italicAngle, if post sanitizes.</summary>
+    private static float PostItalicAngle(Face face) => R.I32(SanitizedPost(face), 4) / 65536f;
+
+    /// <summary>The post table if it passes <c>post::sanitize</c>, else empty.</summary>
+    internal static ReadOnlySpan<byte> SanitizedPost(Face face)
     {
         ReadOnlySpan<byte> t = face.ReferenceTable(Tag.Create("post")).Span;
         if (t.Length < 32)
         {
-            return 0;
+            return default;
         }
         uint version = R.U32(t, 0);
         bool ok = version is 0x00010000 or 0x00030000
             || (version == 0x00020000 && t.Length >= 34 && t.Length - 34 >= R.U16(t, 32) * 2);
-        return ok ? R.I32(t, 4) / 65536f : 0;
+        return ok ? t : default;
     }
 
     /// <summary><c>STAT::get_value</c> on the sanitized table.</summary>

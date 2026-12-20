@@ -17,6 +17,8 @@ internal static partial class HbApi
     public static void g_assert_true(bool b) => Assert.True(b);
     public static void g_assert_false(bool b) => Assert.False(b);
     public static void g_assert_true(object? o) => Assert.NotNull(o);
+    public static void g_assert_true(ulong v) => Assert.NotEqual(0ul, v);
+    public static void g_assert_false(ulong v) => Assert.Equal(0ul, v);
     public static void g_assert_cmpint(bool a, string op, bool b) => Cmp(a ? 1 : 0, op, b ? 1 : 0);
     public static void g_assert_nonnull(object? o) => Assert.NotNull(o);
     public static void g_assert_null(object? o) => Assert.Null(o);

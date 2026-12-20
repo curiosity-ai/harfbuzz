@@ -44,6 +44,16 @@ public static class DirectionExtensions
             _ => Direction.Invalid,
         };
     }
+
+    /// <summary><c>hb_direction_to_string</c>: "ltr", "rtl", "ttb", "btt" or "invalid".</summary>
+    public static string ToHbString(this Direction d) => d switch
+    {
+        Direction.LeftToRight => "ltr",
+        Direction.RightToLeft => "rtl",
+        Direction.TopToBottom => "ttb",
+        Direction.BottomToTop => "btt",
+        _ => "invalid",
+    };
 }
 
 /// <summary>An ISO 15924 script (<c>hb_script_t</c>): the tag with its first letter upper case, e.g. 'Arab'.</summary>
@@ -310,6 +320,39 @@ public readonly record struct Feature(Tag Tag, uint Value, uint Start = Feature.
         TryParse(s, out var f) ? f : throw new FormatException($"Invalid feature '{s}'.");
 
     public bool IsGlobal => Start == GlobalStart && End == GlobalEnd;
+
+    /// <summary><c>hb_feature_to_string</c>: the syntax <see cref="TryParse"/> reads ("-liga", "kern[3:5]=2").</summary>
+    public override string ToString()
+    {
+        var sb = new System.Text.StringBuilder();
+        if (Value == 0)
+        {
+            sb.Append('-');
+        }
+        sb.Append(Tag.ToString().TrimEnd(' '));
+        if (!IsGlobal)
+        {
+            sb.Append('[');
+            if (Start != 0)
+            {
+                sb.Append(Start);
+            }
+            if (End != unchecked(Start + 1))
+            {
+                sb.Append(':');
+                if (End != GlobalEnd)
+                {
+                    sb.Append(End);
+                }
+            }
+            sb.Append(']');
+        }
+        if (Value > 1)
+        {
+            sb.Append('=').Append(Value);
+        }
+        return sb.ToString();
+    }
 }
 
 /// <summary>A font variation setting (<c>hb_variation_t</c>).</summary>
@@ -338,6 +381,26 @@ public readonly record struct Variation(Tag Tag, float Value)
         }
         variation = new Variation(tag, (float)value);
         return true;
+    }
+
+    /// <summary><c>hb_variation_to_string</c>: "wght=500" (the value as C's %g prints it).</summary>
+    public override string ToString() =>
+        Tag.ToString().TrimEnd(' ') + "=" + FormatG((double)Value);
+
+    /// <summary>printf's %g: six significant digits, trailing zeros dropped.</summary>
+    internal static string FormatG(double v)
+    {
+        string s = v.ToString("G6", System.Globalization.CultureInfo.InvariantCulture);
+        int e = s.IndexOf('E');
+        if (e < 0)
+        {
+            return s;
+        }
+        // .NET writes 1E+06 / 1E-05; C writes 1e+06 / 1e-05 (at least two exponent digits).
+        string mantissa = s[..e];
+        char sign = s[e + 1];
+        string digits = s[(e + 2)..].TrimStart('0').PadLeft(2, '0');
+        return mantissa + "e" + sign + digits;
     }
 }
 

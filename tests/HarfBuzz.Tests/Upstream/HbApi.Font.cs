@@ -97,3 +97,9 @@ internal static partial class HbApi
     public static void hb_face_set_glyph_count(Face face, uint count) => face.SetGlyphCount((int)count);
     public static void hb_face_set_index(Face face, uint index) => face.SetIndex((int)index);
 }
+
+internal static partial class HbApi
+{
+    public static uint hb_ot_fetch_bits(Face face, OtBitsTag tag) => OtFetch.GetBits(face, tag);
+    public static int hb_ot_fetch_number(Face face, OtNumberTag tag) => OtFetch.GetNumber(face, tag);
+}

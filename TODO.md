@@ -419,6 +419,8 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       INDEX is shorter than the face)
 - [x] BASE instancing (`BASE::subset_varstore`: instanced store, remapped `base_variation_idx_map`); the
       NotoSansCJK-VF / NotoSerifHK BASE instances are byte-identical with native 15.2
+- [x] cvar partial instancing (`cvar::subset`: decompile, instantiate, compile without shared points); the
+      Muli, Comfortaa, Selawik and TestCVARGVAR instances are byte-identical with native 15.2
 - [ ] Instancer still missing: layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)

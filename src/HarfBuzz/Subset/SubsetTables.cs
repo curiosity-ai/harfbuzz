@@ -93,8 +93,9 @@ internal static class SubsetTables
                 {
                     handled = true;
                     result = Subsetter.Passthrough(plan, tag);
+                    return null;
                 }
-                return null; // TODO(instancer)
+                return Var.CvarInstancer.Subset;
             // hb-subset-table-cff.cc
             case "CFF ": return Cff.Cff1Subset.Subset;
             case "CFF2": return Cff.Cff2Subset.Subset;

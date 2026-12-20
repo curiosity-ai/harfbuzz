@@ -347,6 +347,38 @@ internal static class TupleVariationReader
 /// <summary>cvar: the cvt with the instance's deltas applied (<c>cvar::add_cvt_and_apply_deltas</c>).</summary>
 internal static class CvarInstancer
 {
+    /// <summary><c>cvar::subset</c>: partial instancing of the cvt variations.</summary>
+    public static bool Subset(SubsetContext c)
+    {
+        SubsetPlan plan = c.Plan;
+        byte[] t = c.SourceArray;
+        if (t.Length < 8 || R.U16(t, 0) != 1)
+        {
+            c.Serializer.Err(SerializeError.Other);
+            return false;
+        }
+        if (plan.AllAxesPinned) return false;
+        int axisCount = plan.AxesOldIndexTagMap.Count;
+        int pointCount = plan.Source.Table(OtTags.T("cvt ")).Length / 2;
+        long budget = Math.Max((long)t.Length * 64, 1L << 20);
+
+        // decompile_tuple_variations
+        List<int> sharedIndices = [];
+        TupleVariationReader.Iterator it = new(t, 4, t.Length, axisCount, 0);
+        if (!it.GetSharedIndices(sharedIndices) || !it.IsValid()) return false;
+        TupleVariations vars = new();
+        if (!vars.CreateFromTupleVarData(t, ref it, axisCount, pointCount, false, plan.AxesOldIndexTagMap, sharedIndices, default, false, ref budget))
+            return false;
+        if (!vars.Instantiate(plan.AxesLocation, plan.AxesTripleDistances)) return false;
+        if (!vars.CompileBytes(plan.AxesIndexMap, plan.AxesOldIndexTagMap, false)) return false;
+
+        // serialize
+        if (vars.IsEmpty) return false;
+        Serializer s = c.Serializer;
+        if (s.Embed(t.AsSpan(0, 4)) < 0) return false;
+        return vars.Serialize(s, false);
+    }
+
     public static bool AddCvtAndApplyDeltas(SubsetPlan plan)
     {
         ReadOnlySpan<byte> cvt = plan.Source.Table(OtTags.T("cvt "));

@@ -192,6 +192,86 @@ public sealed partial class Font
 
     /// <summary>Normalized variation coordinates (F2DOT14 as int), one per fvar axis.</summary>
     internal ReadOnlySpan<int> Coords => _coords;
+
+    /// <summary>
+    /// Caches of values that depend on the variation coordinates (<c>hb_ot_font_t</c>'s advance caches,
+    /// <c>hb_cache_t&lt;24, 16&gt;</c>, and the HVAR/VVAR/GDEF variation stores' region scalar caches), valid for one
+    /// coordinate array of one face. Each entry is one 32-bit word or a float that is set to the only value it
+    /// can have, so threads shaping with the font share them without locks.
+    /// </summary>
+    internal sealed class VarCache(int[] coords, OT.OtFace ot)
+    {
+        public const int Size = 256;
+        public readonly int[] CoordsKey = coords;
+        public readonly OT.OtFace Ot = ot;
+        private readonly uint[] _h = NewAdvanceCache(), _v = NewAdvanceCache();
+        private float[]? _hScalars, _vScalars, _gdefScalars;
+
+        private static uint[] NewAdvanceCache()
+        {
+            var a = new uint[Size];
+            a.AsSpan().Fill(uint.MaxValue);
+            return a;
+        }
+
+        public float[] HScalars => _hScalars ??= ScalarsOf(Ot.Hvar);
+
+        public float[] VScalars => _vScalars ??= ScalarsOf(Ot.Vvar);
+
+        public float[] GdefScalars => _gdefScalars ??= OT.Var.ItemVariationStore.CreateScalarCache(Ot.Gdef.Table, Ot.Gdef.VarStore);
+
+        private static float[] ScalarsOf(ReadOnlySpan<byte> hvar) =>
+            R.U16(hvar, 0) == 1 ? OT.Var.ItemVariationStore.CreateScalarCache(hvar, (int)R.U32(hvar, 4)) : [];
+
+        /// <summary><c>hb_cache_t&lt;24, 16&gt;::get</c>.</summary>
+        public static bool TryGet(uint[] cache, uint glyph, out int value)
+        {
+            uint v = cache[glyph & (Size - 1)];
+            value = (int)(v & 0xFFFF);
+            return ((glyph >> 24) | ((v >> 16) ^ (glyph >> 8)) | (v == uint.MaxValue ? 1u : 0u)) == 0;
+        }
+
+        /// <summary><c>hb_cache_t&lt;24, 16&gt;::set</c>: advances outside 16 bits are not cached.</summary>
+        public static void Set(uint[] cache, uint glyph, int value)
+        {
+            if (((glyph >> 24) | ((uint)value >> 16)) != 0)
+            {
+                return;
+            }
+            cache[glyph & (Size - 1)] = ((glyph >> 8) << 16) | (uint)value;
+        }
+
+        public uint[] Advances(bool vertical) => vertical ? _v : _h;
+    }
+
+    private VarCache? _varCache;
+
+    /// <summary>The <see cref="VarCache"/> for the current coordinates (made when they change).</summary>
+    internal VarCache GetVarCache()
+    {
+        VarCache? c = _varCache;
+        OT.OtFace ot = Ot;
+        if (c is null || !ReferenceEquals(c.CoordsKey, _coords) || !ReferenceEquals(c.Ot, ot))
+        {
+            c = new VarCache(_coords, ot);
+            _varCache = c;
+        }
+        return c;
+    }
+
+    /// <summary>The unscaled advance of <paramref name="glyph"/> with variations, through the advance cache.</summary>
+    private int AdvanceWithVariations(uint glyph, int advance, bool vertical)
+    {
+        VarCache cache = GetVarCache();
+        uint[] advances = cache.Advances(vertical);
+        if (VarCache.TryGet(advances, glyph, out int v))
+        {
+            return v;
+        }
+        v = OT.Var.Hvar.AdvanceWithVariations(this, glyph, advance, vertical, vertical ? cache.VScalars : cache.HScalars);
+        VarCache.Set(advances, glyph, v);
+        return v;
+    }
     internal bool HasNonzeroCoords { get; private set; }
 
     public void SetScale(int xScale, int yScale)
@@ -523,7 +603,7 @@ public sealed partial class Font
             int v = hmtx.GetAdvance(glyph);
             if (HasNonzeroCoords)
             {
-                v = OT.Var.Hvar.AdvanceWithVariations(this, glyph, v, vertical: false);
+                v = AdvanceWithVariations(glyph, v, vertical: false);
             }
             advance = EmScaleX(v);
         }
@@ -573,7 +653,7 @@ public sealed partial class Font
             int v = vmtx.GetAdvance(glyph);
             if (HasNonzeroCoords)
             {
-                v = OT.Var.Hvar.AdvanceWithVariations(this, glyph, v, vertical: true);
+                v = AdvanceWithVariations(glyph, v, vertical: true);
             }
             advance = EmScaleY(-v);
         }

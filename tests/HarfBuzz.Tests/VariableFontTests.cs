@@ -163,6 +163,64 @@ public class VariableFontTests
         Assert.Equal("M 43e358bf 440fa9bc", Bits(varc, 1)[0]);
     }
 
+    // The advance and variation-store scalar caches belong to one set of coordinates: shaping with one font while
+    // its variations change gives each instance's own advances and GPOS deltas. Expected output from HarfBuzz 15.2.
+    [Fact]
+    public void VariationCachesFollowCoordinateChanges()
+    {
+        string path = Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/subset/data/fonts/Roboto-Variable.ttf");
+        var font = new Font(new Face(File.ReadAllBytes(path)));
+        var buffer = new Buffer();
+        string Shape(string variations)
+        {
+            font.SetVariations([.. variations.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(v => Variation.TryParse(v, out Variation x) ? x : throw new FormatException(v))]);
+            buffer.ClearContents();
+            buffer.AddUtf16("AVATAR Typography: Wave, Tower");
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer);
+            return buffer.SerializeGlyphs(font, SerializeFlags.NoClusters | SerializeFlags.GlyphFlags);
+        }
+        const string bold = "[gid37+1296|gid58+1263#1|gid37+1253#1|gid56+1162#1|gid37+1376#1|gid54+1312|gid4+455|gid56+1190#1|gid93+1031#1|gid84+1152|gid83+1156|gid75+1170|gid86+717|gid69+1096#1|gid84+1152|gid76+1147|gid93+1031|gid30+577|gid4+509|gid59+1759|gid69+1081#1|gid90+1024#1|gid73+1106#1|gid16+504|gid4+455|gid56+1096#1|gid83+1156#1|gid91+1504|gid73+1106|gid86+750]";
+        const string regular = "[gid37+1249|gid58+1229#1|gid37+1207#1|gid56+1143#1|gid37+1336#1|gid54+1262|gid4+468|gid56+1150#1|gid93+969#1|gid84+1150|gid83+1168|gid75+1150|gid86+654|gid69+1114#1|gid84+1150|gid76+1128|gid93+969|gid30+496|gid4+508|gid59+1784|gid69+1099#1|gid90+979#1|gid73+1086#1|gid16+403|gid4+468|gid56+1123#1|gid83+1168#1|gid91+1539|gid73+1086|gid86+694]";
+        const string lightCondensed = "[gid37+1068|gid58+1064#1|gid37+1026#1|gid56+1019#1|gid37+1155#1|gid54+1161|gid4+428|gid56+1026#1|gid93+880#1|gid84+1024|gid83+1034|gid75+1025|gid86+594|gid69+991#1|gid84+1024|gid76+1013|gid93+880|gid30+416|gid4+468|gid59+1597|gid69+976#1|gid90+879#1|gid73+962#1|gid16+393|gid4+428|gid56+999#1|gid83+1034#1|gid91+1379|gid73+962|gid86+634]";
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(bold, Shape("wght=700"));
+            Assert.Equal(regular, Shape(""));
+            Assert.Equal(lightCondensed, Shape("wght=300,wdth=80"));
+        }
+    }
+
+    [Fact]
+    public void SteadyStateShapingOfAVariableInstanceDoesNotAllocate()
+    {
+        var debuggable = (System.Diagnostics.DebuggableAttribute?)Attribute.GetCustomAttribute(
+            typeof(Shaper).Assembly, typeof(System.Diagnostics.DebuggableAttribute));
+        if (debuggable?.IsJITOptimizerDisabled == true)
+        {
+            Assert.Skip("Allocation-free shaping is only guaranteed for optimized builds; run with -c Release.");
+        }
+        string path = Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/subset/data/fonts/Roboto-Variable.ttf");
+        var font = new Font(new Face(File.ReadAllBytes(path)));
+        font.SetVariations([new Variation(Tag.Create("wght"), 700)]);
+        var buffer = new Buffer();
+        void Shape()
+        {
+            buffer.ClearContents();
+            buffer.AddUtf16("AVATAR Typography: Wave, Tower");
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer);
+        }
+        Shape();
+        Shape();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 3; i++)
+        {
+            Shape();
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     private static List<string> Bits(Font font, uint glyph)
     {
         var sink = new BitsSink { Lines = [] };

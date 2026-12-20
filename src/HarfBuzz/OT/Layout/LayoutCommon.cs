@@ -398,13 +398,14 @@ internal static class Device
         return (int)(delta * (long)scale / ppem);
     }
 
-    private static float VariationDelta(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore)
+    private static float VariationDelta(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore, float[]? scalars)
     {
         uint outer = R.U16(t, d), inner = R.U16(t, d + 2);
-        return ItemVariationStore.GetDelta(gdef, varStore, outer, inner, font.Coords);
+        return ItemVariationStore.GetDelta(gdef, varStore, outer, inner, font.Coords, scalars);
     }
 
-    public static int GetXDelta(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore)
+    /// <summary>The x delta of a Device or VariationIndex table; <paramref name="scalars"/> is a region scalar cache of <paramref name="varStore"/>.</summary>
+    public static int GetXDelta(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore, float[]? scalars = null)
     {
         if (d <= 0)
         {
@@ -415,13 +416,14 @@ internal static class Device
             case 1 or 2 or 3:
                 return HintingDelta(t, d, font.XPpem, font.XScale);
             case 0x8000:
-                return !font.HasNonzeroCoords ? 0 : font.EmScalefX(VariationDelta(t, d, font, gdef, varStore));
+                return !font.HasNonzeroCoords ? 0 : font.EmScalefX(VariationDelta(t, d, font, gdef, varStore, scalars));
             default:
                 return 0;
         }
     }
 
-    public static int GetYDelta(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore)
+    /// <inheritdoc cref="GetXDelta"/>
+    public static int GetYDelta(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore, float[]? scalars = null)
     {
         if (d <= 0)
         {
@@ -432,7 +434,7 @@ internal static class Device
             case 1 or 2 or 3:
                 return HintingDelta(t, d, font.YPpem, font.YScale);
             case 0x8000:
-                return !font.HasNonzeroCoords ? 0 : font.EmScalefY(VariationDelta(t, d, font, gdef, varStore));
+                return !font.HasNonzeroCoords ? 0 : font.EmScalefY(VariationDelta(t, d, font, gdef, varStore, scalars));
             default:
                 return 0;
         }
@@ -440,12 +442,12 @@ internal static class Device
 
     public static float GetXDeltaF(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore) =>
         R.U16(t, d + 4) == 0x8000
-            ? (!font.HasNonzeroCoords ? 0f : VariationDelta(t, d, font, gdef, varStore) * font.XMultF)
+            ? (!font.HasNonzeroCoords ? 0f : VariationDelta(t, d, font, gdef, varStore, null) * font.XMultF)
             : GetXDelta(t, d, font, gdef, varStore);
 
     public static float GetYDeltaF(ReadOnlySpan<byte> t, int d, Font font, ReadOnlySpan<byte> gdef, int varStore) =>
         R.U16(t, d + 4) == 0x8000
-            ? (!font.HasNonzeroCoords ? 0f : VariationDelta(t, d, font, gdef, varStore) * font.YMultF)
+            ? (!font.HasNonzeroCoords ? 0f : VariationDelta(t, d, font, gdef, varStore, null) * font.YMultF)
             : GetYDelta(t, d, font, gdef, varStore);
 }
 

@@ -17,8 +17,25 @@ internal static class ItemVariationStore
     public static double GetDeltaDouble(ReadOnlySpan<byte> t, int store, uint varIdx, ReadOnlySpan<int> coords) =>
         GetDelta<double>(t, store, varIdx >> 16, varIdx & 0xFFFF, coords);
 
+    /// <summary><c>get_delta (outer, inner, coords, cache)</c> with a region scalar cache (<see cref="CreateScalarCache"/>).</summary>
+    public static float GetDelta(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords, float[]? scalars) =>
+        GetDelta<float>(t, store, outer, inner, coords, scalars);
+
+    /// <summary>
+    /// <c>hb_scalar_cache_t</c> for the store's region list: one scalar per region, NaN until computed. The scalars
+    /// depend only on the coordinates, so a cache is valid for one set of coordinates.
+    /// </summary>
+    public static float[] CreateScalarCache(ReadOnlySpan<byte> t, int store)
+    {
+        int regionList = store <= 0 || R.U16(t, store) != 1 ? 0 : (int)R.U32(t, store + 2);
+        int count = regionList > 0 ? R.U16(t, store + regionList + 2) : 0;
+        var cache = new float[count];
+        cache.AsSpan().Fill(float.NaN);
+        return cache;
+    }
+
     /// <summary><c>ItemVariationStore::get_delta&lt;Float&gt;</c>.</summary>
-    public static T GetDelta<T>(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords)
+    public static T GetDelta<T>(ReadOnlySpan<byte> t, int store, uint outer, uint inner, ReadOnlySpan<int> coords, float[]? scalars = null)
         where T : System.Numerics.IFloatingPointIeee754<T>
     {
         if (store <= 0 || R.U16(t, store) != 1)
@@ -57,7 +74,7 @@ internal static class ItemVariationStore
         int i = 0;
         for (; i < lcount; i++, p += 4)
         {
-            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
+            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords, scalars);
             if (s != 0)
             {
                 delta += T.CreateTruncating(s) * T.CreateTruncating(R.I32(t, p));
@@ -65,7 +82,7 @@ internal static class ItemVariationStore
         }
         for (; i < scount; i++, p += 2)
         {
-            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
+            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords, scalars);
             if (s != 0)
             {
                 delta += T.CreateTruncating(s) * T.CreateTruncating(R.I16(t, p));
@@ -73,13 +90,28 @@ internal static class ItemVariationStore
         }
         for (; i < regionIndexCount; i++, p++)
         {
-            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords);
+            float s = EvaluateRegion(t, rl, R.U16(t, data + 6 + (i * 2)), coords, scalars);
             if (s != 0)
             {
                 delta += T.CreateTruncating(s) * T.CreateTruncating(R.I8(t, p));
             }
         }
         return delta;
+    }
+
+    private static float EvaluateRegion(ReadOnlySpan<byte> t, int regionList, int regionIndex, ReadOnlySpan<int> coords, float[]? scalars)
+    {
+        if (scalars is null || (uint)regionIndex >= (uint)scalars.Length)
+        {
+            return EvaluateRegion(t, regionList, regionIndex, coords);
+        }
+        float v = scalars[regionIndex];
+        if (float.IsNaN(v))
+        {
+            v = EvaluateRegion(t, regionList, regionIndex, coords);
+            scalars[regionIndex] = v;
+        }
+        return v;
     }
 
     internal static float EvaluateRegion(ReadOnlySpan<byte> t, int regionList, int regionIndex, ReadOnlySpan<int> coords)
@@ -607,7 +639,7 @@ internal static class Hvar
             LayoutSanitize.Offset32(ref c, field, 0, static (ref Sanitizer c, long p) => DeltaSetIndexMap.Sanitize(ref c, p));
     }
 
-    public static int AdvanceWithVariations(Font font, uint glyph, int advance, bool vertical)
+    public static int AdvanceWithVariations(Font font, uint glyph, int advance, bool vertical, float[]? scalars = null)
     {
         Face face = font.Face;
         ReadOnlySpan<byte> t = vertical ? face.Ot.Vvar : face.Ot.Hvar;
@@ -619,7 +651,7 @@ internal static class Hvar
                 return advance;
             }
             uint varIdx = DeltaSetIndexMap.Map(t, advMap, glyph);
-            float delta = ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx, font.Coords);
+            float delta = ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx >> 16, varIdx & 0xFFFF, font.Coords, scalars);
             // hb_clamp_to<unsigned> (advance + roundf (delta)): a float sum clamped to unsigned, which the caller
             // then reads as an hb_position_t (wrapping past INT32_MAX).
             float sum = advance + HbMath.RoundF(delta);

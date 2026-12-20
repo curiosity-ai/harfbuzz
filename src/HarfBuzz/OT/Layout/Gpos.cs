@@ -36,9 +36,13 @@ internal sealed partial class ApplyContext
         return o == 0 || !LazySanitize(at, baseOffset, 2, anchor: false) ? 0 : baseOffset + o;
     }
 
-    private int XDelta(int device) => Device.GetXDelta(T, device, Font, Gdef.Table, Gdef.VarStore);
+    // The GDEF variation store's region scalars are cached per font and coordinates (HarfBuzz's apply context
+    // var_store_cache, which lasts one call: the scalars are the same).
+    private int XDelta(int device) => Device.GetXDelta(T, device, Font, Gdef.Table, Gdef.VarStore, GdefScalars());
 
-    private int YDelta(int device) => Device.GetYDelta(T, device, Font, Gdef.Table, Gdef.VarStore);
+    private int YDelta(int device) => Device.GetYDelta(T, device, Font, Gdef.Table, Gdef.VarStore, GdefScalars());
+
+    private float[]? GdefScalars() => Font.HasNonzeroCoords && ReferenceEquals(Gdef, Font.Face.Ot.Gdef) ? Font.GetVarCache().GdefScalars : null;
 
     /// <summary><c>ValueFormat::apply_value</c>.</summary>
     private bool ApplyValue(uint format, int baseOffset, int values, ref GlyphPosition pos)

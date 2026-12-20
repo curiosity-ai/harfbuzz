@@ -5,6 +5,7 @@
   <ItemGroup>
     <None Include="Fonts/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="HarfBuzzReference.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="RasterReference.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Hinting/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="HintingFonts/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ShapingFonts/**/*" CopyToOutputDirectory="PreserveNewest" />

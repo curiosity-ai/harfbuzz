@@ -866,6 +866,7 @@ internal sealed class Cff2
             Ivs = pd.Ivs,
             Budget = budget,
         };
+        long startBudget = budget;
         TryIndexItem(t, _charStrings, glyph, out int start, out int length);
         env.Str = R.Slice(t, start, length);
         env.StrStart = start;
@@ -873,7 +874,9 @@ internal sealed class Cff2
         try
         {
             bool ok = RunCharstring(ref env, ref param, calls);
-            budget = env.Budget;
+            // The caller's budget is live: the outline sink may have charged it meanwhile (hb-raster's
+            // flattening does), so apply what the charstring spent rather than overwrite it.
+            budget += env.Budget - startBudget;
             return ok;
         }
         finally

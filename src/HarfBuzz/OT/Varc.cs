@@ -200,13 +200,16 @@ internal static class Varc
             Decycler = new Color.Colr.Decycler(path),
         };
         var leaf = new DrawLeaf(transform);
+        long startBudget = budget;
         try
         {
             return GetPathAt(ref c, ref leaf, ref sink, glyph, font.Coords, PaintTransform.Identity, NotCovered);
         }
         finally
         {
-            budget = c.Budget;
+            // The session's budget is live: the outline sink may have charged it meanwhile (hb-raster's
+            // flattening does), so apply what the records and leaves spent rather than overwrite it.
+            budget += c.Budget - startBudget;
             ArrayPool<uint>.Shared.Return(pathArray);
         }
     }

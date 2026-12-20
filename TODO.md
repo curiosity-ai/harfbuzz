@@ -501,3 +501,46 @@ MSL and HLSL sources, as the C API returns them), `GpuBlob` (recyclable encode o
 | hb-draw, hb-raster-draw | `Outline.cs`, `Raster/*.cs` |
 | util/hb-shape | `tools/HbShape`, `tests/HarfBuzz.Tests/ShapeSuite/HbShape.cs` |
 | (not HarfBuzz) pixel-space convenience shaper and font matching for GPUI | `Shaping/TextShaper.cs`, `FontFace.cs`, `Collection/` |
+
+## hb-raster and hb-vector (`Raster/HbRaster/`, `Vector/`)
+
+Ports of HarfBuzz 15.2's output libraries, with the public API of hb-raster.h and hb-vector.h.
+They are separate from `GlyphRasterizer`/`ColorGlyphRasterizer`, which match swash for GPUI and are
+unchanged (their golden tests pass). Neither library renders SVG-in-OpenType glyphs in 15.2 (raster
+paints BGRA/PNG images, vector SVG embeds PNG images), so neither does the port.
+
+| C++ | C# |
+|---|---|
+| hb-raster-image.cc, hb-raster.hh (PNG via libpng) | `Raster/HbRaster/RasterImage.cs`, `PngCodec.cs` (managed PNG codec emulating libpng's checks) |
+| hb-raster-draw.cc (24.8 edges, area/cover sweep, flattening, budgets) | `Raster/HbRaster/RasterDraw.cs` |
+| hb-raster-paint.cc (surfaces, clips, gradients, images, composite modes) | `Raster/HbRaster/RasterPaint.cs` |
+| hb-vector-buf.hh | `Vector/VectorBuffer.cs` |
+| hb-vector-path.cc/hh, hb-vector-internal.hh | `Vector/VectorPath.cs`, `VectorDraw.cs` (`VectorInternal`) |
+| hb-vector-draw.cc | `Vector/VectorDraw.cs` |
+| hb-vector-paint.cc/hh | `Vector/VectorPaint.cs` |
+| hb-vector-paint-svg.cc | `Vector/VectorPaint.Svg.cs` |
+| hb-vector-paint-pdf.cc, hb-vector-paint-pdf-image.hh, hb-zlib (System.IO.Compression) | `Vector/VectorPaint.Pdf.cs` |
+| hb-draw.cc state machine, hb_draw_line/rectangle/circle | `DrawState.cs` (`DrawStateMachine`, `DrawSession`, `DrawShapes`) |
+| hb-paint.cc color-line helpers shared by raster and vector | `PaintHelpers.cs`, `HbFloat.cs` (hb's `roundf` is `floor (x + .5)`) |
+
+Shared changes: CFF1/CFF2/VARC interpreters add their budget spend to the caller's budget instead of
+overwriting it (a sink that charges while drawing, as the raster flattener does, kept its charges
+lost); COLR uses a class paint funcs' own live budget (`IPaintBudget`) and `fill_glyph` (`IPaintFillGlyph`).
+
+Validation (all pass, `HbRaster`/`HbVector` test namespaces):
+- `RasterReferenceTests`: draw and paint of every glyph (≤400) of 37 fonts (`scripts/raster-oracle/fonts.txt`),
+  upright and sheared, against native 15.2 built from `.references` (`scripts/raster-oracle/rasterdump.c`):
+  extents, pixel hash and budget left are bit-exact.
+- `RasterApiTests` (test/api/test-raster.cc, 33 cases) and `RasterPaintInternalTests` (src/test-raster-paint.cc).
+- `VectorGoldenTests`: test/vector basic.tests and varc.tests (29 SVG/PDF documents) byte for byte, through a
+  port of util/vector-output.hh.
+- `VectorReferenceTests`: SVG and PDF draw and paint of every glyph (≤160) of the same 37 fonts against
+  native 15.2 (`scripts/vector-oracle/vectordump.c`): 9 232 documents, length, hash and budget.
+- Ports of every test/vector/test-vector-*.c program (`Vector*Tests`). src/test-vector.cc tests
+  `hb_vector_t`, the container, not hb-vector: nothing to port.
+
+Tolerances: PDF image streams that hb deflates (`compress2 (Z_BEST_SPEED)`, images of 256 bytes or
+more) are deflated with `ZLibStream` (zlib-ng), whose bytes differ: such documents (28 of the 9 232)
+are compared by their inflated streams, with `/Length` and the xref table left out. `RasterImage.SerializeToPngOrFail`
+writes the same pixels as libpng but not the same PNG bytes. `render` returns a new `byte[]`, so there is
+no `recycle_blob`.

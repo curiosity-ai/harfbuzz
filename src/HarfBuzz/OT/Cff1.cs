@@ -531,9 +531,12 @@ internal sealed class Cff1
         try
         {
             var env = new Cff2.CsEnv { Args = argArray.AsSpan(0, ArgStackSize), Budget = budget };
+            long startBudget = budget;
             Setup(ref env, t, glyph, inSeac);
             bool ok = Cff2.RunCharstring(ref env, ref param, callArray.AsSpan(0, MaxCallLimit));
-            budget = env.Budget;
+            // The caller's budget is live: the outline sink may have charged it meanwhile, so apply
+            // what the charstring spent rather than overwrite it.
+            budget += env.Budget - startBudget;
             return ok;
         }
         finally

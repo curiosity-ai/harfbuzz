@@ -25,7 +25,7 @@ namespace HarfBuzz.Gpu;
 /// clip), images are not supported (the encode fails), groups nest at most 4 deep and a layer is clipped
 /// by at most 3 outlines.
 /// </remarks>
-public sealed class GpuPaint : IPaintFuncs
+public sealed class GpuPaint : IPaintFuncs, IPaintBudget
 {
     private const short OpLayerSolid = 0;
     private const short OpLayerGradient = 1;
@@ -158,6 +158,8 @@ public sealed class GpuPaint : IPaintFuncs
     public long BudgetRemaining => _budgetRemaining;
 
     internal ref long BudgetRemainingRef => ref _budgetRemaining;
+
+    ref long IPaintBudget.PaintBudgetRemaining() => ref _budgetRemaining;
 
     private void RechargeBudget() =>
         _budgetRemaining = _budget == GpuBudget.Default ? GpuBudget.Glyph : _budget;

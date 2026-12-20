@@ -872,7 +872,9 @@ internal sealed partial class ApplyContext
         uint glyph = Buffer.Cur().Codepoint;
         foreach (ref readonly SubtableAccel s in l.Accels.AsSpan())
         {
-            if (s.Offset == 0 || !s.Digest.MayHave(glyph))
+            // Every subtable starts with its first glyph's coverage (block 0 of its cache) and returns false when
+            // the glyph is not covered: a glyph the cache already knows is not covered skips the dispatch.
+            if (s.Offset == 0 || !s.Digest.MayHave(glyph) || (s.Cache is { } cache && MappingCache.IsCachedMiss(cache, glyph)))
             {
                 continue;
             }

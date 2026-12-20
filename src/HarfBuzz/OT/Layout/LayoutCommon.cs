@@ -55,6 +55,11 @@ internal static class MappingCache
         return ((key >> 16) | ((v >> 8) ^ (key >> 8)) | (v == Empty ? 1u : 0u)) == 0;
     }
 
+    /// <summary>Whether block 0 holds <see cref="MaxValue"/> (not covered) for <paramref name="key"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsCachedMiss(ushort[] cache, uint key) =>
+        key < 0xFF00 && cache[(int)(key & (Size - 1))] == (ushort)(key | MaxValue); // keys from 0xFF00 would read Empty as a miss
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Set(ushort[] cache, int block, uint key, uint value)
     {

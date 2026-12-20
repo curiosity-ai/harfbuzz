@@ -12,7 +12,7 @@ internal static partial class SubsetPlanVar
         return plan.UserAxesLocation.Count == 0;
     }
 
-    public static void CollectBaseVariationIndices(SubsetPlan plan) => _ = plan;
+    public static void CollectBaseVariationIndices(SubsetPlan plan) => Tables.BaseSubset.CollectVariationIndices(plan);
 
     public static void CollectLayoutVariationIndices(SubsetPlan plan) => Var.LayoutVarIndices.Collect(plan);
 
@@ -23,11 +23,7 @@ internal static partial class SubsetPlanVar
 
 internal static partial class SubsetClosures
 {
-    public static void MathClosure(SubsetPlan plan, Set glyphset)
-    {
-        _ = plan;
-        _ = glyphset;
-    }
+    public static void MathClosure(SubsetPlan plan, Set glyphset) => Tables.MathSubset.Closure(plan, glyphset);
 
     public static void ColrClosure(SubsetPlan plan, Set glyphset) => Tables.ColrClosure.Closure(plan, glyphset);
 

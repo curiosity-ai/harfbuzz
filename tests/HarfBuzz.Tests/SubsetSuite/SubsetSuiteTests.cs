@@ -63,10 +63,10 @@ public sealed class SubsetSuiteTests
         ["sbix"] = 12, // of 12
         ["colr"] = 28, // of 28
         ["colr_glyphs"] = 4, // of 4
-        ["math"] = 0, // of 12
-        ["math_coverage_offset"] = 0, // of 5
-        ["subset_base"] = 0, // of 2
-        ["subset_base_v1"] = 0, // of 2
+        ["math"] = 12, // of 12
+        ["math_coverage_offset"] = 5, // of 5
+        ["subset_base"] = 2, // of 2
+        ["subset_base_v1"] = 2, // of 2
         ["colrv1"] = 52, // of 52
         ["colrv1_subset_varstore"] = 12, // of 12
         ["colr_with_components"] = 4, // of 4

@@ -89,6 +89,8 @@ public sealed partial class SubsetPlan
     internal readonly Dictionary<uint, (uint NewIdx, int Delta)> Colrv1VariationIdxDeltaMap = [];
     internal Var.IncBimap[] Colrv1VarstoreInnerMaps = [];
     internal readonly Dictionary<uint, uint> Colrv1NewDeltasetIdxVaridxMap = [];
+    internal readonly Dictionary<uint, (uint NewIdx, int Delta)> BaseVariationIdxMap = [];
+    internal Var.IncBimap[] BaseVarstoreInnerMaps = [];
 
     internal readonly Dictionary<uint, (uint NewIdx, int Delta)> LayoutVariationIdxDeltaMap = [];
 

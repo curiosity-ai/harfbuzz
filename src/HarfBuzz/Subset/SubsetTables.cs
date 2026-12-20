@@ -51,6 +51,8 @@ internal static class SubsetTables
             case "sbix": return SbixSubset.Subset;
             case "CBLC": return CblcSubset.Subset;
             case "COLR": return ColrSubset.Subset;
+            case "MATH": return MathSubset.Subset;
+            case "BASE": return BaseSubset.Subset;
             case "CPAL": return CpalSubset.Subset;
             case "CBDT":
                 handled = true;

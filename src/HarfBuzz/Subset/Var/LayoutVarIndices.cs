@@ -32,7 +32,11 @@ internal static class LayoutVarIndices
         // TODO(instancer): GSUB/GPOS FeatureVariations condition variation indices (formats 2-5).
         GsubGpos gpos = plan.Source.Ot.Gpos;
         if (gpos.HasData) GposCollect(c, gpos.Table.ToArray());
-        // TODO: MATH collect_variation_indices once MATH subsetting is ported.
+        if (!plan.DropTables.Has(OtTags.Math))
+        {
+            byte[] math = plan.Source.ReferenceTable(new Tag(OtTags.Math)).ToArray();
+            Tables.MathSubset.CollectVariationIndices(new VarIndicesContext(varidxSet, plan.GlyphsetMathed, plan.GposLookups), math, plan.GlyphsetGsubValue);
+        }
 
         RemapVariationIndices(gdef, varStore, varidxSet, plan.NormalizedCoords, !plan.PinnedAtDefault, plan.AllAxesPinned,
             plan.LayoutVariationIdxDeltaMap);

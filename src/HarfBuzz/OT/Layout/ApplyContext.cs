@@ -130,6 +130,7 @@ internal sealed class SkippyIter
         return MaySkip.No;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public MatchResult Match(ref GlyphInfo info, uint glyphData = 0)
     {
         if (_perSyllable && _syllable != 0 && _syllable != info.Syllable)
@@ -153,10 +154,35 @@ internal sealed class SkippyIter
         return MatchResult.Skip;
     }
 
+    /// <summary><c>next</c>: the first glyph inline, skipped glyphs in <see cref="NextSlow"/>.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public bool Next(out int unsafeTo, uint glyphData = 0)
     {
-        Buffer b = _c.Buffer;
         int start = Idx;
+        if (start < _end - 1)
+        {
+            int idx = start + 1;
+            Idx = idx;
+            switch (Match(ref _c.Buffer.Info[idx], glyphData))
+            {
+                case MatchResult.Match:
+                    unsafeTo = 0;
+                    return true;
+                case MatchResult.NotMatch:
+                    unsafeTo = idx + 1;
+                    return false;
+                default:
+                    return NextSlow(start, out unsafeTo, glyphData);
+            }
+        }
+        unsafeTo = _end;
+        return false;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool NextSlow(int start, out int unsafeTo, uint glyphData)
+    {
+        Buffer b = _c.Buffer;
         while (Idx < _end - 1)
         {
             Idx++;
@@ -181,10 +207,35 @@ internal sealed class SkippyIter
 
     public bool Next() => Next(out _);
 
+    /// <summary><c>prev</c>: the first glyph inline, skipped glyphs in <see cref="PrevSlow"/>.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public bool Prev(out int unsafeFrom, uint glyphData = 0)
     {
-        Buffer b = _c.Buffer;
         int start = Idx;
+        if (start > 0)
+        {
+            int idx = start - 1;
+            Idx = idx;
+            switch (Match(ref _c.Buffer.OutInfo[idx], glyphData))
+            {
+                case MatchResult.Match:
+                    unsafeFrom = 0;
+                    return true;
+                case MatchResult.NotMatch:
+                    unsafeFrom = Math.Max(1, idx) - 1;
+                    return false;
+                default:
+                    return PrevSlow(start, out unsafeFrom, glyphData);
+            }
+        }
+        unsafeFrom = 0;
+        return false;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool PrevSlow(int start, out int unsafeFrom, uint glyphData)
+    {
+        Buffer b = _c.Buffer;
         while (Idx > 0)
         {
             Idx--;

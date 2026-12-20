@@ -44,6 +44,21 @@ public static partial class OtLayoutInfo
 
     private const uint GsubTag = 0x47535542, GposTag = 0x47504F53;
 
+    /// <summary><c>HB_OT_TAG_GSUB</c>.</summary>
+    public static Tag GsubTableTag => new(GsubTag);
+
+    /// <summary><c>HB_OT_TAG_GPOS</c>.</summary>
+    public static Tag GposTableTag => new(GposTag);
+
+    /// <summary><c>HB_OT_TAG_GDEF</c>.</summary>
+    public static Tag GdefTableTag => new(0x47444546);
+
+    /// <summary><c>HB_OT_TAG_JSTF</c>.</summary>
+    public static Tag JstfTableTag => new(0x4A535446);
+
+    /// <summary><c>HB_OT_TAG_BASE</c>.</summary>
+    public static Tag BaseTableTag => new(0x42415345);
+
     private static GsubGpos Table(Face face, Tag tableTag) => tableTag.Value switch
     {
         GsubTag => face.Ot.Gsub,

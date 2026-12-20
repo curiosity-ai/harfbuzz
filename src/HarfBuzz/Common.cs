@@ -212,6 +212,22 @@ public readonly record struct Language
         _ => '\0',
     };
 
+    /// <summary><c>hb_language_matches</c>: whether this language is <paramref name="specific"/> or a
+    /// prefix of it at a '-' boundary ("en" matches "en-us").</summary>
+    public bool Matches(Language specific)
+    {
+        if (this == specific)
+        {
+            return true;
+        }
+        if (Value is null || specific.Value is null)
+        {
+            return false;
+        }
+        string l = Value, s = specific.Value;
+        return l.Length <= s.Length && s.StartsWith(l, StringComparison.Ordinal) && (s.Length == l.Length || s[l.Length] == '-');
+    }
+
     public override string ToString() => Value ?? "";
 }
 

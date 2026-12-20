@@ -38,15 +38,14 @@ public enum LayoutBaselineTag : uint
 }
 
 /// <summary>The 'size' feature parameters (<c>hb_ot_layout_get_size_params</c>).</summary>
-public readonly record struct SizeParams(uint DesignSize, uint SubfamilyId, uint SubfamilyNameId, uint RangeStart, uint RangeEnd);
+public readonly record struct SizeParams(uint DesignSize, uint SubfamilyId, OtNameId SubfamilyNameId, uint RangeStart, uint RangeEnd);
 
 /// <summary>The UI name ids of an ssXX or cvXX feature (<c>hb_ot_layout_feature_get_name_ids</c>).</summary>
-public readonly record struct FeatureNameIds(uint LabelId, uint TooltipId, uint SampleId, uint NamedParameterCount, uint FirstParamId);
+public readonly record struct FeatureNameIds(OtNameId LabelId, OtNameId TooltipId, OtNameId SampleId, uint NamedParameterCount, OtNameId FirstParamId);
 
 public static partial class OtLayoutInfo
 {
-    /// <summary><c>HB_OT_NAME_ID_INVALID</c>.</summary>
-    public const uint NameIdInvalid = 0xFFFF;
+    private const OtNameId NameIdInvalid = OtNameId.Invalid;
 
     /// <summary><c>HB_OT_MAX_TAGS_PER_SCRIPT</c>.</summary>
     public const int MaxTagsPerScript = OtTag.MaxTagsPerScript;
@@ -157,7 +156,7 @@ public static partial class OtLayoutInfo
             int p = FeatureParams(gpos, i);
             if (p != 0 && R.U16(t, p) != 0)
             {
-                sizeParams = new SizeParams(R.U16(t, p), R.U16(t, p + 2), R.U16(t, p + 4), R.U16(t, p + 6), R.U16(t, p + 8));
+                sizeParams = new SizeParams(R.U16(t, p), R.U16(t, p + 2), (OtNameId)R.U16(t, p + 4), R.U16(t, p + 6), R.U16(t, p + 8));
                 return true;
             }
         }
@@ -176,12 +175,12 @@ public static partial class OtLayoutInfo
         {
             if ((tag & 0xFFFF0000u) == 0x73730000)
             {
-                nameIds = new FeatureNameIds(R.U16(t, p + 2), NameIdInvalid, NameIdInvalid, 0, NameIdInvalid);
+                nameIds = new FeatureNameIds((OtNameId)R.U16(t, p + 2), NameIdInvalid, NameIdInvalid, 0, NameIdInvalid);
                 return true;
             }
             if ((tag & 0xFFFF0000u) == 0x63760000)
             {
-                nameIds = new FeatureNameIds(R.U16(t, p + 2), R.U16(t, p + 4), R.U16(t, p + 6), R.U16(t, p + 8), R.U16(t, p + 10));
+                nameIds = new FeatureNameIds((OtNameId)R.U16(t, p + 2), (OtNameId)R.U16(t, p + 4), (OtNameId)R.U16(t, p + 6), R.U16(t, p + 8), (OtNameId)R.U16(t, p + 10));
                 return true;
             }
         }

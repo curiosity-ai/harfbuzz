@@ -930,14 +930,58 @@ internal sealed partial class ApplyContext
             {
                 continue;
             }
-            bool applied = TableIndex == 0 ? ApplySubst(s.Type, s.Offset, s.Cache, s.SetDigests) : ApplyPos(s.Type, s.Offset, s.Cache, s.SetDigests);
-            if (applied)
+            if (Apply(s.Kind, s.Offset, s.Cache, s.SetDigests))
             {
                 return true;
             }
         }
         return false;
     }
+
+    /// <summary>Applies a subtable of a resolved kind (the same methods <see cref="ApplySubst"/> and <see cref="ApplyPos"/> reach by type and format).</summary>
+    private bool Apply(SubtableKind kind, int sub, ushort[]? cache, SetDigest[]? setDigests) => kind switch
+    {
+        SubtableKind.None => false,
+        SubtableKind.SingleSubst1S => SingleSubstFormat1<SmallTypes>(sub, cache),
+        SubtableKind.SingleSubst2S => SingleSubstFormat2<SmallTypes>(sub, cache),
+        SubtableKind.SingleSubst1M => SingleSubstFormat1<MediumTypes>(sub, cache),
+        SubtableKind.SingleSubst2M => SingleSubstFormat2<MediumTypes>(sub, cache),
+        SubtableKind.MultipleSubstS => MultipleSubstFormat1<SmallTypes>(sub, cache),
+        SubtableKind.MultipleSubstM => MultipleSubstFormat1<MediumTypes>(sub, cache),
+        SubtableKind.AlternateSubstS => AlternateSubstFormat1<SmallTypes>(sub, cache),
+        SubtableKind.AlternateSubstM => AlternateSubstFormat1<MediumTypes>(sub, cache),
+        SubtableKind.LigatureSubstS => LigatureSubstFormat1<SmallTypes>(sub, cache, setDigests),
+        SubtableKind.LigatureSubstM => LigatureSubstFormat1<MediumTypes>(sub, cache, setDigests),
+        SubtableKind.ReverseChainS => ReverseChainSingleSubstFormat1<SmallTypes>(sub, cache),
+        SubtableKind.ReverseChainM => ReverseChainSingleSubstFormat1<MediumTypes>(sub, cache),
+        SubtableKind.Context1S => ContextFormat1<SmallTypes>(sub, cache),
+        SubtableKind.Context2S => ContextFormat2<SmallTypes>(sub, cache),
+        SubtableKind.Context3S => ContextFormat3<SmallTypes>(sub, cache),
+        SubtableKind.Context1M => ContextFormat1<MediumTypes>(sub, cache),
+        SubtableKind.Context2M => ContextFormat2<MediumTypes>(sub, cache),
+        SubtableKind.Context3M => ContextFormat3<MediumTypes>(sub, cache),
+        SubtableKind.ChainContext1S => ChainContextFormat1<SmallTypes>(sub, cache),
+        SubtableKind.ChainContext2S => ChainContextFormat2<SmallTypes>(sub, cache),
+        SubtableKind.ChainContext3 => ChainContextFormat3(sub, cache),
+        SubtableKind.ChainContext1M => ChainContextFormat1<MediumTypes>(sub, cache),
+        SubtableKind.ChainContext2M => ChainContextFormat2<MediumTypes>(sub, cache),
+        SubtableKind.SinglePos1S => SinglePosFormat1<SmallTypes>(sub, cache),
+        SubtableKind.SinglePos2S => SinglePosFormat2<SmallTypes>(sub, cache),
+        SubtableKind.SinglePos1M => SinglePosFormat1<MediumTypes>(sub, cache),
+        SubtableKind.SinglePos2M => SinglePosFormat2<MediumTypes>(sub, cache),
+        SubtableKind.PairPos1S => PairPosFormat1<SmallTypes>(sub, cache, setDigests),
+        SubtableKind.PairPos2S => PairPosFormat2<SmallTypes>(sub, cache),
+        SubtableKind.PairPos1M => PairPosFormat1<MediumTypes>(sub, cache, setDigests),
+        SubtableKind.PairPos2M => PairPosFormat2<MediumTypes>(sub, cache),
+        SubtableKind.CursivePosS => CursivePosFormat1<SmallTypes>(sub, cache),
+        SubtableKind.CursivePosM => CursivePosFormat1<MediumTypes>(sub, cache),
+        SubtableKind.MarkBasePosS => MarkBasePosFormat1<SmallTypes>(sub, cache),
+        SubtableKind.MarkBasePosM => MarkBasePosFormat1<MediumTypes>(sub, cache),
+        SubtableKind.MarkLigPosS => MarkLigPosFormat1<SmallTypes>(sub, cache),
+        SubtableKind.MarkLigPosM => MarkLigPosFormat1<MediumTypes>(sub, cache),
+        SubtableKind.MarkMarkPosS => MarkMarkPosFormat1<SmallTypes>(sub, cache),
+        SubtableKind.MarkMarkPosM => MarkMarkPosFormat1<MediumTypes>(sub, cache),
+    };
 
     // ---- Matching helpers.
 

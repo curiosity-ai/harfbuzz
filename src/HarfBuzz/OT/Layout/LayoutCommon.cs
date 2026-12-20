@@ -724,7 +724,29 @@ internal sealed class LookupInfo
 }
 
 /// <summary>What the apply loop needs of a lookup subtable: its first-glyph digest, offset, type and caches.</summary>
-internal readonly record struct SubtableAccel(SetDigest Digest, int Offset, int Type, ushort[]? Cache, SetDigest[]? SetDigests);
+internal readonly record struct SubtableAccel(SetDigest Digest, int Offset, int Type, ushort[]? Cache, SetDigest[]? SetDigests, SubtableKind Kind);
+
+/// <summary>
+/// A subtable's lookup type and format resolved when its lookup is loaded, so applying it is one dispatch
+/// (<c>hb_accelerate_subtables_context_t::apply_to&lt;Format&gt;</c>); S/M are the 16-bit and beyond-64k formats.
+/// </summary>
+internal enum SubtableKind : byte
+{
+    None,
+    SingleSubst1S, SingleSubst2S, SingleSubst1M, SingleSubst2M,
+    MultipleSubstS, MultipleSubstM,
+    AlternateSubstS, AlternateSubstM,
+    LigatureSubstS, LigatureSubstM,
+    ReverseChainS, ReverseChainM,
+    Context1S, Context2S, Context3S, Context1M, Context2M, Context3M,
+    ChainContext1S, ChainContext2S, ChainContext3, ChainContext1M, ChainContext2M,
+    SinglePos1S, SinglePos2S, SinglePos1M, SinglePos2M,
+    PairPos1S, PairPos2S, PairPos1M, PairPos2M,
+    CursivePosS, CursivePosM,
+    MarkBasePosS, MarkBasePosM,
+    MarkLigPosS, MarkLigPosM,
+    MarkMarkPosS, MarkMarkPosM,
+}
 
 /// <summary>
 /// The cache array of a (Chain)ContextFormat2 subtable: its <see cref="MappingCache"/> blocks (coverage and input
@@ -1388,7 +1410,8 @@ internal sealed class GsubGpos
         info.Accels = new SubtableAccel[subs.Count];
         for (int i = 0; i < subs.Count; i++)
         {
-            info.Accels[i] = new SubtableAccel(info.SubtableDigests[i], subs[i], types[i], info.SubtableCaches[i], info.SetDigests[i]);
+            info.Accels[i] = new SubtableAccel(info.SubtableDigests[i], subs[i], types[i], info.SubtableCaches[i], info.SetDigests[i],
+                subs[i] == 0 ? SubtableKind.None : KindOf(IsGsub, types[i], R.U16(t, subs[i])));
         }
         // HarfBuzz gives the syllable-byte cache to the costliest subtable even beyond the cached ones; without a
         // cache array to mark, that subtable applies uncached (the same output).
@@ -1418,6 +1441,26 @@ internal sealed class GsubGpos
     /// The format of a subtable as its 16-bit counterpart (1–3), and whether it is the beyond-64k (MediumTypes)
     /// variant; 0 for a null subtable or an unknown format.
     /// </summary>
+    private static SubtableKind KindOf(bool gsub, int type, int format) => (gsub ? type : type + 100, format) switch
+    {
+        (1, 1) => SubtableKind.SingleSubst1S, (1, 2) => SubtableKind.SingleSubst2S, (1, 3) => SubtableKind.SingleSubst1M, (1, 4) => SubtableKind.SingleSubst2M,
+        (2, 1) => SubtableKind.MultipleSubstS, (2, 2) => SubtableKind.MultipleSubstM,
+        (3, 1) => SubtableKind.AlternateSubstS, (3, 2) => SubtableKind.AlternateSubstM,
+        (4, 1) => SubtableKind.LigatureSubstS, (4, 2) => SubtableKind.LigatureSubstM,
+        (8, 1) => SubtableKind.ReverseChainS, (8, 2) => SubtableKind.ReverseChainM,
+        (5 or 107, 1) => SubtableKind.Context1S, (5 or 107, 2) => SubtableKind.Context2S, (5 or 107, 3) => SubtableKind.Context3S,
+        (5 or 107, 4) => SubtableKind.Context1M, (5 or 107, 5) => SubtableKind.Context2M, (5 or 107, 6) => SubtableKind.Context3M,
+        (6 or 108, 1) => SubtableKind.ChainContext1S, (6 or 108, 2) => SubtableKind.ChainContext2S, (6 or 108, 3) => SubtableKind.ChainContext3,
+        (6 or 108, 4) => SubtableKind.ChainContext1M, (6 or 108, 5) => SubtableKind.ChainContext2M,
+        (101, 1) => SubtableKind.SinglePos1S, (101, 2) => SubtableKind.SinglePos2S, (101, 3) => SubtableKind.SinglePos1M, (101, 4) => SubtableKind.SinglePos2M,
+        (102, 1) => SubtableKind.PairPos1S, (102, 2) => SubtableKind.PairPos2S, (102, 3) => SubtableKind.PairPos1M, (102, 4) => SubtableKind.PairPos2M,
+        (103, 1) => SubtableKind.CursivePosS, (103, 2) => SubtableKind.CursivePosM,
+        (104, 1) => SubtableKind.MarkBasePosS, (104, 2) => SubtableKind.MarkBasePosM,
+        (105, 1) => SubtableKind.MarkLigPosS, (105, 2) => SubtableKind.MarkLigPosM,
+        (106, 1) => SubtableKind.MarkMarkPosS, (106, 2) => SubtableKind.MarkMarkPosM,
+        _ => SubtableKind.None,
+    };
+
     internal int SubtableFormat(ReadOnlySpan<byte> t, int sub, int type, out bool medium) =>
         SubtableFormat(IsGsub, t, sub, type, out medium);
 

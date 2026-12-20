@@ -109,6 +109,7 @@ public sealed partial class SubsetPlan
     internal readonly Dictionary<uint, (uint NewIdx, int Delta)> LayoutVariationIdxDeltaMap = [];
 
     internal readonly Dictionary<uint, AxisRange> AxesLocation = [];
+    internal readonly Dictionary<uint, AxisRange> AxesLocationPreAvar = [];
     internal int[] NormalizedCoords = [];
     internal readonly Dictionary<uint, AxisRange> UserAxesLocation = [];
     internal readonly Dictionary<uint, (double Negative, double Positive)> AxesTripleDistances = [];
@@ -137,8 +138,11 @@ public sealed partial class SubsetPlan
 
     internal bool HasNormalizedCoords => NormalizedCoords.Length > 0;
 
+    private static readonly bool s_traceErrors = Environment.GetEnvironmentVariable("HB_SUBSET_DEBUG") == "2";
+
     internal bool CheckSuccess(bool success)
     {
+        if (!success && Successful && s_traceErrors) Console.Error.WriteLine("plan error at " + Environment.StackTrace);
         Successful = Successful && success;
         return Successful;
     }

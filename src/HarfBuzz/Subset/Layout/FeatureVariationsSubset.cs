@@ -186,8 +186,8 @@ internal static class FeatureVariationsSubset
         (double neg, double pos) dist = plan.AxesTripleDistances.TryGetValue(axisTag, out var d) ? d : (1.0, 1.0);
         float nmin = (float)Instancer.Solver.RenormalizeValue(R.I16(t, cond + 4) / 16384.0, axisLimit, dist, false);
         float nmax = (float)Instancer.Solver.RenormalizeValue(R.I16(t, cond + 6) / 16384.0, axisLimit, dist, false);
-        s.PutI16(outp + 4, (int)MathF.Round(nmin * 16384.0f));
-        s.PutI16(outp + 6, (int)MathF.Round(nmax * 16384.0f));
+        s.PutI16(outp + 4, (int)HbMath.RoundF(nmin * 16384.0f));
+        s.PutI16(outp + 6, (int)HbMath.RoundF(nmax * 16384.0f));
         return s.CheckAssignU16(outp + 2, newIndex, SerializeError.IntOverflow);
     }
 

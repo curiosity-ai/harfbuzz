@@ -41,7 +41,7 @@ public enum SubsetSets
 public readonly record struct AxisRange(float Minimum, float Middle, float Maximum)
 {
     public static AxisRange Pin(float v) => new(v, v, v);
-    public bool IsPoint => Minimum == Maximum;
+    public bool IsPoint => Minimum == Middle && Middle == Maximum;
 }
 
 /// <summary>

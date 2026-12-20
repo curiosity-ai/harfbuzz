@@ -394,6 +394,41 @@ internal static class Avar
         output.CopyTo(coords, 0);
     }
 
+    /// <summary>
+    /// <c>avar::map_coords_2_14</c> (used by the subsetter): maps normalized float coordinates through the
+    /// segment maps, rounding to 2.14, then (unless <paramref name="v1Only"/>) through the avar2 store.
+    /// </summary>
+    internal static bool MapCoords2_14(ReadOnlySpan<byte> t, Span<float> coords, bool v1Only = false)
+    {
+        int major = R.U16(t, 0);
+        if (major is not (1 or 2)) return true;
+        int axisCount = R.U16(t, 6);
+        int count = Math.Min(coords.Length, axisCount);
+        int[] coords214 = new int[coords.Length];
+        int map = 8;
+        for (int i = 0; i < count; i++)
+        {
+            int v = (int)HbMath.RoundF(MapFloat(t, map, coords[i]) * 16384f);
+            coords214[i] = v;
+            coords[i] = v / 16384f;
+            map += 2 + (R.U16(t, map) * 4);
+        }
+        if (v1Only || major < 2) return true;
+        for (; count < axisCount; count++) map += 2 + (R.U16(t, map) * 4);
+        int varIdxMap = (int)R.U32(t, map);
+        int varStore = (int)R.U32(t, map + 4);
+        for (int i = 0; i < coords.Length; i++)
+        {
+            int v = coords214[i];
+            uint varIdx = DeltaSetIndexMap.Map(t, varIdxMap, (uint)i);
+            float delta = ItemVariationStore.GetDelta(t, varStore, varIdx, coords214);
+            v += (int)Math.Clamp(HbMath.RoundF(delta), -(float)(1 << 15), (float)(1 << 15));
+            v = Math.Clamp(v, -(1 << 14), 1 << 14);
+            coords[i] = v / 16384f;
+        }
+        return true;
+    }
+
     private static float MapFloat(ReadOnlySpan<byte> t, int segmentMap, float value)
     {
         int len = R.U16(t, segmentMap);

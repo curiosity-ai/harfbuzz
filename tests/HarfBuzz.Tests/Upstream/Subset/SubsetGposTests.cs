@@ -60,7 +60,7 @@ public sealed class SubsetGposTests
       hb_face_destroy (face_wa);
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact(Skip = "needs partial instancing")]
         public void test_subset_gpos_device_only_pairpos(){
       string[] filenames = ["fonts/device-only-pairpos1.ttf",
                                  "fonts/device-only-pairpos2.ttf"];

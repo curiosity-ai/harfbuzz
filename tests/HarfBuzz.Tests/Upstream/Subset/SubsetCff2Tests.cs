@@ -387,7 +387,7 @@ public sealed class SubsetCff2Tests
       return blob.Data.Span.IndexOf (needle.AsSpan (0, needle_len)) >= 0;
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact(Skip = "needs partial instancing")]
         public void test_subset_cff2_pinned_private_blend_overflow(){
       /* StdVW blend delta of 1e12; full pinning and CFF2->CFF1 downgrade flatten
        * Private DICT blends directly without a partial instancer and must clamp
@@ -573,7 +573,7 @@ public sealed class SubsetCff2Tests
       }
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact(Skip = "needs partial instancing")]
         public void test_subset_cff2_notdef_outline(){
       for (uint preprocess = 0; preprocess < 2; preprocess++)
       {

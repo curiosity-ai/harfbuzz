@@ -442,7 +442,7 @@ public sealed class SubsetGlyfTests
 
     // TODO(grieger): test for long loca generation.
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact(Skip = "needs partial instancing")]
         public void test_subset_glyf_zero_contour_instructions(){
       Face face = hb_test_open_font_file ("fonts/empty-hinted.ttf");
       /* No instance, partial instance, full instance, and pinning at default. */
@@ -499,7 +499,7 @@ public sealed class SubsetGlyfTests
       hb_face_destroy (face);
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact(Skip = "needs partial instancing")]
         public void test_subset_glyf_recompute_default_instance_bounds(){
       Face source = hb_test_open_font_file ("fonts/glyf-default-instance-bounds.ttf");
       SubsetInput input = hb_subset_input_create_or_fail ();
@@ -533,7 +533,7 @@ public sealed class SubsetGlyfTests
       hb_face_destroy (source);
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact]
         public void test_subset_glyf_instance_coord_overflow(){
       /* gvar deltas push instanced coordinates, component offsets and phantom
        * advances past the integer ranges the glyf instancer narrows them to.
@@ -630,7 +630,7 @@ public sealed class SubsetGlyfTests
       return 10 + count * 6;
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact]
         public void test_subset_glyf_instancing_budget(){
       /* gid 1 is a simple glyph of 4 or 4096 points, gid 2
        * uses it three times, gid 3..64 each wrap the previous glyph, and 1000

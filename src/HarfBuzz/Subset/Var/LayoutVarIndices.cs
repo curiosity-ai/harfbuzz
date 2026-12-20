@@ -63,7 +63,7 @@ internal static class LayoutVarIndices
             if (calculateDelta)
             {
                 float d = HarfBuzz.OT.Var.ItemVariationStore.GetDelta(t, ivs, idx, normalizedCoords);
-                delta = (int)Math.Clamp(MathF.Round(d), int.MinValue, int.MaxValue);
+                delta = (int)Math.Clamp(HbMath.RoundF(d), int.MinValue, int.MaxValue);
             }
             if (noVariations)
             {

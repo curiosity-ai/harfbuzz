@@ -227,9 +227,9 @@ internal static class BasicTables
                 ReadOnlySpan<byte> os2 = plan.Source.Table(OtTags.Os2);
                 if (os2.Length >= 78 && R.I16(t, 4) == R.I16(os2, 68) && R.I16(t, 6) == R.I16(os2, 70) && R.I16(t, 8) == R.I16(os2, 72))
                 {
-                    PutU16(t, 4, (uint)ClampInt(MathF.Round(R.I16(os2, 68) + mvar.GetVar(OtTags.T("hasc"), coords))));
-                    PutU16(t, 6, (uint)ClampInt(MathF.Round(R.I16(os2, 70) + mvar.GetVar(OtTags.T("hdsc"), coords))));
-                    PutU16(t, 8, (uint)ClampInt(MathF.Round(R.I16(os2, 72) + mvar.GetVar(OtTags.T("hlgp"), coords))));
+                    PutU16(t, 4, (uint)ClampInt(HbMath.RoundF(R.I16(os2, 68) + mvar.GetVar(OtTags.T("hasc"), coords))));
+                    PutU16(t, 6, (uint)ClampInt(HbMath.RoundF(R.I16(os2, 70) + mvar.GetVar(OtTags.T("hdsc"), coords))));
+                    PutU16(t, 8, (uint)ClampInt(HbMath.RoundF(R.I16(os2, 72) + mvar.GetVar(OtTags.T("hlgp"), coords))));
                 }
             }
         }
@@ -242,7 +242,7 @@ internal static class BasicTables
     internal static void AddMvarVar(byte[] t, int offset, SubsetMvar mvar, string tag, int[] coords)
     {
         int v = (short)((t[offset] << 8) | t[offset + 1]);
-        int r = v + (int)MathF.Round(mvar.GetVar(OtTags.T(tag), coords));
+        int r = v + (int)HbMath.RoundF(mvar.GetVar(OtTags.T(tag), coords));
         PutU16(t, offset, (uint)r);
     }
 
@@ -305,12 +305,12 @@ internal static class BasicTables
 
         if (plan.UserAxesLocation.TryGetValue(OtTags.T("wght"), out AxisRange wght))
         {
-            uint weightClass = (uint)MathF.Round(Math.Clamp((float)wght.Middle, 1.0f, 1000.0f));
+            uint weightClass = (uint)HbMath.RoundF(Math.Clamp((float)wght.Middle, 1.0f, 1000.0f));
             s.PutU16(p + 4, weightClass);
         }
         if (plan.UserAxesLocation.TryGetValue(OtTags.T("wdth"), out AxisRange wdth))
         {
-            uint widthClass = (uint)MathF.Round(MapWdthToWidthClass((float)wdth.Middle));
+            uint widthClass = (uint)HbMath.RoundF(MapWdthToWidthClass((float)wdth.Middle));
             s.PutU16(p + 6, widthClass);
         }
         s.PutU16(p + 64, Math.Min(0xFFFFu, plan.Os2MinCmapCodepoint));
@@ -345,7 +345,7 @@ internal static class BasicTables
                 num++;
             }
         }
-        return num != 0 ? (uint)MathF.Round((float)((double)total / num)) : 0u;
+        return num != 0 ? (uint)HbMath.RoundF((double)total / num) : 0u;
     }
 
     private static float MapWdthToWidthClass(float width)
@@ -452,7 +452,7 @@ internal static class BasicTables
         {
             float italicAngle = Math.Max(-90f, Math.Min((float)slnt.Middle, 90f));
             if ((int)s.GetU32(p + 4) / 65536f != italicAngle)
-                s.PutI32(p + 4, (int)MathF.Round(italicAngle * 65536.0f));
+                s.PutI32(p + 4, (int)HbMath.RoundF(italicAngle * 65536.0f));
         }
 
         if (glyphNames && R.U16(t, 0) == 2) return PostV2Subset(c, p);

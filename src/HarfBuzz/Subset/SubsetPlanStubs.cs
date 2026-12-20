@@ -7,19 +7,13 @@ namespace HarfBuzz.Subset;
 
 internal static partial class SubsetPlanVar
 {
-    public static bool NormalizeAxesLocation(Face face, SubsetPlan plan)
-    {
-        _ = face;
-        return plan.UserAxesLocation.Count == 0;
-    }
-
     public static void CollectBaseVariationIndices(SubsetPlan plan) => Tables.BaseSubset.CollectVariationIndices(plan);
 
     public static void CollectLayoutVariationIndices(SubsetPlan plan) => Var.LayoutVarIndices.Collect(plan);
 
     public static void UpdateInstanceMetricsMapFromCff2(SubsetPlan plan) => _ = plan;
 
-    public static bool GetInstanceGlyphsContourPoints(SubsetPlan plan) => !plan.HasNormalizedCoords;
+    public static bool GetInstanceGlyphsContourPoints(SubsetPlan plan) => plan.UserAxesLocation.Count == 0 || plan.AllAxesPinned; // TODO(instancer): partial instancing contour points
 }
 
 internal static partial class SubsetClosures
@@ -57,23 +51,5 @@ internal static partial class SubsetClosures
         // Exhaustion saturates the interpreter budget at exactly 0, not below.
         plan.CheckSuccess(budget > 0);
         return hasSeac;
-    }
-}
-
-internal sealed class GlyfInstancer
-{
-    public static GlyfInstancer? Create(SubsetPlan plan)
-    {
-        _ = plan;
-        return null;
-    }
-
-    public bool CompileBytesWithDeltas(GlyfGlyph source, ref ReadOnlyMemory<byte> start, ref ReadOnlyMemory<byte> end, ref long budget)
-    {
-        _ = source;
-        _ = start;
-        _ = end;
-        _ = budget;
-        return false;
     }
 }

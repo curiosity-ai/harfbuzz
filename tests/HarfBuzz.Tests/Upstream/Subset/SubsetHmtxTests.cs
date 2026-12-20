@@ -274,7 +274,7 @@ public sealed class SubsetHmtxTests
       return instance!;
     }
 
-    [Fact(Skip = "needs the instancer")]
+    [Fact(Skip = "needs partial instancing")]
         public void test_subset_upper_hmtx_after_glyf(){
       Face source = hb_test_open_font_file ("fonts/SourceSansVariable-Roman.abc.ttf");
       Face upper_source = create_upper_metrics_face (source);

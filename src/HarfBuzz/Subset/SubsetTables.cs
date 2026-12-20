@@ -7,7 +7,7 @@ namespace HarfBuzz.Subset;
 internal static class SubsetTables
 {
     /// <summary>STAT instancing (set when ported).</summary>
-    public static SubsetTableHandler? Stat;
+    public static SubsetTableHandler? Stat = StatSubset.Subset;
 
     /// <summary>cvt with cvar deltas applied (set when ported).</summary>
     public static Func<SubsetPlan, bool>? CvtWithCvar;

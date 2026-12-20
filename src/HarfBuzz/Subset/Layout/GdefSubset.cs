@@ -56,7 +56,7 @@ internal static class GdefSubset
             if (plan.AllAxesPinned) s.PutU32(outp + 14, 0);
             else
             {
-                (subsetVarstore, varstoreIndex) = GdefVarStore.Subset(c, arr, VarStore(t), outp + 14);
+                (subsetVarstore, varstoreIndex) = Var.GdefVarStore.Subset(c, arr, VarStore(t), outp + 14);
             }
         }
         s.PutU32(outp, version >= 0x00010004 ? 0x00010003 : version);

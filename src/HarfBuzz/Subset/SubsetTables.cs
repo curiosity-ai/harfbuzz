@@ -53,6 +53,27 @@ internal static class SubsetTables
             case "CBDT":
                 handled = true;
                 return null;
+            // hb-subset-table-var.cc
+            case "HVAR": return Var.HvarSubset.SubsetHvar;
+            case "VVAR": return Var.HvarSubset.SubsetVvar;
+            case "gvar": return Var.GvarSubset.SubsetGvar;
+            case "GVAR": return Var.GvarSubset.SubsetGVAR;
+            case "fvar":
+            case "avar":
+            case "MVAR":
+                if (plan.UserAxesLocation.Count == 0)
+                {
+                    handled = true;
+                    result = Subsetter.Passthrough(plan, tag);
+                }
+                return null; // TODO(instancer)
+            case "cvar":
+                if (plan.UserAxesLocation.Count == 0 || (plan.HasAvar2 && !plan.HasNormalizedCoords))
+                {
+                    handled = true;
+                    result = Subsetter.Passthrough(plan, tag);
+                }
+                return null; // TODO(instancer)
             // hb-subset-table-layout.cc
             case "GDEF": return Layout.GdefSubset.Subset;
             case "GSUB": return Layout.GsubSubset.Subset;

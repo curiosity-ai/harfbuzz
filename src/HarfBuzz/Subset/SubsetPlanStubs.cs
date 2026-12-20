@@ -14,7 +14,7 @@ internal static partial class SubsetPlanVar
 
     public static void CollectBaseVariationIndices(SubsetPlan plan) => _ = plan;
 
-    public static void CollectLayoutVariationIndices(SubsetPlan plan) => _ = plan;
+    public static void CollectLayoutVariationIndices(SubsetPlan plan) => Var.LayoutVarIndices.Collect(plan);
 
     public static void UpdateInstanceMetricsMapFromCff2(SubsetPlan plan) => _ = plan;
 
@@ -78,18 +78,5 @@ internal static class Repacker
         _ = buf;
         _ = tag;
         return null;
-    }
-}
-
-internal static class GdefVarStore
-{
-    /// <summary>The GDEF ItemVariationStore subset; (subset, objidx of the store).</summary>
-    public static (bool, int) Subset(SubsetContext c, byte[] t, int varStore, int outPos)
-    {
-        _ = c;
-        _ = t;
-        _ = varStore;
-        _ = outPos;
-        return (false, -1);
     }
 }

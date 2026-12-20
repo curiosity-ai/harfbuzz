@@ -732,6 +732,19 @@ internal static class LayoutSubset
         return ret;
     }
 
+    /// <summary>The subtable's <c>intersects</c>, looking through Extension subtables.</summary>
+    private static bool SubtableIntersects(ReadOnlySpan<byte> t, bool gsub, int type, int sub, Set glyphset)
+    {
+        if (sub != 0 && type == (gsub ? 7 : 9))
+        {
+            if (R.U16(t, sub) != 1) return false;
+            type = R.U16(t, sub + 2);
+            sub = Off32(t, sub, 4);
+            if (type == (gsub ? 7 : 9)) return false;
+        }
+        return LayoutClosure.SubtableIntersects(t, gsub, type, sub, glyphset);
+    }
+
     /// <summary><c>Lookup::subset</c>.</summary>
     public static bool LookupSubset(SubsetContext c, ReadOnlySpan<byte> t, int lookup, bool gsub, Func<int, int, bool> subtableSubset)
     {
@@ -748,7 +761,7 @@ internal static class LayoutSubset
         for (int i = 0; i < n; i++)
         {
             int sub = Off16(t, lookup, 6 + (i * 2));
-            if (!LayoutClosure.SubtableIntersects(t, gsub, (int)lookupType, sub, glyphset)) continue;
+            if (!SubtableIntersects(t, gsub, (int)lookupType, sub, glyphset)) continue;
             SubsetOffsetArrayAppend(s, outp + 4, ref len, 2, sub, o => subtableSubset(o, (int)lookupType));
         }
         if ((lookupFlag & 0x0010) != 0)

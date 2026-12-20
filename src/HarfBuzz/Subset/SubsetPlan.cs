@@ -41,6 +41,7 @@ public sealed partial class SubsetPlan
     internal bool GsubInsertCatchAllFeatureVariationRec;
     internal bool GposInsertCatchAllFeatureVariationRec;
     internal bool HasGdefVarstore;
+    internal Var.IncBimap[] GdefVarstoreInnerMaps = [];
     internal int Colrv1ConstantAfterPinning = -1;
     internal bool HasAvar2;
 

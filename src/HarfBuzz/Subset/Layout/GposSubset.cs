@@ -548,7 +548,7 @@ internal static class GposSubset
 
     // ---- Mark attachment ----
 
-    private static Dictionary<uint, uint> MarkclassClosureAndRemapIndexes(byte[] t, int markCoverage, int markArray, Set glyphset)
+    internal static Dictionary<uint, uint> MarkclassClosureAndRemapIndexes(byte[] t, int markCoverage, int markArray, Set glyphset)
     {
         Set origClasses = new();
         int count = U16(t, markArray, 0);

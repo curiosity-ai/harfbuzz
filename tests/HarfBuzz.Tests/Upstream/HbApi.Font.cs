@@ -1,0 +1,79 @@
+// The hb_face_* / hb_font_* / hb_ot_* part of the C-shaped test shim (see HbApi.cs).
+namespace HarfBuzz.Tests.Upstream;
+
+#pragma warning disable IDE1006, CA1707, IDE0060
+
+internal static partial class HbApi
+{
+    private static readonly Face s_emptyFace = new(ReadOnlyMemory<byte>.Empty);
+    private static readonly Font s_emptyFont = new(s_emptyFace);
+
+    public static Face hb_test_open_font_file(string path) => ApiFonts.Face(path);
+    public static Face hb_face_get_empty() => s_emptyFace;
+    public static void hb_face_destroy(Face? f) { }
+    public static Font hb_font_create(Face face) => new(face);
+    public static Font hb_font_get_empty() => s_emptyFont;
+    public static Face hb_font_get_face(Font font) => font.Face;
+    public static void hb_font_destroy(Font? f) { }
+    public static void hb_font_set_scale(Font font, int x, int y) => font.SetScale(x, y);
+    public static bool hb_font_get_glyph_from_name(Font font, string name, int len, ref uint glyph)
+    {
+        bool ok = font.TryGetGlyphFromName(len < 0 ? name : name[..len], out uint g);
+        glyph = g;
+        return ok;
+    }
+
+    private static Span<T> Capacity<T>(T[] array, uint count) => array.AsSpan(0, (int)Math.Min(count, (uint)array.Length));
+
+    // ---- hb-ot-math.
+    public static bool hb_ot_math_has_data(Face face) => OtMath.HasData(face);
+    public static int hb_ot_math_get_constant(Font font, MathConstant c) => OtMath.GetConstant(font, c);
+    public static int hb_ot_math_get_glyph_italics_correction(Font font, uint g) => OtMath.GetGlyphItalicsCorrection(font, g);
+    public static int hb_ot_math_get_glyph_top_accent_attachment(Font font, uint g) => OtMath.GetGlyphTopAccentAttachment(font, g);
+    public static bool hb_ot_math_is_glyph_extended_shape(Face face, uint g) => OtMath.IsGlyphExtendedShape(face, g);
+    public static int hb_ot_math_get_glyph_kerning(Font font, uint g, MathKern k, int h) => OtMath.GetGlyphKerning(font, g, k, h);
+    public static uint hb_ot_math_get_glyph_kernings(Font font, uint g, MathKern k, uint start, object? count, object? entries) =>
+        (uint)OtMath.GetGlyphKernings(font, g, k, (int)Math.Min(start, int.MaxValue), [], out _);
+    public static uint hb_ot_math_get_glyph_kernings(Font font, uint g, MathKern k, uint start, ref uint count, MathKernEntry[] entries)
+    {
+        uint r = (uint)OtMath.GetGlyphKernings(font, g, k, (int)Math.Min(start, int.MaxValue), Capacity(entries, count), out int n);
+        count = (uint)n;
+        return r;
+    }
+    public static uint hb_ot_math_get_glyph_variants(Font font, uint g, Direction d, uint start, object? count, object? variants) =>
+        (uint)OtMath.GetGlyphVariants(font, g, d, (int)Math.Min(start, int.MaxValue), [], out _);
+    public static uint hb_ot_math_get_glyph_variants(Font font, uint g, Direction d, uint start, ref uint count, MathGlyphVariant[] variants)
+    {
+        uint r = (uint)OtMath.GetGlyphVariants(font, g, d, (int)Math.Min(start, int.MaxValue), Capacity(variants, count), out int n);
+        count = (uint)n;
+        return r;
+    }
+    public static int hb_ot_math_get_min_connector_overlap(Font font, Direction d) => OtMath.GetMinConnectorOverlap(font, d);
+    public static uint hb_ot_math_get_glyph_assembly(Font font, uint g, Direction d, uint start, object? count, object? parts, object? corr) =>
+        (uint)OtMath.GetGlyphAssembly(font, g, d, (int)Math.Min(start, int.MaxValue), [], out _, out _);
+    public static uint hb_ot_math_get_glyph_assembly(Font font, uint g, Direction d, uint start, object? count, object? parts, ref int corr)
+    {
+        uint r = (uint)OtMath.GetGlyphAssembly(font, g, d, (int)Math.Min(start, int.MaxValue), [], out _, out int c);
+        corr = c;
+        return r;
+    }
+    public static uint hb_ot_math_get_glyph_assembly(Font font, uint g, Direction d, uint start, ref uint count, MathGlyphPart[] parts, ref int corr)
+    {
+        uint r = (uint)OtMath.GetGlyphAssembly(font, g, d, (int)Math.Min(start, int.MaxValue), Capacity(parts, count), out int n, out int c);
+        count = (uint)n;
+        corr = c;
+        return r;
+    }
+    public static uint hb_ot_math_get_glyph_assembly(Font font, uint g, Direction d, uint start, ref uint count, MathGlyphPart[] parts, object? corr)
+    {
+        int unused = 0;
+        return hb_ot_math_get_glyph_assembly(font, g, d, start, ref count, parts, ref unused);
+    }
+}
+
+internal static partial class HbApi
+{
+    public static Face hb_face_builder_create() => Face.CreateBuilder();
+    public static void HB_FACE_ADD_TABLE(Face face, string tag, byte[] data) => face.BuilderAddTable(Tag.Create(tag), data);
+    public static void hb_face_set_upem(Face face, uint upem) => face.SetUpem((int)upem);
+}

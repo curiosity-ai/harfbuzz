@@ -34,6 +34,9 @@ types = [
     (r"\bhb_blob_t\s*\*", "Blob "),
     (r"\bhb_buffer_t\s*\*", "Buffer "),
     (r"\bhb_codepoint_t\b", "uint"),
+    (r"\bhb_ot_math_kern_entry_t\b", "MathKernEntry"),
+    (r"\bhb_ot_math_glyph_variant_t\b", "MathGlyphVariant"),
+    (r"\bhb_ot_math_glyph_part_t\b", "MathGlyphPart"),
     (r"\bhb_tag_t\b", "uint"),
     (r"\bhb_position_t\b", "int"),
     (r"\bhb_bool_t\b", "bool"),
@@ -50,6 +53,29 @@ types = [
 ]
 for a, b in types:
     src = re.sub(a, b, src)
+
+# Enum constants: HB_OT_MATH_CONSTANT_AXIS_HEIGHT -> MathConstant.AxisHeight.
+def pascal(words):
+    return "".join(w.capitalize() for w in words.lower().split("_"))
+
+enums = [
+    ("HB_OT_MATH_CONSTANT_", "MathConstant"),
+    ("HB_OT_MATH_KERN_", "MathKern"),
+    ("HB_OT_MATH_GLYPH_PART_FLAG_", "MathGlyphPartFlags"),
+    ("HB_OT_NAME_ID_", "OtNameId"),
+    ("HB_OT_META_TAG_", "OtMetaTag"),
+    ("HB_STYLE_TAG_", "StyleTag"),
+    ("HB_OT_METRICS_TAG_", "MetricsTag"),
+    ("HB_OT_LAYOUT_BASELINE_TAG_", "LayoutBaselineTag"),
+]
+for prefix, cs in enums:
+    src = re.sub(r"\b" + prefix + r"([A-Z0-9_]+)\b", lambda m, cs=cs: f"{cs}.{pascal(m.group(1))}", src)
+directions = {"LTR": "LeftToRight", "RTL": "RightToLeft", "TTB": "TopToBottom", "BTT": "BottomToTop", "INVALID": "Invalid"}
+src = re.sub(r"\bHB_DIRECTION_(LTR|RTL|TTB|BTT|INVALID)\b", lambda m: "Direction." + directions[m.group(1)], src)
+src = re.sub(r"\bINT32_MAX\b", "int.MaxValue", src)
+# Struct fields: entries[0].max_correction_height -> entries[0].MaxCorrectionHeight.
+parts = re.split(r'("(?:[^"\\\\]|\\\\.)*")', src)
+src = "".join(p if i % 2 else re.sub(r"(?<=[\w\]])\.([a-z]+(?:_[a-z0-9]+)+|[a-z]+)\b(?!\s*\()", lambda m: "." + pascal(m.group(1)), p) for i, p in enumerate(parts))
 
 # Function definitions: "static void\nname (args)" or "static void name (args)".
 def fn(m):
@@ -70,11 +96,13 @@ src = re.sub(r"(g_assert_cmp\w+\s*\([^;]*?),\s*(==|!=|<=|>=|<|>)\s*,", r'\1, "\2
 
 # Arrays.
 src = re.sub(r"\b(uint|int|float|bool)\s+(\w+)\s*\[\s*\w*\s*\]\s*=\s*\{([^;]*)\}\s*;", r"\1[] \2 = [\3];", src)
-src = re.sub(r"\b(uint|int|float|bool)\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"\1[] \2 = new \1[\3];", src)
+src = re.sub(r"\b(uint|int|float|bool|MathKernEntry|MathGlyphVariant|MathGlyphPart)\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"\1[] \2 = new \1[\3];", src)
 src = re.sub(r"G_N_ELEMENTS\s*\(\s*(\w+)\s*\)", r"(uint)\1.Length", src)
 
 # Uninitialized locals get their default (C# requires definite assignment).
 src = re.sub(r"^(\s*)(uint|int|bool|float|double)\s+(\w+(?:\s*,\s*\w+)*)\s*;", lambda m: m.group(1) + m.group(2) + " " + ", ".join(v.strip() + " = default" for v in m.group(3).split(",")) + ";", src, flags=re.M)
+
+src = re.sub(r"\bconst (\w+)\[\] ", r"\1[] ", src)
 
 body = "\n".join("    " + l if l.strip() else "" for l in src.strip().splitlines())
 print(f"""// Port of test/api/{src_path.split('/')[-1]} (first pass by scripts/port-api-test.py).

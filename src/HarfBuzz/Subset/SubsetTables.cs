@@ -47,6 +47,12 @@ internal static class SubsetTables
             case "cmap": return CmapSubset.Subset;
             case "OS/2": return BasicTables.Os2Subset;
             case "post": return BasicTables.PostSubset;
+            // hb-subset-table-color.cc
+            case "sbix": return SbixSubset.Subset;
+            case "CBLC": return CblcSubset.Subset;
+            case "CBDT":
+                handled = true;
+                return null;
         }
         return LayoutVarColorCff(plan, tag, ref handled, ref result);
     }

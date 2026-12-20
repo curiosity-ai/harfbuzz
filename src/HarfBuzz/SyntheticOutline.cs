@@ -127,6 +127,15 @@ internal struct OutlineRecording : IGlyphOutlineSink
         }
     }
 
+    public readonly void Scale(float sx, float sy)
+    {
+        for (int i = 0; i < _points; i++)
+        {
+            _x[i] *= sx;
+            _y[i] *= sy;
+        }
+    }
+
     public readonly void Slant(float slantXY)
     {
         for (int i = 0; i < _points; i++)

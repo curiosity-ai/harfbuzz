@@ -6,7 +6,7 @@
 // without checks: the port does not apply them.
 namespace HarfBuzz.OT.Layout;
 
-internal static class LayoutSanitize
+internal static partial class LayoutSanitize
 {
     private const int MaxNestingLevel = 64; // HB_MAX_NESTING_LEVEL
     private const int SetDigestSize = 24; // sizeof (hb_set_digest_t): three uint64 masks

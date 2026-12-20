@@ -10,11 +10,16 @@ namespace HarfBuzz;
 /// </summary>
 public sealed class Face
 {
-    private readonly ReadOnlyMemory<byte> _data;
-    private readonly (uint Tag, int Offset, int Length)[] _tables;
+    private ReadOnlyMemory<byte> _data;
+    private (uint Tag, int Offset, int Length)[] _tables;
     private OtFace? _ot;
     private OT.Aat.AatFace? _aat;
     internal readonly System.Collections.Concurrent.ConcurrentDictionary<ShapePlanKey, OT.Shape.ShapePlan> ShapePlans = new();
+
+    // hb_face_builder_t: the tables added so far and the order hb_face_builder_sort_tables set.
+    private readonly Dictionary<uint, ReadOnlyMemory<byte>>? _builderTables;
+    private Dictionary<uint, int>? _builderOrder;
+    private int _upemOverride, _glyphCountOverride = -1;
 
     /// <summary>Opens face <paramref name="index"/> of an sfnt font or TrueType collection.</summary>
     public Face(ReadOnlyMemory<byte> data, int index = 0)
@@ -24,10 +29,28 @@ public sealed class Face
         {
             data = ReadOnlyMemory<byte>.Empty;
         }
-        _data = data;
         Index = index;
+        _tables = [];
+        Load(data);
+    }
+
+    private Face()
+    {
+        _builderTables = [];
+        _tables = [];
+        Load(ReadOnlyMemory<byte>.Empty);
+    }
+
+    /// <summary>Reads the table directory of face <see cref="Index"/> and the face-wide values.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_tables))]
+    private void Load(ReadOnlyMemory<byte> data)
+    {
+        _data = data;
+        _ot = null;
+        _aat = null;
+        ShapePlans.Clear();
         ReadOnlySpan<byte> d = data.Span;
-        int dir = GetFace(d, index & 0xFFFF, out int baseOffset);
+        int dir = GetFace(d, Index & 0xFFFF, out int baseOffset);
         if (dir < 0 || !R.Has(d, dir, 12))
         {
             _tables = [];
@@ -50,10 +73,195 @@ public sealed class Face
         // head::sanitize and maxp::sanitize: a table that fails reads as the Null object (upem 1000, no glyphs).
         ReadOnlySpan<byte> head = Head;
         uint upem = R.U16(head, 18);
-        Upem = upem is >= 16 and <= 16384 ? (int)upem : 1000;
+        Upem = _upemOverride != 0 ? _upemOverride : upem is >= 16 and <= 16384 ? (int)upem : 1000;
         ReadOnlySpan<byte> maxp = Table(OtTags.Maxp);
         uint maxpVersion = R.U32(maxp, 0);
-        GlyphCount = maxp.Length >= 6 && ((maxpVersion >> 16 == 1 && maxp.Length >= 32) || maxpVersion == 0x00005000) ? R.U16(maxp, 4) : 0;
+        GlyphCount = _glyphCountOverride >= 0 ? _glyphCountOverride
+            : maxp.Length >= 6 && ((maxpVersion >> 16 == 1 && maxp.Length >= 32) || maxpVersion == 0x00005000) ? R.U16(maxp, 4) : 0;
+    }
+
+    /// <summary>
+    /// <c>hb_face_builder_create</c>: an empty face that tables are added to with <see cref="BuilderAddTable"/>;
+    /// <see cref="ReferenceBlob"/> compiles them into a font file.
+    /// </summary>
+    public static Face CreateBuilder() => new();
+
+    /// <summary>True for a face made by <see cref="CreateBuilder"/>.</summary>
+    public bool IsBuilder => _builderTables is not null;
+
+    /// <summary>
+    /// <c>hb_face_builder_add_table</c>: adds (or replaces) table <paramref name="tag"/> of a builder face; false
+    /// for other faces, and when the table directory is full.
+    /// </summary>
+    public bool BuilderAddTable(Tag tag, ReadOnlyMemory<byte> table)
+    {
+        if (_builderTables is null || tag.Value == uint.MaxValue || IsImmutable)
+        {
+            return false;
+        }
+        if (_builderTables.Count >= 0xFFFF && !_builderTables.ContainsKey(tag.Value))
+        {
+            return false;
+        }
+        _builderTables[tag.Value] = table;
+        // Tables are kept in a font file of their own, in tag order, for the readers.
+        Load(Compile(SortedTags(), _builderTables));
+        return true;
+    }
+
+    /// <summary>
+    /// <c>hb_face_builder_sort_tables</c>: <see cref="ReferenceBlob"/> writes these tables first, in this
+    /// order; the others follow by size, then tag.
+    /// </summary>
+    public void BuilderSortTables(ReadOnlySpan<Tag> tags)
+    {
+        if (_builderTables is null)
+        {
+            return;
+        }
+        _builderOrder = [];
+        int order = 0;
+        foreach (Tag tag in tags)
+        {
+            if (tag.Value == 0)
+            {
+                break;
+            }
+            if (_builderTables.ContainsKey(tag.Value) && !_builderOrder.ContainsKey(tag.Value))
+            {
+                _builderOrder[tag.Value] = order++;
+            }
+        }
+    }
+
+    private uint[] SortedTags()
+    {
+        uint[] tags = [.. _builderTables!.Keys];
+        Array.Sort(tags);
+        return tags;
+    }
+
+    /// <summary>
+    /// <c>hb_face_reference_blob</c>: the font file. For a builder face, the tables compiled into an sfnt
+    /// (<c>_hb_face_builder_data_reference_blob</c>: ordered by <see cref="BuilderSortTables"/>, then size,
+    /// then tag; 'OTTO' when there is CFF or CFF2); empty when it would not fit in 2 GiB.
+    /// </summary>
+    public ReadOnlyMemory<byte> ReferenceBlob()
+    {
+        if (_builderTables is null)
+        {
+            return _data;
+        }
+        uint[] tags = [.. _builderTables.Keys];
+        Dictionary<uint, int>? order = _builderOrder;
+        Dictionary<uint, ReadOnlyMemory<byte>> tables = _builderTables;
+        Array.Sort(tags, (a, b) =>
+        {
+            int oa = order is not null && order.TryGetValue(a, out int x) ? x : int.MaxValue;
+            int ob = order is not null && order.TryGetValue(b, out int y) ? y : int.MaxValue;
+            if (oa != ob)
+            {
+                return oa.CompareTo(ob);
+            }
+            int la = tables[a].Length, lb = tables[b].Length;
+            return la != lb ? la.CompareTo(lb) : a.CompareTo(b);
+        });
+        return Compile(tags, tables);
+    }
+
+    /// <summary><c>OpenTypeFontFile::serialize_single</c>: an sfnt with the tables in <paramref name="tags"/> order.</summary>
+    private static ReadOnlyMemory<byte> Compile(uint[] tags, Dictionary<uint, ReadOnlyMemory<byte>> tables)
+    {
+        long length = 12 + (tags.Length * 16L);
+        foreach (uint tag in tags)
+        {
+            length += (tables[tag].Length + 3) & ~3L;
+        }
+        if (length >= 1L << 31)
+        {
+            return ReadOnlyMemory<byte>.Empty;
+        }
+        byte[] buf = new byte[length];
+        var w = buf.AsSpan();
+        bool cff = tables.ContainsKey(OtTags.Cff) || tables.ContainsKey(OtTags.Cff2);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(w, cff ? OpenTypeFontFile.CffTag : OpenTypeFontFile.TrueTypeTag);
+        int n = tags.Length;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[4..], (ushort)n);
+        // BinSearchArrayOf header: searchRange, entrySelector, rangeShift (in units of 16-byte records).
+        int entrySelector = n == 0 ? 0 : 31 - System.Numerics.BitOperations.LeadingZeroCount((uint)n);
+        int searchRange = n == 0 ? 0 : 16 << entrySelector;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[6..], (ushort)searchRange);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[8..], (ushort)entrySelector);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[10..], (ushort)((n * 16) - searchRange));
+        int offset = 12 + (n * 16);
+        for (int i = 0; i < n; i++)
+        {
+            ReadOnlySpan<byte> t = tables[tags[i]].Span;
+            Span<byte> rec = w.Slice(12 + (i * 16), 16);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec, tags[i]);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[4..], CalcChecksum(t));
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[8..], (uint)offset);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[12..], (uint)t.Length);
+            t.CopyTo(w[offset..]);
+            offset += (t.Length + 3) & ~3;
+        }
+        return buf;
+    }
+
+    /// <summary><c>CheckSum::CalcTableChecksum</c>: the sum of the big-endian 32-bit words, zero-padded.</summary>
+    private static uint CalcChecksum(ReadOnlySpan<byte> t)
+    {
+        uint sum = 0;
+        int i = 0;
+        for (; i + 4 <= t.Length; i += 4)
+        {
+            sum += System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(t[i..]);
+        }
+        if (i < t.Length)
+        {
+            Span<byte> last = stackalloc byte[4];
+            last.Clear();
+            t[i..].CopyTo(last);
+            sum += System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(last);
+        }
+        return sum;
+    }
+
+    /// <summary><c>hb_face_make_immutable</c>: later setters are ignored.</summary>
+    public void MakeImmutable() => IsImmutable = true;
+
+    /// <summary><c>hb_face_is_immutable</c>.</summary>
+    public bool IsImmutable { get; private set; }
+
+    /// <summary><c>hb_face_set_upem</c>: overrides the head table's units per em (ignored once immutable).</summary>
+    public void SetUpem(int upem)
+    {
+        if (!IsImmutable)
+        {
+            _upemOverride = upem;
+            Upem = upem;
+        }
+    }
+
+    /// <summary><c>hb_face_set_glyph_count</c>: overrides maxp's glyph count (ignored once immutable).</summary>
+    public void SetGlyphCount(int glyphCount)
+    {
+        if (!IsImmutable)
+        {
+            _glyphCountOverride = glyphCount;
+            GlyphCount = glyphCount;
+            _ot = null;
+            _aat = null;
+        }
+    }
+
+    /// <summary><c>hb_face_set_index</c>: changes the index reported (ignored once immutable); the tables stay.</summary>
+    public void SetIndex(int index)
+    {
+        if (!IsImmutable)
+        {
+            Index = index;
+        }
     }
 
     /// <summary>The head table as <c>face->table.head</c> holds it: empty unless it passes <c>head::sanitize</c>.</summary>
@@ -188,13 +396,13 @@ public sealed class Face
 
     public ReadOnlyMemory<byte> Data => _data;
 
-    public int Index { get; }
+    public int Index { get; private set; }
 
-    /// <summary>Units per em, from <c>head</c> (1000 when missing or out of range).</summary>
-    public int Upem { get; }
+    /// <summary>Units per em, from <c>head</c> (1000 when missing or out of range; <c>hb_face_get_upem</c>).</summary>
+    public int Upem { get; private set; }
 
-    /// <summary>The number of glyphs, from <c>maxp</c>.</summary>
-    public int GlyphCount { get; }
+    /// <summary>The number of glyphs, from <c>maxp</c> (<c>hb_face_get_glyph_count</c>).</summary>
+    public int GlyphCount { get; private set; }
 
     /// <summary>True when the face has a table with <paramref name="tag"/>.</summary>
     public bool HasTable(Tag tag) => FindTable(tag.Value, out _, out _);
@@ -274,6 +482,21 @@ public sealed class Face
 
     /// <summary>The table tags of this face in directory order.</summary>
     public IEnumerable<Tag> TableTags => _tables.Select(t => new Tag(t.Tag));
+
+    /// <summary><c>hb_face_get_table_tags</c>: the table tags from <paramref name="start"/>, in directory order; returns the total.</summary>
+    public int GetTableTags(int start, Span<Tag> tags, out int count)
+    {
+        count = 0;
+        if ((uint)start < (uint)_tables.Length)
+        {
+            count = Math.Min(tags.Length, _tables.Length - start);
+            for (int i = 0; i < count; i++)
+            {
+                tags[i] = new Tag(_tables[start + i].Tag);
+            }
+        }
+        return _tables.Length;
+    }
 
     /// <summary>Adds the code points the face's cmap maps (<c>hb_face_collect_unicodes</c>).</summary>
     public void CollectUnicodes(Set output) => Ot.Cmap.CollectUnicodes(output, (uint)GlyphCount);

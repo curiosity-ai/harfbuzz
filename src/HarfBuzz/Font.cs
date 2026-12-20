@@ -40,6 +40,84 @@ public sealed class Font
 
     public Face Face { get; }
 
+    private FontFuncs? _funcs;
+
+    /// <summary>The parent of a sub-font (<c>hb_font_get_parent</c>); null for a top-level font.</summary>
+    public Font? Parent { get; private set; }
+
+    /// <summary>The user font functions (<c>hb_font_set_funcs</c>); null while the built-in OpenType functions are used.</summary>
+    public FontFuncs? Funcs => _funcs;
+
+    /// <summary><c>hb_font_set_funcs</c>: answer glyph queries with <paramref name="funcs"/> (null: the OpenType functions).</summary>
+    public void SetFuncs(FontFuncs? funcs)
+    {
+        if (IsImmutable)
+        {
+            return;
+        }
+        _funcs = funcs;
+        Changed();
+    }
+
+    /// <summary><c>hb_ot_font_set_funcs</c>: use the built-in OpenType functions.</summary>
+    public void SetOpenTypeFuncs() => SetFuncs(null);
+
+    /// <summary><c>hb_font_set_parent</c>.</summary>
+    public void SetParent(Font? parent)
+    {
+        if (!IsImmutable)
+        {
+            Parent = parent;
+        }
+    }
+
+    /// <summary>
+    /// <c>hb_font_create_sub_font</c>: a font on the same face whose functions forward to
+    /// <paramref name="parent"/> (<see cref="FontFuncs.Default"/>); it starts with the parent's scale, ppem,
+    /// point size, synthetic settings and variation coordinates.
+    /// </summary>
+    public static Font CreateSubFont(Font parent)
+    {
+        var font = new Font(parent.Face, parent)
+        {
+            XPpem = parent.XPpem,
+            YPpem = parent.YPpem,
+            Ptem = parent.Ptem,
+        };
+        return font;
+    }
+
+    private Font(Face face, Font parent)
+    {
+        Face = face;
+        Parent = parent;
+        _funcs = FontFuncs.Default;
+        _xScale = parent._xScale;
+        _yScale = parent._yScale;
+        _xEmbolden = parent._xEmbolden;
+        _yEmbolden = parent._yEmbolden;
+        EmboldenInPlace = parent.EmboldenInPlace;
+        _slant = parent._slant;
+        _coords = parent._coords;
+        _designCoords = parent._designCoords;
+        HasNonzeroCoords = parent.HasNonzeroCoords;
+        Changed();
+    }
+
+    /// <summary><c>hb_font_make_immutable</c>: later setters are ignored.</summary>
+    public void MakeImmutable() => IsImmutable = true;
+
+    /// <summary><c>hb_font_is_immutable</c>.</summary>
+    public bool IsImmutable { get; private set; }
+
+    /// <summary><c>parent_scale_x_distance</c>: a parent distance in this font's scale.</summary>
+    internal int ParentScaleXDistance(int v) =>
+        Parent is Font p && p._xScale != 0 && p._xScale != _xScale ? (int)(v * (long)_xScale / p._xScale) : v;
+
+    /// <summary><c>parent_scale_y_distance</c>.</summary>
+    internal int ParentScaleYDistance(int v) =>
+        Parent is Font p && p._yScale != 0 && p._yScale != _yScale ? (int)(v * (long)_yScale / p._yScale) : v;
+
     internal OtFace Ot => Face.Ot;
 
     internal int XScale => _xScale;
@@ -242,11 +320,34 @@ public sealed class Font
 
     // ---- Character to glyph.
 
-    public bool TryGetNominalGlyph(uint unicode, out uint glyph) => Ot.Cmap.GetNominalGlyph(unicode, out glyph);
+    public bool TryGetNominalGlyph(uint unicode, out uint glyph) =>
+        _funcs is null ? Ot.Cmap.GetNominalGlyph(unicode, out glyph) : _funcs.GetNominalGlyph(this, unicode, out glyph);
 
     public bool HasGlyph(uint unicode) => TryGetNominalGlyph(unicode, out _);
 
-    public bool TryGetVariationGlyph(uint unicode, uint selector, out uint glyph) => Ot.Cmap.GetVariationGlyph(unicode, selector, out glyph);
+    public bool TryGetVariationGlyph(uint unicode, uint selector, out uint glyph) =>
+        _funcs is null ? Ot.Cmap.GetVariationGlyph(unicode, selector, out glyph) : _funcs.GetVariationGlyph(this, unicode, selector, out glyph);
+
+    /// <summary><c>hb_font_get_nominal_glyphs</c>: maps code points until one has no glyph; returns how many were mapped.</summary>
+    public int GetNominalGlyphs(ReadOnlySpan<uint> unicodes, Span<uint> glyphs)
+    {
+        if (_funcs is not null)
+        {
+            return _funcs.GetNominalGlyphs(this, unicodes, glyphs);
+        }
+        for (int i = 0; i < unicodes.Length; i++)
+        {
+            if (!TryGetNominalGlyph(unicodes[i], out glyphs[i]))
+            {
+                return i;
+            }
+        }
+        return unicodes.Length;
+    }
+
+    /// <summary><c>hb_font_get_glyph</c>: the variation glyph when <paramref name="variationSelector"/> is nonzero, else the nominal one.</summary>
+    public bool TryGetGlyph(uint unicode, uint variationSelector, out uint glyph) =>
+        variationSelector != 0 ? TryGetVariationGlyph(unicode, variationSelector, out glyph) : TryGetNominalGlyph(unicode, out glyph);
 
     // ---- Advances.
 
@@ -256,7 +357,11 @@ public sealed class Font
     {
         int advance;
         MetricsAccelerator hmtx = Ot.Hmtx;
-        if (!hmtx.HasData)
+        if (_funcs is not null)
+        {
+            advance = _funcs.GetGlyphHAdvance(this, glyph);
+        }
+        else if (!hmtx.HasData)
         {
             advance = EmScaleX(Face.Upem / 2);
         }
@@ -284,7 +389,7 @@ public sealed class Font
     internal void GetGlyphHAdvances(GlyphInfo[] info, GlyphPosition[] pos, int count)
     {
         MetricsAccelerator hmtx = Ot.Hmtx;
-        if (hmtx.HasData && !HasNonzeroCoords && (XStrength == 0 || EmboldenInPlace))
+        if (_funcs is null && hmtx.HasData && !HasNonzeroCoords && (XStrength == 0 || EmboldenInPlace))
         {
             hmtx.GetAdvances(info.AsSpan(0, count), pos.AsSpan(0, count), XMult, vertical: false);
             return;
@@ -301,7 +406,11 @@ public sealed class Font
     {
         int advance;
         MetricsAccelerator vmtx = Ot.Vmtx;
-        if (!vmtx.HasData)
+        if (_funcs is not null)
+        {
+            advance = _funcs.GetGlyphVAdvance(this, glyph);
+        }
+        else if (!vmtx.HasData)
         {
             FontExtents fe = GetHExtentsWithFallback();
             advance = Buffer.SaturateSub(fe.Descender, fe.Ascender);
@@ -344,6 +453,16 @@ public sealed class Font
     internal bool TryGetGlyphHOrigin(uint glyph, out int x, out int y, bool synthetic)
     {
         x = y = 0;
+        if (_funcs is not null)
+        {
+            bool ret = _funcs.GetGlyphHOrigin(this, glyph, out x, out y);
+            if (ret && synthetic && !EmboldenInPlace)
+            {
+                x = Buffer.SaturateAdd(x, _xScale < 0 ? -XStrength : XStrength);
+                y = Buffer.SaturateAdd(y, _yScale < 0 ? -YStrength : YStrength);
+            }
+            return ret;
+        }
         if (synthetic && !EmboldenInPlace)
         {
             x = Buffer.SaturateAdd(x, _xScale < 0 ? -XStrength : XStrength);
@@ -356,7 +475,7 @@ public sealed class Font
 
     internal bool TryGetGlyphVOrigin(uint glyph, out int x, out int y, bool synthetic)
     {
-        bool ret = OtVOrigin(glyph, out x, out y);
+        bool ret = _funcs is null ? OtVOrigin(glyph, out x, out y) : _funcs.GetGlyphVOrigin(this, glyph, out x, out y);
         if (synthetic && IsSynthetic && ret && !EmboldenInPlace)
         {
             x = Buffer.SaturateAdd(x, _xScale < 0 ? -XStrength : XStrength);
@@ -494,18 +613,28 @@ public sealed class Font
     internal bool DrawGlyph<TSink>(uint glyph, ref TSink sink, ref long budget)
         where TSink : IGlyphOutlineSink
     {
+        return DrawGlyphCore(glyph, ref sink, ref budget, synthetic: true);
+    }
+
+    /// <summary>
+    /// <c>hb_font_t::draw_glyph_or_fail</c>: the font functions' outline in the font's scale, with the
+    /// synthetic slant and bold applied when <paramref name="synthetic"/>.
+    /// </summary>
+    internal bool DrawGlyphCore<TSink>(uint glyph, ref TSink sink, ref long budget, bool synthetic)
+        where TSink : IGlyphOutlineSink
+    {
         var t = new OutlineTransform(XMultF, 0, 0, YMultF, 0, 0);
-        bool embolden = XStrength != 0 || YStrength != 0;
-        bool slanted = SlantXY != 0;
+        bool embolden = synthetic && (XStrength != 0 || YStrength != 0);
+        bool slanted = synthetic && SlantXY != 0;
         if (!embolden && !slanted)
         {
-            return DrawGlyph(glyph, ref sink, t, ref budget);
+            return _funcs is null ? DrawGlyph(glyph, ref sink, t, ref budget) : _funcs.DrawGlyph(this, glyph, ref sink);
         }
         // hb_font_t::draw_glyph_or_fail with synthetic settings: record, slant, embolden, replay.
         OutlineRecording outline = OutlineRecording.Rent();
         try
         {
-            if (!DrawGlyph(glyph, ref outline, t, ref budget))
+            if (!(_funcs is null ? DrawGlyph(glyph, ref outline, t, ref budget) : _funcs.DrawGlyph(this, glyph, ref outline)))
             {
                 return false;
             }
@@ -588,10 +717,12 @@ public sealed class Font
         {
             funcs.PushTransform(1f, 0f, SlantXY, 1f, 0f, 0f);
         }
-        bool ret = OT.Color.Colr.PaintGlyph(this, glyph, ref funcs, palette, foreground)
-            || OT.Color.Svg.PaintGlyph(this, glyph, ref funcs)
-            || OT.Color.Sbix.PaintGlyph(this, glyph, ref funcs)
-            || OT.Color.Cbdt.PaintGlyph(this, glyph, ref funcs);
+        bool ret = _funcs is not null
+            ? _funcs.PaintGlyph(this, glyph, ref funcs, palette, foreground)
+            : OT.Color.Colr.PaintGlyph(this, glyph, ref funcs, palette, foreground)
+                || OT.Color.Svg.PaintGlyph(this, glyph, ref funcs)
+                || OT.Color.Sbix.PaintGlyph(this, glyph, ref funcs)
+                || OT.Color.Cbdt.PaintGlyph(this, glyph, ref funcs);
         if (SlantXY != 0)
         {
             funcs.PopTransform();
@@ -655,6 +786,10 @@ public sealed class Font
     private bool OtGlyphExtents(uint glyph, out GlyphExtents e)
     {
         e = default;
+        if (_funcs is not null)
+        {
+            return _funcs.GetGlyphExtents(this, glyph, out e);
+        }
         // hb_ot_get_glyph_extents: bitmaps, COLR (paint extents), VARC, then outlines.
         if (OT.Color.Sbix.TryGetExtents(this, glyph, out e, scale: true) || OT.Color.Cbdt.TryGetExtents(this, glyph, out e)
             || OT.Color.Colr.TryGetExtents(this, glyph, out e) || OT.Varc.TryGetExtents(this, glyph, out e))
@@ -708,7 +843,7 @@ public sealed class Font
     public bool TryGetGlyphContourPoint(uint glyph, uint pointIndex, out int x, out int y)
     {
         x = y = 0;
-        return false;
+        return _funcs is not null && _funcs.GetGlyphContourPoint(this, glyph, pointIndex, out x, out y);
     }
 
     internal bool GetGlyphContourPointForOrigin(uint glyph, uint pointIndex, Direction direction, out int x, out int y)
@@ -725,6 +860,10 @@ public sealed class Font
 
     public bool TryGetGlyphName(uint glyph, out string name)
     {
+        if (_funcs is not null)
+        {
+            return _funcs.GetGlyphName(this, glyph, out name);
+        }
         name = Ot.GetGlyphName(glyph) ?? "";
         return name.Length > 0;
     }
@@ -732,7 +871,14 @@ public sealed class Font
     /// <summary>The glyph's name, or gidDDD.</summary>
     public string GlyphToString(uint glyph) => TryGetGlyphName(glyph, out string name) ? name : "gid" + glyph.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    public bool TryGetGlyphFromName(ReadOnlySpan<char> name, out uint glyph) => Ot.TryGetGlyphFromName(name, out glyph);
+    public bool TryGetGlyphFromName(ReadOnlySpan<char> name, out uint glyph)
+    {
+        if (_funcs is not null)
+        {
+            return _funcs.GetGlyphFromName(this, name, out glyph);
+        }
+        return Ot.TryGetGlyphFromName(name, out glyph);
+    }
 
     /// <summary>Parses a glyph name, a number, gidDDD or uniUUUU (<c>hb_font_glyph_from_string</c>).</summary>
     public bool TryGlyphFromString(ReadOnlySpan<char> s, out uint glyph)
@@ -763,10 +909,12 @@ public sealed class Font
 
     // ---- Font extents.
 
-    public bool TryGetHExtents(out FontExtents extents)
+    public bool TryGetHExtents(out FontExtents extents) => TryGetHExtents(out extents, synthetic: true);
+
+    internal bool TryGetHExtents(out FontExtents extents, bool synthetic)
     {
-        bool ret = OtMetrics.TryGetHExtents(this, out extents);
-        if (ret)
+        bool ret = _funcs is null ? OtMetrics.TryGetHExtents(this, out extents) : _funcs.GetFontHExtents(this, out extents);
+        if (ret && synthetic)
         {
             int yShift = _yScale < 0 ? -YStrength : YStrength;
             extents.Ascender = Buffer.SaturateAdd(extents.Ascender, yShift);
@@ -774,10 +922,12 @@ public sealed class Font
         return ret;
     }
 
-    public bool TryGetVExtents(out FontExtents extents)
+    public bool TryGetVExtents(out FontExtents extents) => TryGetVExtents(out extents, synthetic: true);
+
+    internal bool TryGetVExtents(out FontExtents extents, bool synthetic)
     {
-        bool ret = OtMetrics.TryGetVExtents(this, out extents);
-        if (ret)
+        bool ret = _funcs is null ? OtMetrics.TryGetVExtents(this, out extents) : _funcs.GetFontVExtents(this, out extents);
+        if (ret && synthetic)
         {
             int xShift = _xScale < 0 ? -XStrength : XStrength;
             if (EmboldenInPlace)
@@ -818,6 +968,9 @@ public sealed class Font
     public FontExtents GetExtentsForDirection(Direction direction) =>
         direction.IsHorizontal() ? GetHExtentsWithFallback() : GetVExtentsWithFallback();
 
-    /// <summary>Legacy kern table horizontal kerning is applied by the shaper; the font funcs return 0.</summary>
-    internal static int GetGlyphHKerning(uint left, uint right) => 0;
+    /// <summary>
+    /// <c>hb_font_get_glyph_h_kerning</c>: the font functions' pair kerning (the OpenType functions have none; the
+    /// shaper applies GPOS and the kern table itself).
+    /// </summary>
+    public int GetGlyphHKerning(uint leftGlyph, uint rightGlyph) => _funcs?.GetGlyphHKerning(this, leftGlyph, rightGlyph) ?? 0;
 }

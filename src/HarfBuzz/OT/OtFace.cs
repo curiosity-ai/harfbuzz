@@ -403,22 +403,34 @@ internal sealed class OtFace
         return false;
     }
 
-    /// <summary>VORG default vertical origin, if the table exists.</summary>
+    /// <summary>
+    /// <c>VORG::get_y_origin</c> when the table has data: version 1 (16-bit glyph ids) or the beyond-64k version 2
+    /// (24-bit glyph ids and count); a table that fails <c>VORG::sanitize</c> has none.
+    /// </summary>
     public bool TryGetVorg(uint glyph, out int y)
     {
         ReadOnlySpan<byte> vorg = Face.Table(OtTags.Vorg);
         y = 0;
-        if (vorg.Length < 8 || R.U16(vorg, 0) != 1)
+        int major = R.U16(vorg, 0);
+        int w = major == 2 ? 3 : 2;
+        // VORGFormat1_2::sanitize: check_struct, the version, vertYOrigins.sanitize_shallow.
+        if (major is not (1 or 2) || vorg.Length < 6 + w)
+        {
+            return false;
+        }
+        int n = (int)Layout.LT.Value(vorg, 6, w);
+        int recordSize = w + 2;
+        if (!R.Has(vorg, 6 + w, (long)n * recordSize))
         {
             return false;
         }
         y = R.I16(vorg, 4);
-        int n = R.U16(vorg, 6);
         int lo = 0, hi = n - 1;
         while (lo <= hi)
         {
             int mid = (lo + hi) >>> 1;
-            uint g = R.U16(vorg, 8 + (mid * 4));
+            int rec = 6 + w + (mid * recordSize);
+            uint g = Layout.LT.Value(vorg, rec, w);
             if (g < glyph)
             {
                 lo = mid + 1;
@@ -429,7 +441,7 @@ internal sealed class OtFace
             }
             else
             {
-                y = R.I16(vorg, 8 + (mid * 4) + 2);
+                y = R.I16(vorg, rec + w);
                 break;
             }
         }

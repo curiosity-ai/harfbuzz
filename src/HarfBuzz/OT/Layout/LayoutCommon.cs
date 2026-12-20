@@ -1511,6 +1511,7 @@ internal sealed class GsubGpos
             ulong mask = 0;
             for (int j = 0; j < numRules; j++)
             {
+                // (Chain)ClassRuleSet<Types>: Types::Offset rule offsets; the rules' classes are 16-bit.
                 int rule = LT.Off<TT>(t, set, 2 + (j * w));
                 if (rule == 0)
                 {
@@ -1520,13 +1521,13 @@ internal sealed class GsubGpos
                 if (chain)
                 {
                     // ChainRule: backtrackCount, backtrack[], inputCount, input[inputCount - 1], ...
-                    int input = rule + 2 + (R.U16(t, rule) * w);
+                    int input = rule + 2 + (R.U16(t, rule) * 2);
                     if (R.U16(t, input) <= 1)
                     {
                         mask = ulong.MaxValue;
                         break;
                     }
-                    mask |= 1UL << (int)(TT.U(t, input + 2) & 63);
+                    mask |= 1UL << (R.U16(t, input + 2) & 63);
                 }
                 else
                 {
@@ -1536,7 +1537,7 @@ internal sealed class GsubGpos
                         mask = ulong.MaxValue;
                         break;
                     }
-                    mask |= 1UL << (int)(TT.U(t, rule + 4) & 63);
+                    mask |= 1UL << (R.U16(t, rule + 4) & 63);
                 }
             }
             digests[i] = mask;
@@ -1592,12 +1593,14 @@ internal sealed class GsubGpos
                     int numRules = R.U16(t, rs);
                     for (int j = 0; j < numRules; j++)
                     {
-                        int rule = LT.Off<TT>(t, rs, 2 + (j * w));
+                        // RuleSet<Types>: 16-bit rule offsets, Types::HBUINT glyphs; ClassRuleSet<Types>: Types::Offset
+                        // rule offsets, 16-bit classes.
+                        int rule = format == 1 ? LT.Off<SmallTypes>(t, rs, 2 + (j * 2)) : LT.Off<TT>(t, rs, 2 + (j * w));
                         if (rule == 0 || R.U16(t, rule) <= 1)
                         {
                             return false; // a null rule reads the table header; a one-glyph rule matches anything
                         }
-                        if (!AddSecond(TT.U(t, rule + 4), classes, ref d))
+                        if (!AddSecond(format == 1 ? TT.U(t, rule + 4) : R.U16(t, rule + 4), classes, ref d))
                         {
                             return false;
                         }
@@ -1644,16 +1647,18 @@ internal sealed class GsubGpos
                         {
                             return false;
                         }
-                        int inputAt = rule + 2 + (R.U16(t, rule) * w);
+                        // ChainRuleSet<Types>: Types::HBUINT glyphs; ChainClassRuleSet<Types>: 16-bit classes.
+                        int v = format == 1 ? w : 2;
+                        int inputAt = rule + 2 + (R.U16(t, rule) * v);
                         int inputCount = R.U16(t, inputAt);
                         if (inputCount == 0)
                         {
                             return false;
                         }
-                        int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * w);
+                        int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * v);
                         bool added = inputCount > 1
-                            ? AddSecond(TT.U(t, inputAt + 2), inputClasses, ref d)
-                            : R.U16(t, lookaheadAt) > 0 && AddSecond(TT.U(t, lookaheadAt + 2), lookaheadClasses, ref d);
+                            ? AddSecond(LT.Value(t, inputAt + 2, v), inputClasses, ref d)
+                            : R.U16(t, lookaheadAt) > 0 && AddSecond(LT.Value(t, lookaheadAt + 2, v), lookaheadClasses, ref d);
                         if (!added)
                         {
                             return false;

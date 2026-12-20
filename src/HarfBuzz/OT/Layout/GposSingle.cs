@@ -5,31 +5,36 @@ namespace HarfBuzz.OT.Layout;
 internal sealed partial class ApplyContext
 {
     /// <summary><c>position_single</c> of a SinglePos subtable: applies its value record for <paramref name="glyph"/>.</summary>
-    public bool PositionSingle(int sub, uint glyph, ref GlyphPosition pos)
+    public bool PositionSingle(int sub, uint glyph, ref GlyphPosition pos) => R.U16(T, sub) switch
+    {
+        1 => PositionSingle<SmallTypes>(sub, glyph, ref pos, format2: false),
+        2 => PositionSingle<SmallTypes>(sub, glyph, ref pos, format2: true),
+        3 => PositionSingle<MediumTypes>(sub, glyph, ref pos, format2: false),
+        4 => PositionSingle<MediumTypes>(sub, glyph, ref pos, format2: true),
+        _ => false,
+    };
+
+    private bool PositionSingle<TT>(int sub, uint glyph, ref GlyphPosition pos, bool format2)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        int format = R.U16(t, sub);
-        int cov = R.U16(t, sub + 2) == 0 ? 0 : sub + R.U16(t, sub + 2);
-        int index = Coverage.Get(t, cov, glyph);
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), glyph);
         if (index == Coverage.NotCovered)
         {
             return false;
         }
-        uint valueFormat = R.U16(t, sub + 4);
-        switch (format)
+        int formatAt = sub + 2 + TT.LSize;
+        uint valueFormat = R.U16(t, formatAt);
+        if (!format2)
         {
-            case 1:
-                ApplyValue(valueFormat, sub, sub + 6, ref pos);
-                return true;
-            case 2:
-                if (index >= R.U16(t, sub + 6))
-                {
-                    return false;
-                }
-                ApplyValue(valueFormat, sub, sub + 8 + (index * ValueLen(valueFormat) * 2), ref pos);
-                return true;
-            default:
-                return false;
+            ApplyValue(valueFormat, sub, formatAt + 2, ref pos);
+            return true;
         }
+        if (index >= TT.U(t, formatAt + 2))
+        {
+            return false;
+        }
+        ApplyValue(valueFormat, sub, formatAt + 2 + TT.Size + (index * ValueLen(valueFormat) * 2), ref pos);
+        return true;
     }
 }

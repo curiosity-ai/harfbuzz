@@ -1,6 +1,8 @@
 // Port of hb-ot-layout-base-table.hh (BASE: baselines and min/max extents) and
 // hb-ot-layout-jstf-table.hh (JSTF: extender glyphs), with their sanitize methods.
-// The beyond-64k parts (BaseCoord format 4 glyphs, JSTF 1.1 scriptList2) are not read.
+// Beyond 64k: BaseCoord format 4 (24-bit reference glyph; only its coordinate is read, like format 2) and
+// JSTF 1.1's scriptList2 (JstfScriptList<MediumTypes>: Offset32 script and extender offsets, 24-bit extender
+// glyphs), which replaces the 16-bit list when it has scripts.
 using System.Runtime.CompilerServices;
 
 namespace HarfBuzz.OT.Layout;
@@ -103,7 +105,7 @@ internal static partial class LayoutSanitize
         };
     }
 
-    /// <summary><c>JSTF::sanitize</c> (the 16-bit script list).</summary>
+    /// <summary><c>JSTF::sanitize</c>: the 16-bit script list, and from version 1.1 the scriptList2 after it.</summary>
     public static bool SanitizeJstf(ReadOnlySpan<byte> table)
     {
         if (table.IsEmpty)
@@ -118,6 +120,40 @@ internal static partial class LayoutSanitize
         for (int i = 0, n = c.U16(4); i < n; i++)
         {
             if (!Offset16(ref c, 6 + (i * 6L) + 4, 0, static (ref Sanitizer c, long s) => JstfScript(ref c, s)))
+            {
+                return false;
+            }
+        }
+        if (c.U16(2) >= 1)
+        {
+            long list2 = 6 + (c.U16(4) * 6L);
+            if (!Array16(ref c, list2, 8))
+            {
+                return false;
+            }
+            for (int i = 0, n = c.U16(list2); i < n; i++)
+            {
+                if (!Offset32(ref c, list2 + 2 + (i * 8L) + 4, 0, static (ref Sanitizer c, long s) => JstfScript2(ref c, s)))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// <summary><c>JstfScript&lt;MediumTypes&gt;::sanitize</c>.</summary>
+    private static bool JstfScript2(ref Sanitizer c, long p)
+    {
+        if (!Offset32(ref c, p, p, static (ref Sanitizer c, long e) => Array16(ref c, e, 3))
+            || !Offset32(ref c, p + 4, p, static (ref Sanitizer c, long l) => JstfLangSys(ref c, l))
+            || !Array16(ref c, p + 8, 6))
+        {
+            return false;
+        }
+        for (int i = 0, n = c.U16(p + 8); i < n; i++)
+        {
+            if (!Offset16(ref c, p + 10 + (i * 6L) + 4, p, static (ref Sanitizer c, long l) => JstfLangSys(ref c, l)))
             {
                 return false;
             }
@@ -367,10 +403,35 @@ internal static class BaseTable
         return true;
     }
 
-    /// <summary><c>JSTF::get_extender_glyphs</c>: the ExtenderGlyph array of the script (absolute offset, 0 = none).</summary>
-    public static int JstfExtenders(ReadOnlySpan<byte> jstf, uint script)
+    /// <summary>
+    /// <c>JSTF::get_extender_glyphs</c>: the ExtenderGlyph array of the script (absolute offset, 0 = none) and
+    /// its glyph id size (2, or 3 in a JSTF 1.1 scriptList2, which wins when it has scripts).
+    /// </summary>
+    public static int JstfExtenders(ReadOnlySpan<byte> jstf, uint script, out int glyphSize)
     {
-        int i = jstf.Length < 6 ? -1 : BsearchTag(jstf, 4, 6, script);
+        glyphSize = 2;
+        if (jstf.Length < 6)
+        {
+            return 0;
+        }
+        int list2 = 6 + (R.U16(jstf, 4) * 6);
+        if (R.U16(jstf, 2) >= 1 && R.U16(jstf, list2) != 0)
+        {
+            glyphSize = 3;
+            int j = BsearchTag(jstf, list2, 8, script);
+            if (j < 0)
+            {
+                return 0;
+            }
+            int s2 = (int)Math.Min(R.U32(jstf, list2 + 2 + (j * 8) + 4), int.MaxValue);
+            if (s2 == 0)
+            {
+                return 0;
+            }
+            uint e = R.U32(jstf, s2);
+            return e == 0 ? 0 : (int)Math.Min(s2 + (long)e, int.MaxValue);
+        }
+        int i = BsearchTag(jstf, 4, 6, script);
         if (i < 0)
         {
             return 0;

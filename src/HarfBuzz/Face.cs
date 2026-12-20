@@ -74,10 +74,33 @@ public sealed class Face
         ReadOnlySpan<byte> head = Head;
         uint upem = R.U16(head, 18);
         Upem = _upemOverride != 0 ? _upemOverride : upem is >= 16 and <= 16384 ? (int)upem : 1000;
+        GlyphCount = _glyphCountOverride >= 0 ? _glyphCountOverride : LoadGlyphCount();
+    }
+
+    /// <summary>
+    /// <c>maxp_accelerator_t</c>: the beyond-64k MAXP table (24-bit glyph count) when it sanitizes, else maxp;
+    /// a table that fails <c>maxp_MAXP::sanitize</c> counts as absent.
+    /// </summary>
+    private int LoadGlyphCount()
+    {
+        ReadOnlySpan<byte> big = Table(OtTags.BigMaxp);
+        if (MaxpSanitize(big, 3))
+        {
+            return (int)R.U24(big, 4);
+        }
         ReadOnlySpan<byte> maxp = Table(OtTags.Maxp);
-        uint maxpVersion = R.U32(maxp, 0);
-        GlyphCount = _glyphCountOverride >= 0 ? _glyphCountOverride
-            : maxp.Length >= 6 && ((maxpVersion >> 16 == 1 && maxp.Length >= 32) || maxpVersion == 0x00005000) ? R.U16(maxp, 4) : 0;
+        return MaxpSanitize(maxp, 2) ? R.U16(maxp, 4) : 0;
+    }
+
+    private static bool MaxpSanitize(ReadOnlySpan<byte> t, int countSize)
+    {
+        int size = 4 + countSize;
+        if (t.Length < size)
+        {
+            return false;
+        }
+        uint version = R.U32(t, 0);
+        return version >> 16 == 1 ? t.Length >= size + 26 : version == 0x00005000;
     }
 
     /// <summary>

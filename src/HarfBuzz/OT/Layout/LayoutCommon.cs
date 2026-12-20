@@ -141,54 +141,72 @@ internal static class Coverage
         {
             return NotCovered;
         }
-        int format = R.U16(t, offset);
-        int count = R.U16(t, offset + 2);
-        int lo = 0, hi = count - 1;
-        switch (format)
+        return R.U16(t, offset) switch
         {
-            case 1:
-                while (lo <= hi)
-                {
-                    int mid = (lo + hi) >>> 1;
-                    uint g = R.U16(t, offset + 4 + (mid * 2));
-                    if (glyph < g)
-                    {
-                        hi = mid - 1;
-                    }
-                    else if (glyph > g)
-                    {
-                        lo = mid + 1;
-                    }
-                    else
-                    {
-                        return R.Has(t, offset + 4 + (mid * 2), 2) ? mid : NotCovered;
-                    }
-                }
-                return NotCovered;
-            case 2:
-                while (lo <= hi)
-                {
-                    int mid = (lo + hi) >>> 1;
-                    int rec = offset + 4 + (mid * 6);
-                    uint start = R.U16(t, rec), end = R.U16(t, rec + 2);
-                    if (glyph < start)
-                    {
-                        hi = mid - 1;
-                    }
-                    else if (glyph > end)
-                    {
-                        lo = mid + 1;
-                    }
-                    else
-                    {
-                        // HarfBuzz: start > end ranges never match (bsearch over sorted ranges).
-                        return R.Has(t, rec, 6) ? R.U16(t, rec + 4) + (int)(glyph - start) : NotCovered;
-                    }
-                }
-                return NotCovered;
-            default:
-                return NotCovered;
+            1 => GetFormat1<SmallTypes>(t, offset, glyph),
+            2 => GetFormat2<SmallTypes>(t, offset, glyph),
+            3 => GetFormat1<MediumTypes>(t, offset, glyph),
+            4 => GetFormat2<MediumTypes>(t, offset, glyph),
+            _ => NotCovered,
+        };
+    }
+
+    /// <summary><c>CoverageFormat1_3::get_coverage</c>: format, count, sorted glyph ids.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetFormat1<T>(ReadOnlySpan<byte> t, int offset, uint glyph)
+        where T : ILayoutTypes
+    {
+        int size = T.Size;
+        int glyphs = offset + 2 + size;
+        int lo = 0, hi = (int)T.U(t, offset + 2) - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            uint g = T.U(t, glyphs + (mid * size));
+            if (glyph < g)
+            {
+                hi = mid - 1;
+            }
+            else if (glyph > g)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                return R.Has(t, glyphs + (mid * size), size) ? mid : NotCovered;
+            }
         }
+        return NotCovered;
+    }
+
+    /// <summary><c>CoverageFormat2_4::get_coverage</c>: format, count, ranges of (first, last, start coverage index).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetFormat2<T>(ReadOnlySpan<byte> t, int offset, uint glyph)
+        where T : ILayoutTypes
+    {
+        int size = T.Size;
+        int records = offset + 2 + size, recordSize = 3 * size;
+        int lo = 0, hi = (int)T.U(t, offset + 2) - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            int rec = records + (mid * recordSize);
+            uint start = T.U(t, rec), end = T.U(t, rec + size);
+            if (glyph < start)
+            {
+                hi = mid - 1;
+            }
+            else if (glyph > end)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                // HarfBuzz: start > end ranges never match (bsearch over sorted ranges).
+                return R.Has(t, rec, recordSize) ? (int)(T.U(t, rec + (2 * size)) + (glyph - start)) : NotCovered;
+            }
+        }
+        return NotCovered;
     }
 
     /// <summary>Adds the coverage's glyphs to <paramref name="digest"/>.</summary>
@@ -198,29 +216,49 @@ internal static class Coverage
         {
             return;
         }
-        int format = R.U16(t, offset);
-        int count = R.U16(t, offset + 2);
-        switch (format)
+        switch (R.U16(t, offset))
         {
             case 1:
-                for (int i = 0; i < count; i++)
-                {
-                    digest.Add(R.U16(t, offset + 4 + (i * 2)));
-                }
+                CollectDigestFormat1<SmallTypes>(t, offset, ref digest);
                 break;
             case 2:
-                for (int i = 0; i < count; i++)
-                {
-                    int rec = offset + 4 + (i * 6);
-                    uint s = R.U16(t, rec), e = R.U16(t, rec + 2);
-                    if (s <= e)
-                    {
-                        digest.AddRange(s, e);
-                    }
-                }
+                CollectDigestFormat2<SmallTypes>(t, offset, ref digest);
+                break;
+            case 3:
+                CollectDigestFormat1<MediumTypes>(t, offset, ref digest);
+                break;
+            case 4:
+                CollectDigestFormat2<MediumTypes>(t, offset, ref digest);
                 break;
             default:
                 break;
+        }
+    }
+
+    private static void CollectDigestFormat1<T>(ReadOnlySpan<byte> t, int offset, ref SetDigest digest)
+        where T : ILayoutTypes
+    {
+        int size = T.Size;
+        int count = (int)T.U(t, offset + 2);
+        for (int i = 0; i < count; i++)
+        {
+            digest.Add(T.U(t, offset + 2 + size + (i * size)));
+        }
+    }
+
+    private static void CollectDigestFormat2<T>(ReadOnlySpan<byte> t, int offset, ref SetDigest digest)
+        where T : ILayoutTypes
+    {
+        int size = T.Size;
+        int count = (int)T.U(t, offset + 2);
+        for (int i = 0; i < count; i++)
+        {
+            int rec = offset + 2 + size + (i * 3 * size);
+            uint s = T.U(t, rec), e = T.U(t, rec + size);
+            if (s <= e)
+            {
+                digest.AddRange(s, e);
+            }
         }
     }
 }
@@ -250,7 +288,7 @@ internal static class ClassDef
         return klass;
     }
 
-    /// <summary><c>ClassDef::cost</c>: what a lookup costs (1 for format 1, the binary search depth for format 2).</summary>
+    /// <summary><c>ClassDef::cost</c>: what a lookup costs (1 for formats 1/3, the binary search depth for formats 2/4).</summary>
     public static uint Cost(ReadOnlySpan<byte> t, int offset)
     {
         if (offset <= 0)
@@ -259,8 +297,9 @@ internal static class ClassDef
         }
         return R.U16(t, offset) switch
         {
-            1 => 1,
+            1 or 3 => 1,
             2 => (uint)(32 - System.Numerics.BitOperations.LeadingZeroCount((uint)R.U16(t, offset + 2))),
+            4 => (uint)(32 - System.Numerics.BitOperations.LeadingZeroCount(R.U24(t, offset + 2))),
             _ => 0,
         };
     }
@@ -271,42 +310,55 @@ internal static class ClassDef
         {
             return 0;
         }
-        switch (R.U16(t, offset))
+        return R.U16(t, offset) switch
         {
-            case 1:
+            1 => GetFormat1<SmallTypes>(t, offset, glyph),
+            2 => GetFormat2<SmallTypes>(t, offset, glyph),
+            3 => GetFormat1<MediumTypes>(t, offset, glyph),
+            4 => GetFormat2<MediumTypes>(t, offset, glyph),
+            _ => 0,
+        };
+    }
+
+    /// <summary><c>ClassDefFormat1_3::get_class</c>: format, start glyph, count, <c>Types::HBUINT</c> class values.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint GetFormat1<T>(ReadOnlySpan<byte> t, int offset, uint glyph)
+        where T : ILayoutTypes
+    {
+        int size = T.Size;
+        uint start = T.U(t, offset + 2);
+        uint count = T.U(t, offset + 2 + size);
+        uint i = glyph - start;
+        return i < count ? T.U(t, offset + 2 + (2 * size) + ((int)i * size)) : 0u;
+    }
+
+    /// <summary><c>ClassDefFormat2_4::get_class</c>: format, count, ranges of (first, last, 16-bit class).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint GetFormat2<T>(ReadOnlySpan<byte> t, int offset, uint glyph)
+        where T : ILayoutTypes
+    {
+        int size = T.Size;
+        int records = offset + 2 + size, recordSize = (2 * size) + 2;
+        int lo = 0, hi = (int)T.U(t, offset + 2) - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            int rec = records + (mid * recordSize);
+            uint s = T.U(t, rec), e = T.U(t, rec + size);
+            if (glyph < s)
             {
-                uint start = R.U16(t, offset + 2);
-                uint count = R.U16(t, offset + 4);
-                uint i = glyph - start;
-                return i < count ? R.U16(t, offset + 6 + ((int)i * 2)) : 0u;
+                hi = mid - 1;
             }
-            case 2:
+            else if (glyph > e)
             {
-                int count = R.U16(t, offset + 2);
-                int lo = 0, hi = count - 1;
-                while (lo <= hi)
-                {
-                    int mid = (lo + hi) >>> 1;
-                    int rec = offset + 4 + (mid * 6);
-                    uint s = R.U16(t, rec), e = R.U16(t, rec + 2);
-                    if (glyph < s)
-                    {
-                        hi = mid - 1;
-                    }
-                    else if (glyph > e)
-                    {
-                        lo = mid + 1;
-                    }
-                    else
-                    {
-                        return R.U16(t, rec + 4);
-                    }
-                }
-                return 0;
+                lo = mid + 1;
             }
-            default:
-                return 0;
+            else
+            {
+                return R.U16(t, rec + (2 * size));
+            }
         }
+        return 0;
     }
 }
 
@@ -402,6 +454,15 @@ internal sealed class Gdef
     public readonly int VarStore;
     public readonly int MarkGlyphSetCount;
 
+    /// <summary>The AttachList's offset in <see cref="Table"/> (0 = none; attachList2 when set).</summary>
+    public readonly int AttachList;
+
+    /// <summary>The LigCaretList's offset in <see cref="Table"/> (0 = none; ligCaretList2 when set).</summary>
+    public readonly int LigCaretList;
+
+    /// <summary><see cref="LigCaretList"/> is a beyond-64k LigCaretList2 (32-bit coverage offset, 24-bit count and offsets).</summary>
+    public readonly bool LigCaretListMedium;
+
     public Gdef(Face face)
     {
         ReadOnlyMemory<byte> table = face.ReferenceTable(new Tag(OtTags.Gdef));
@@ -414,10 +475,92 @@ internal sealed class Gdef
         _table = new TableBytes(table);
         uint version = R.U32(t, 0);
         _glyphClassDef = R.U16(t, 4);
+        AttachList = R.U16(t, 6);
+        LigCaretList = R.U16(t, 8);
         _markAttachClassDef = R.U16(t, 10);
         _markGlyphSets = version >= 0x00010002 ? R.U16(t, 12) : 0;
         VarStore = version >= 0x00010003 ? (int)R.U32(t, 14) : 0;
+        if (version >= 0x00010004)
+        {
+            // Beyond 64k: 32-bit offsets that replace the 16-bit ones when set; LigCaretList2 is LigCaretList<MediumTypes>.
+            static int Offset2(ReadOnlySpan<byte> t, int at, int fallback) => R.U32(t, at) is var o and not 0 ? (int)Math.Min(o, int.MaxValue) : fallback;
+            _glyphClassDef = Offset2(t, 18, _glyphClassDef);
+            AttachList = Offset2(t, 22, AttachList);
+            if (R.U32(t, 26) != 0)
+            {
+                LigCaretList = Offset2(t, 26, LigCaretList);
+                LigCaretListMedium = true;
+            }
+            _markAttachClassDef = Offset2(t, 30, _markAttachClassDef);
+            _markGlyphSets = Offset2(t, 34, _markGlyphSets);
+        }
         MarkGlyphSetCount = _markGlyphSets > 0 && R.U16(t, _markGlyphSets) == 1 ? R.U16(t, _markGlyphSets + 2) : 0;
+        _markSetBits = new ulong[MarkGlyphSetCount][];
+        _markSetMin = new uint[MarkGlyphSetCount];
+        for (int i = 0; i < MarkGlyphSetCount; i++)
+        {
+            int cov = (int)R.U32(t, _markGlyphSets + 4 + (i * 4));
+            _markSetBits[i] = BuildMarkSetBits(t, cov == 0 ? 0 : _markGlyphSets + cov, out _markSetMin[i]);
+        }
+    }
+
+    // GDEF::accelerator_t::mark_glyph_set_bitmaps: each set's coverage collected into a bit vector over its
+    // [min, max] glyph extent when that is under 512 glyphs wide (hb_min_max_t, then hb_bit_vector_t), else
+    // null and the coverage is searched (the digest pre-filter never changes that answer). Collection ignores
+    // ranges with first > last and does not require sorted records, so on broken tables this differs from a
+    // binary search exactly as upstream's does. A set with no glyphs gets an empty vector.
+    private readonly ulong[]?[] _markSetBits;
+    private readonly uint[] _markSetMin;
+
+    private static ulong[]? BuildMarkSetBits(ReadOnlySpan<byte> t, int cov, out uint min)
+    {
+        min = 0;
+        if (cov == 0)
+        {
+            return [];
+        }
+        uint format = R.U16(t, cov);
+        int w = format is 3 or 4 ? 3 : 2;
+        if (format is not (1 or 2 or 3 or 4))
+        {
+            return [];
+        }
+        bool ranges = format is 2 or 4;
+        int count = (int)(w == 3 ? R.U24(t, cov + 2) : R.U16(t, cov + 2));
+        int start = cov + 2 + w, stride = ranges ? (w * 2) + w : w;
+        uint lo = uint.MaxValue, hi = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int at = start + (i * stride);
+            uint a = w == 3 ? R.U24(t, at) : R.U16(t, at);
+            uint b = !ranges ? a : w == 3 ? R.U24(t, at + 3) : R.U16(t, at + 2);
+            if (a <= b)
+            {
+                lo = Math.Min(lo, a);
+                hi = Math.Max(hi, b);
+            }
+        }
+        if (lo == uint.MaxValue)
+        {
+            return [];
+        }
+        if (hi - lo >= 512)
+        {
+            return null;
+        }
+        min = lo;
+        var bits = new ulong[((hi - lo) / 64) + 1];
+        for (int i = 0; i < count; i++)
+        {
+            int at = start + (i * stride);
+            uint a = w == 3 ? R.U24(t, at) : R.U16(t, at);
+            uint b = !ranges ? a : w == 3 ? R.U24(t, at + 3) : R.U16(t, at + 2);
+            for (uint g = a; g <= b && g >= a; g++)
+            {
+                bits[(g - lo) >> 6] |= 1UL << (int)((g - lo) & 63);
+            }
+        }
+        return bits;
     }
 
     public ReadOnlySpan<byte> Table
@@ -491,6 +634,12 @@ internal sealed class Gdef
         if (setIndex >= MarkGlyphSetCount)
         {
             return false;
+        }
+        ulong[]? bits = _markSetBits[setIndex];
+        if (bits is not null)
+        {
+            uint d = glyph - _markSetMin[setIndex];
+            return d < (uint)bits.Length * 64 && (bits[d >> 6] & (1UL << (int)(d & 63))) != 0;
         }
         int cov = (int)R.U32(t, _markGlyphSets + 4 + ((int)setIndex * 4));
         return cov != 0 && Coverage.Get(t, _markGlyphSets + cov, glyph) != Coverage.NotCovered;
@@ -624,6 +773,9 @@ internal sealed class GsubGpos
     public readonly int FeatureList;
     public readonly int LookupList;
     public readonly int FeatureVariations;
+
+    /// <summary>The size of the LookupList's lookup offsets: 2, or 4 for a version 1.2 LookupList2.</summary>
+    public readonly int LookupOffsetSize = 2;
     private readonly LookupInfo?[] _lookups;
 
     public GsubGpos(Face face, bool gsub)
@@ -651,6 +803,25 @@ internal sealed class GsubGpos
         FeatureList = R.U16(t, 6);
         LookupList = R.U16(t, 8);
         FeatureVariations = Version >= 0x00010001 ? (int)R.U32(t, 10) : 0;
+        if (Version >= 0x00010002)
+        {
+            // Beyond 64k: 32-bit offsets to the lists replace the 16-bit ones when set; LookupList2's lookup
+            // offsets are 32-bit (List16OfOffsetTo<Lookup, HBUINT32>).
+            uint scriptList2 = R.U32(t, 14), featureList2 = R.U32(t, 18), lookupList2 = R.U32(t, 22);
+            if (scriptList2 != 0)
+            {
+                ScriptList = (int)Math.Min(scriptList2, int.MaxValue);
+            }
+            if (featureList2 != 0)
+            {
+                FeatureList = (int)Math.Min(featureList2, int.MaxValue);
+            }
+            if (lookupList2 != 0)
+            {
+                LookupList = (int)Math.Min(lookupList2, int.MaxValue);
+                LookupOffsetSize = 4;
+            }
+        }
         _lookups = new LookupInfo?[LookupCount];
     }
 
@@ -1105,7 +1276,7 @@ internal sealed class GsubGpos
     private LookupInfo BuildLookup(int index)
     {
         ReadOnlySpan<byte> t = Table;
-        int o = R.U16(t, LookupList + 2 + (index * 2));
+        int o = (int)Math.Min(LookupOffsetSize == 2 ? R.U16(t, LookupList + 2 + (index * 2)) : R.U32(t, LookupList + 2 + (index * 4)), int.MaxValue / 2);
         var info = new LookupInfo();
         if (o == 0)
         {
@@ -1156,7 +1327,8 @@ internal sealed class GsubGpos
         {
             bool contextual = subs[i] != 0 && (IsGsub ? types[i] is 5 or 6 : types[i] is 7 or 8);
             bool chain = IsGsub ? types[i] == 6 : types[i] == 8;
-            bool classes = contextual && R.U16(t, subs[i]) == 2;
+            int format = SubtableFormat(t, subs[i], types[i], out bool medium);
+            bool classes = contextual && format == 2;
             if (i < MaxCachedSubtables)
             {
                 info.SubtableCaches[i] = CreateSubtableCache(t, subs[i], types[i]);
@@ -1164,22 +1336,29 @@ internal sealed class GsubGpos
                 // ExternalCacheSubtables subtables get; a digest miss can mark other unsafe-to-concat ranges than the
                 // full match, so they are part of the output and stop where HarfBuzz's do.
                 bool external = i < ExternalCacheSubtables;
-                if (external && subs[i] != 0 && R.U16(t, subs[i]) == 1 && (IsGsub ? types[i] == 4 : types[i] == 2))
+                if (external && subs[i] != 0 && format == 1 && (IsGsub ? types[i] == 4 : types[i] == 2))
                 {
-                    info.SetDigests[i] = IsGsub ? CreateLigatureSetDigests(t, subs[i]) : CreatePairSetDigests(t, subs[i]);
+                    info.SetDigests[i] = (IsGsub, medium) switch
+                    {
+                        (true, false) => CreateLigatureSetDigests<SmallTypes>(t, subs[i]),
+                        (true, true) => CreateLigatureSetDigests<MediumTypes>(t, subs[i]),
+                        (false, false) => CreatePairSetDigests<SmallTypes>(t, subs[i]),
+                        (false, true) => CreatePairSetDigests<MediumTypes>(t, subs[i]),
+                    };
                 }
                 if (classes)
                 {
                     info.SubtableCaches[i] = ContextCache.Create(chain ? ContextCache.ChainBlocks : ContextCache.ContextBlocks,
-                        external ? CreateRuleSetDigests(t, subs[i], chain) : []);
+                        !external ? [] : medium ? CreateRuleSetDigests<MediumTypes>(t, subs[i], chain) : CreateRuleSetDigests<SmallTypes>(t, subs[i], chain));
                 }
             }
             if (classes)
             {
                 // cache_cost: the class definitions the subtable looks glyphs up in for every match.
+                int lsize = medium ? 4 : 2; // Types::LOffset
                 uint cost = chain
-                    ? ClassDef.Cost(t, Off(t, subs[i], 6)) + ClassDef.Cost(t, Off(t, subs[i], 8))
-                    : ClassDef.Cost(t, Off(t, subs[i], 4));
+                    ? ClassDef.Cost(t, LOff(t, subs[i], 2 + (2 * lsize), lsize)) + ClassDef.Cost(t, LOff(t, subs[i], 2 + (3 * lsize), lsize))
+                    : ClassDef.Cost(t, LOff(t, subs[i], 2 + lsize, lsize));
                 if (cost > cacheUserCost)
                 {
                     cacheUser = i;
@@ -1215,22 +1394,64 @@ internal sealed class GsubGpos
         return o == 0 ? 0 : baseOffset + o;
     }
 
+    /// <summary>A <c>Types::LOffsetTo</c> of <paramref name="size"/> bytes (2 or 4); 0 when null.</summary>
+    private static int LOff(ReadOnlySpan<byte> t, int baseOffset, int at, int size) =>
+        size == 2 ? Off(t, baseOffset, at) : LT.LOff<MediumTypes>(t, baseOffset, at);
+
+    /// <summary>
+    /// The format of a subtable as its 16-bit counterpart (1–3), and whether it is the beyond-64k (MediumTypes)
+    /// variant; 0 for a null subtable or an unknown format.
+    /// </summary>
+    internal int SubtableFormat(ReadOnlySpan<byte> t, int sub, int type, out bool medium) =>
+        SubtableFormat(IsGsub, t, sub, type, out medium);
+
+    /// <inheritdoc cref="SubtableFormat(ReadOnlySpan{byte}, int, int, out bool)"/>
+    internal static int SubtableFormat(bool gsub, ReadOnlySpan<byte> t, int sub, int type, out bool medium)
+    {
+        medium = false;
+        if (sub == 0)
+        {
+            return 0;
+        }
+        int format = R.U16(t, sub);
+        switch (gsub ? type : type + 100)
+        {
+            case 1 or 101 or 102: // SingleSubst, SinglePos, PairPos: 1, 2 and 3, 4
+                medium = format is 3 or 4;
+                return format is >= 1 and <= 4 ? ((format - 1) & 1) + 1 : 0;
+            case 2 or 3 or 4 or 8 or 103 or 104 or 105 or 106: // one format and its beyond-64k format 2
+                medium = format == 2;
+                return format is 1 or 2 ? 1 : 0;
+            case 5 or 107: // Context: 1, 2, 3 and 4, 5, 6
+                medium = format is 4 or 5 or 6;
+                return format is >= 1 and <= 6 ? ((format - 1) % 3) + 1 : 0;
+            case 6 or 108: // ChainContext: 1, 2, 3 and 4, 5
+                medium = format is 4 or 5;
+                return format is >= 1 and <= 3 ? format : format is 4 or 5 ? format - 3 : 0;
+            default:
+                return 0;
+        }
+    }
+
     private SetDigest SecondDigest(ReadOnlySpan<byte> t, int sub, int type)
     {
-        int format = R.U16(t, sub);
+        int format = SubtableFormat(t, sub, type, out bool medium);
         var d = default(SetDigest);
-        bool ok = (IsGsub, type) switch
-        {
-            (true, 4) => format == 1 && LigatureSeconds(t, sub, ref d),
-            (true, 5) or (false, 7) => ContextSeconds(t, sub, format, ref d),
-            (true, 6) or (false, 8) => ChainContextSeconds(t, sub, format, ref d),
-            (false, 2) => format == 1 && PairSetSeconds(t, sub, ref d),
-            (false, 3) => format == 1 && CoverageSeconds(t, Off(t, sub, 2), ref d), // CursivePos: entry/exit glyphs
-            (false, 4 or 5 or 6) => format == 1 && CoverageSeconds(t, Off(t, sub, 4), ref d), // base, ligature, mark2 coverage
-            _ => false,
-        };
+        bool ok = medium ? SecondDigest<MediumTypes>(t, sub, type, format, ref d) : SecondDigest<SmallTypes>(t, sub, type, format, ref d);
         return ok ? d : SetDigest.Full;
     }
+
+    private bool SecondDigest<TT>(ReadOnlySpan<byte> t, int sub, int type, int format, ref SetDigest d)
+        where TT : ILayoutTypes => (IsGsub, type) switch
+        {
+            (true, 4) => format == 1 && LigatureSeconds<TT>(t, sub, ref d),
+            (true, 5) or (false, 7) => ContextSeconds<TT>(t, sub, format, ref d),
+            (true, 6) or (false, 8) => ChainContextSeconds<TT>(t, sub, format, ref d),
+            (false, 2) => format == 1 && PairSetSeconds<TT>(t, sub, ref d),
+            (false, 3) => format == 1 && CoverageSeconds(t, LT.LOff<TT>(t, sub, 2), ref d), // CursivePos: entry/exit glyphs
+            (false, 4 or 5 or 6) => format == 1 && CoverageSeconds(t, LT.LOff<TT>(t, sub, 2 + TT.LSize), ref d), // base, ligature, mark2 coverage
+            _ => false,
+        };
 
     private static bool CoverageSeconds(ReadOnlySpan<byte> t, int coverage, ref SetDigest d)
     {
@@ -1238,13 +1459,15 @@ internal sealed class GsubGpos
         return true;
     }
 
-    /// <summary>LigatureSubstFormat1: each ligature's first component (a one-glyph ligature matches anything).</summary>
-    private static bool LigatureSeconds(ReadOnlySpan<byte> t, int sub, ref SetDigest d)
+    /// <summary>LigatureSubstFormat1_2: each ligature's first component (a one-glyph ligature matches anything).</summary>
+    private static bool LigatureSeconds<TT>(ReadOnlySpan<byte> t, int sub, ref SetDigest d)
+        where TT : ILayoutTypes
     {
-        int count = R.U16(t, sub + 4);
+        int array = 2 + TT.LSize;
+        uint count = TT.U(t, sub + array);
         for (int i = 0; i < count; i++)
         {
-            int set = Off(t, sub, 6 + (i * 2));
+            int set = LT.Off<TT>(t, sub, array + TT.Size + (i * TT.Size));
             if (set == 0)
             {
                 continue;
@@ -1252,57 +1475,62 @@ internal sealed class GsubGpos
             int numLigs = R.U16(t, set);
             for (int j = 0; j < numLigs; j++)
             {
-                int lig = Off(t, set, 2 + (j * 2));
+                int lig = LT.Off<TT>(t, set, 2 + (j * TT.Size));
                 if (lig == 0)
                 {
                     continue; // LigatureApply rejects a null ligature
                 }
-                int compCount = R.U16(t, lig + 2);
+                int compCount = R.U16(t, lig + TT.Size);
                 if (compCount == 1)
                 {
                     return false;
                 }
                 if (compCount > 1)
                 {
-                    d.Add(R.U16(t, lig + 4));
+                    d.Add(TT.U(t, lig + TT.Size + 2));
                 }
             }
         }
         return true;
     }
 
-    /// <summary>PairPosFormat1: the second-glyph digest of each pair set (empty for a null set, which never matches).</summary>
-    private static SetDigest[] CreatePairSetDigests(ReadOnlySpan<byte> t, int sub)
+    /// <summary>PairPosFormat1_3: the second-glyph digest of each pair set (empty for a null set, which never matches).</summary>
+    private static SetDigest[] CreatePairSetDigests<TT>(ReadOnlySpan<byte> t, int sub)
+        where TT : ILayoutTypes
     {
-        int len1 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 4) & 0xFFu);
-        int len2 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 6) & 0xFFu);
-        int recordSize = 2 + ((len1 + len2) * 2);
-        int count = R.U16(t, sub + 8);
+        int formats = 2 + TT.LSize;
+        int len1 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + formats) & 0xFFu);
+        int len2 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + formats + 2) & 0xFFu);
+        int recordSize = TT.Size + ((len1 + len2) * 2);
+        int array = formats + 4;
+        int count = (int)Math.Min(TT.U(t, sub + array), (uint)Math.Max(0, t.Length - sub) / (uint)TT.Size);
         var digests = new SetDigest[count];
         for (int i = 0; i < count; i++)
         {
-            int set = Off(t, sub, 10 + (i * 2));
-            int n = set == 0 ? 0 : R.U16(t, set);
+            int set = LT.Off<TT>(t, sub, array + TT.Size + (i * TT.Size));
+            uint n = set == 0 ? 0 : TT.U(t, set);
             for (int j = 0; j < n; j++)
             {
-                digests[i].Add(R.U16(t, set + 2 + (j * recordSize)));
+                digests[i].Add(TT.U(t, set + TT.Size + (j * recordSize)));
             }
         }
         return digests;
     }
 
     /// <summary>
-    /// LigatureSubstFormat1: per ligature set, the first components of its ligatures; full unless every
+    /// LigatureSubstFormat1_2: per ligature set, the first components of its ligatures; full unless every
     /// ligature of the set is non-null with two or more components, so that a miss means exactly what the
     /// apply loop concludes (no ligature applies and the result is unsafe to concat).
     /// </summary>
-    private static SetDigest[] CreateLigatureSetDigests(ReadOnlySpan<byte> t, int sub)
+    private static SetDigest[] CreateLigatureSetDigests<TT>(ReadOnlySpan<byte> t, int sub)
+        where TT : ILayoutTypes
     {
-        int count = R.U16(t, sub + 4);
+        int array = 2 + TT.LSize;
+        int count = (int)Math.Min(TT.U(t, sub + array), (uint)Math.Max(0, t.Length - sub) / (uint)TT.Size);
         var digests = new SetDigest[count];
         for (int i = 0; i < count; i++)
         {
-            int set = Off(t, sub, 6 + (i * 2));
+            int set = LT.Off<TT>(t, sub, array + TT.Size + (i * TT.Size));
             if (set == 0)
             {
                 continue;
@@ -1310,31 +1538,43 @@ internal sealed class GsubGpos
             int numLigs = R.U16(t, set);
             for (int j = 0; j < numLigs; j++)
             {
-                int lig = Off(t, set, 2 + (j * 2));
-                if (lig == 0 || R.U16(t, lig + 2) < 2)
+                int lig = LT.Off<TT>(t, set, 2 + (j * TT.Size));
+                if (lig == 0 || R.U16(t, lig + TT.Size) < 2)
                 {
                     digests[i] = SetDigest.Full;
                     break;
                 }
-                digests[i].Add(R.U16(t, lig + 4));
+                digests[i].Add(TT.U(t, lig + TT.Size + 2));
             }
         }
         return digests;
     }
 
+    /// <summary>The offset of the rule set array's count in a (Chain)ContextFormat2_5 subtable, and the count's size.</summary>
+    private static int RuleSetCountAt<TT>(bool chain, out int countSize)
+        where TT : ILayoutTypes
+    {
+        // ContextFormat2_5: Types::ArrayOf after coverage and class definition; ChainContextFormat2_5: Array16Of
+        // after coverage and three class definitions.
+        countSize = chain ? 2 : TT.Size;
+        return chain ? 2 + (4 * TT.LSize) : 2 + (2 * TT.LSize);
+    }
+
     /// <summary>
-    /// (Chain)ContextFormat2: per rule set, the first input class after the current glyph of each rule
+    /// (Chain)ContextFormat2_5: per rule set, the first input class after the current glyph of each rule
     /// (<c>collect_first_input_classes</c>). A rule with one input glyph, or a null rule (which the apply loop
     /// reads from the table header), makes the digest full, so a miss means exactly what the rule loop concludes.
     /// </summary>
-    private static ulong[] CreateRuleSetDigests(ReadOnlySpan<byte> t, int sub, bool chain)
+    private static ulong[] CreateRuleSetDigests<TT>(ReadOnlySpan<byte> t, int sub, bool chain)
+        where TT : ILayoutTypes
     {
-        int countAt = chain ? 10 : 6;
-        int count = R.U16(t, sub + countAt);
+        int w = TT.Size;
+        int countAt = RuleSetCountAt<TT>(chain, out int countSize);
+        int count = (int)Math.Min(LT.Value(t, sub + countAt, countSize), (uint)Math.Max(0, t.Length - sub) / (uint)w);
         var digests = new ulong[count];
         for (int i = 0; i < count; i++)
         {
-            int set = Off(t, sub, countAt + 2 + (i * 2));
+            int set = LT.Off<TT>(t, sub, countAt + countSize + (i * w));
             if (set == 0)
             {
                 continue;
@@ -1343,17 +1583,17 @@ internal sealed class GsubGpos
             ulong mask = 0;
             for (int j = 0; j < numRules; j++)
             {
-                int rule = Off(t, set, 2 + (j * 2));
+                // (Chain)ClassRuleSet<Types>: Types::Offset rule offsets; the rules' classes are 16-bit.
+                int rule = LT.Off<TT>(t, set, 2 + (j * w));
                 if (rule == 0)
                 {
                     mask = ulong.MaxValue;
                     break;
                 }
-                int input = rule;
                 if (chain)
                 {
                     // ChainRule: backtrackCount, backtrack[], inputCount, input[inputCount - 1], ...
-                    input = rule + 2 + (R.U16(t, rule) * 2);
+                    int input = rule + 2 + (R.U16(t, rule) * 2);
                     if (R.U16(t, input) <= 1)
                     {
                         mask = ulong.MaxValue;
@@ -1377,42 +1617,47 @@ internal sealed class GsubGpos
         return digests;
     }
 
-    /// <summary>PairPosFormat1: the second glyphs of every pair set.</summary>
-    private static bool PairSetSeconds(ReadOnlySpan<byte> t, int sub, ref SetDigest d)
+    /// <summary>PairPosFormat1_3: the second glyphs of every pair set.</summary>
+    private static bool PairSetSeconds<TT>(ReadOnlySpan<byte> t, int sub, ref SetDigest d)
+        where TT : ILayoutTypes
     {
-        int len1 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 4) & 0xFFu);
-        int len2 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + 6) & 0xFFu);
-        int recordSize = 2 + ((len1 + len2) * 2);
-        int count = R.U16(t, sub + 8);
+        int formats = 2 + TT.LSize;
+        int len1 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + formats) & 0xFFu);
+        int len2 = System.Numerics.BitOperations.PopCount(R.U16(t, sub + formats + 2) & 0xFFu);
+        int recordSize = TT.Size + ((len1 + len2) * 2);
+        int array = formats + 4;
+        uint count = TT.U(t, sub + array);
         for (int i = 0; i < count; i++)
         {
-            int set = Off(t, sub, 10 + (i * 2));
+            int set = LT.Off<TT>(t, sub, array + TT.Size + (i * TT.Size));
             if (set == 0)
             {
                 continue;
             }
-            int n = R.U16(t, set);
+            uint n = TT.U(t, set);
             for (int j = 0; j < n; j++)
             {
-                d.Add(R.U16(t, set + 2 + (j * recordSize)));
+                d.Add(TT.U(t, set + TT.Size + (j * recordSize)));
             }
         }
         return true;
     }
 
-    /// <summary>Context formats 1–3: the second input glyph, glyph class or coverage.</summary>
-    private static bool ContextSeconds(ReadOnlySpan<byte> t, int sub, int format, ref SetDigest d)
+    /// <summary>Context formats 1–3 (4–6): the second input glyph, glyph class or coverage.</summary>
+    private static bool ContextSeconds<TT>(ReadOnlySpan<byte> t, int sub, int format, ref SetDigest d)
+        where TT : ILayoutTypes
     {
+        int w = TT.Size;
         switch (format)
         {
             case 1 or 2:
             {
                 HashSet<uint>? classes = format == 2 ? [] : null;
-                int count = R.U16(t, sub + (format == 1 ? 4 : 6));
-                int sets = sub + (format == 1 ? 6 : 8);
+                int countAt = format == 1 ? 2 + TT.LSize : 2 + (2 * TT.LSize);
+                uint count = TT.U(t, sub + countAt);
                 for (int i = 0; i < count; i++)
                 {
-                    int rs = Off(t, sub, sets - sub + (i * 2));
+                    int rs = LT.Off<TT>(t, sub, countAt + w + (i * w));
                     if (rs == 0)
                     {
                         continue;
@@ -1420,40 +1665,48 @@ internal sealed class GsubGpos
                     int numRules = R.U16(t, rs);
                     for (int j = 0; j < numRules; j++)
                     {
-                        int rule = Off(t, rs, 2 + (j * 2));
+                        // RuleSet<Types>: 16-bit rule offsets, Types::HBUINT glyphs; ClassRuleSet<Types>: Types::Offset
+                        // rule offsets, 16-bit classes.
+                        int rule = format == 1 ? LT.Off<SmallTypes>(t, rs, 2 + (j * 2)) : LT.Off<TT>(t, rs, 2 + (j * w));
                         if (rule == 0 || R.U16(t, rule) <= 1)
                         {
                             return false; // a null rule reads the table header; a one-glyph rule matches anything
                         }
-                        if (!AddSecond(R.U16(t, rule + 4), classes, ref d))
+                        if (!AddSecond(format == 1 ? TT.U(t, rule + 4) : R.U16(t, rule + 4), classes, ref d))
                         {
                             return false;
                         }
                     }
                 }
-                return classes is null || CollectClasses(t, Off(t, sub, 4), classes, ref d);
+                return classes is null || CollectClasses(t, LT.LOff<TT>(t, sub, 2 + TT.LSize), classes, ref d);
             }
             case 3:
-                return R.U16(t, sub + 2) > 1 && CoverageSeconds(t, CoverageAt(sub, R.U16(t, sub + 8)), ref d);
+                return R.U16(t, sub + 2) > 1 && CoverageSeconds(t, CoverageAt(sub, (int)TT.U(t, sub + 6 + w)), ref d);
             default:
                 return true; // never applies
         }
     }
 
-    /// <summary>ChainContext formats 1–3: the second input, else the first lookahead.</summary>
-    private static bool ChainContextSeconds(ReadOnlySpan<byte> t, int sub, int format, ref SetDigest d)
+    /// <summary>ChainContext formats 1–3 (4–5): the second input, else the first lookahead.</summary>
+    private static bool ChainContextSeconds<TT>(ReadOnlySpan<byte> t, int sub, int format, ref SetDigest d)
+        where TT : ILayoutTypes
     {
+        int w = TT.Size;
         switch (format)
         {
             case 1 or 2:
             {
                 HashSet<uint>? inputClasses = format == 2 ? [] : null;
                 HashSet<uint>? lookaheadClasses = format == 2 ? [] : null;
-                int count = R.U16(t, sub + (format == 1 ? 4 : 10));
-                int sets = format == 1 ? 6 : 12;
+                int countSize = w, countAt = 2 + TT.LSize;
+                if (format == 2)
+                {
+                    countAt = RuleSetCountAt<TT>(chain: true, out countSize);
+                }
+                uint count = LT.Value(t, sub + countAt, countSize);
                 for (int i = 0; i < count; i++)
                 {
-                    int rs = Off(t, sub, sets + (i * 2));
+                    int rs = LT.Off<TT>(t, sub, countAt + countSize + (i * w));
                     if (rs == 0)
                     {
                         continue;
@@ -1461,21 +1714,23 @@ internal sealed class GsubGpos
                     int numRules = R.U16(t, rs);
                     for (int j = 0; j < numRules; j++)
                     {
-                        int rule = Off(t, rs, 2 + (j * 2));
+                        int rule = LT.Off<TT>(t, rs, 2 + (j * w));
                         if (rule == 0)
                         {
                             return false;
                         }
-                        int inputAt = rule + 2 + (R.U16(t, rule) * 2);
+                        // ChainRuleSet<Types>: Types::HBUINT glyphs; ChainClassRuleSet<Types>: 16-bit classes.
+                        int v = format == 1 ? w : 2;
+                        int inputAt = rule + 2 + (R.U16(t, rule) * v);
                         int inputCount = R.U16(t, inputAt);
                         if (inputCount == 0)
                         {
                             return false;
                         }
-                        int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * 2);
+                        int lookaheadAt = inputAt + 2 + (Math.Max(0, inputCount - 1) * v);
                         bool added = inputCount > 1
-                            ? AddSecond(R.U16(t, inputAt + 2), inputClasses, ref d)
-                            : R.U16(t, lookaheadAt) > 0 && AddSecond(R.U16(t, lookaheadAt + 2), lookaheadClasses, ref d);
+                            ? AddSecond(LT.Value(t, inputAt + 2, v), inputClasses, ref d)
+                            : R.U16(t, lookaheadAt) > 0 && AddSecond(LT.Value(t, lookaheadAt + 2, v), lookaheadClasses, ref d);
                         if (!added)
                         {
                             return false;
@@ -1483,7 +1738,8 @@ internal sealed class GsubGpos
                     }
                 }
                 return inputClasses is null ||
-                    (CollectClasses(t, Off(t, sub, 6), inputClasses, ref d) && CollectClasses(t, Off(t, sub, 8), lookaheadClasses!, ref d));
+                    (CollectClasses(t, LT.LOff<TT>(t, sub, 2 + (2 * TT.LSize)), inputClasses, ref d)
+                        && CollectClasses(t, LT.LOff<TT>(t, sub, 2 + (3 * TT.LSize)), lookaheadClasses!, ref d));
             }
             case 3:
             {
@@ -1534,34 +1790,50 @@ internal sealed class GsubGpos
         switch (R.U16(t, classDef))
         {
             case 1:
-            {
-                uint start = R.U16(t, classDef + 2);
-                int count = R.U16(t, classDef + 4);
-                for (int i = 0; i < count; i++)
-                {
-                    if (classes.Contains(R.U16(t, classDef + 6 + (i * 2))))
-                    {
-                        d.Add(start + (uint)i);
-                    }
-                }
+                CollectClassesFormat1<SmallTypes>(t, classDef, classes, ref d);
                 return true;
-            }
             case 2:
-            {
-                int count = R.U16(t, classDef + 2);
-                for (int i = 0; i < count; i++)
-                {
-                    int rec = classDef + 4 + (i * 6);
-                    uint s = R.U16(t, rec), e = R.U16(t, rec + 2);
-                    if (s <= e && classes.Contains(R.U16(t, rec + 4)))
-                    {
-                        d.AddRange(s, e);
-                    }
-                }
+                CollectClassesFormat2<SmallTypes>(t, classDef, classes, ref d);
                 return true;
-            }
+            case 3:
+                CollectClassesFormat1<MediumTypes>(t, classDef, classes, ref d);
+                return true;
+            case 4:
+                CollectClassesFormat2<MediumTypes>(t, classDef, classes, ref d);
+                return true;
             default:
                 return true;
+        }
+    }
+
+    private static void CollectClassesFormat1<TT>(ReadOnlySpan<byte> t, int classDef, HashSet<uint> classes, ref SetDigest d)
+        where TT : ILayoutTypes
+    {
+        int w = TT.Size;
+        uint start = TT.U(t, classDef + 2);
+        uint count = TT.U(t, classDef + 2 + w);
+        for (int i = 0; i < count; i++)
+        {
+            if (classes.Contains(TT.U(t, classDef + 2 + (2 * w) + (i * w))))
+            {
+                d.Add(start + (uint)i);
+            }
+        }
+    }
+
+    private static void CollectClassesFormat2<TT>(ReadOnlySpan<byte> t, int classDef, HashSet<uint> classes, ref SetDigest d)
+        where TT : ILayoutTypes
+    {
+        int w = TT.Size;
+        uint count = TT.U(t, classDef + 2);
+        for (int i = 0; i < count; i++)
+        {
+            int rec = classDef + 2 + w + (i * ((2 * w) + 2));
+            uint s = TT.U(t, rec), e = TT.U(t, rec + w);
+            if (s <= e && classes.Contains(R.U16(t, rec + (2 * w))))
+            {
+                d.AddRange(s, e);
+            }
         }
     }
 
@@ -1579,13 +1851,14 @@ internal sealed class GsubGpos
         {
             return null;
         }
-        int format = R.U16(t, sub);
+        int format = SubtableFormat(t, sub, type, out _);
         int blocks = (IsGsub, type, format) switch
         {
-            (false, 2, 1) => 1, // PairPosFormat1: coverage
-            (false, 2, 2) => 3, // PairPosFormat2: coverage, classDef1, classDef2
-            (true, 6, 2) or (false, 8, 2) => 0, // ChainContextFormat2: a ContextCache (BuildLookup)
-            (true, 5, 2) or (false, 7, 2) => 0, // ContextFormat2: a ContextCache (BuildLookup)
+            (_, _, 0) => 0, // never applies
+            (false, 2, 1) => 1, // PairPosFormat1_3: coverage
+            (false, 2, 2) => 3, // PairPosFormat2_4: coverage, classDef1, classDef2
+            (true, 6, 2) or (false, 8, 2) => 0, // ChainContextFormat2_5: a ContextCache (BuildLookup)
+            (true, 5, 2) or (false, 7, 2) => 0, // ContextFormat2_5: a ContextCache (BuildLookup)
             // Every other subtable caches the coverage of its first glyph (block 0), which HarfBuzz caches
             // for the context formats (get_coverage_binary); here it is also done for the simple ones.
             (true, 1 or 2 or 3 or 4 or 5 or 6 or 8, _) or (false, 1 or 3 or 4 or 5 or 6 or 7 or 8, _) => 1,
@@ -1605,7 +1878,11 @@ internal sealed class GsubGpos
         {
             return digest;
         }
-        int format = R.U16(t, sub);
+        int format = SubtableFormat(t, sub, type, out bool medium);
+        if (format == 0)
+        {
+            return digest;
+        }
         int coverage;
         bool contextual = IsGsub ? type is 5 or 6 : type is 7 or 8;
         bool chain = IsGsub ? type == 6 : type == 8;
@@ -1613,30 +1890,26 @@ internal sealed class GsubGpos
         {
             if (!chain)
             {
-                // ContextFormat3: format, glyphCount, lookupCount, coverage[glyphCount].
-                coverage = R.U16(t, sub + 2) == 0 ? 0 : R.U16(t, sub + 6);
+                // ContextFormat3_6: format, glyphCount, lookupCount, coverage[glyphCount].
+                coverage = R.U16(t, sub + 2) == 0 ? 0 : medium ? LT.Off<MediumTypes>(t, sub, 6) : Off(t, sub, 6);
             }
             else
             {
                 // ChainContextFormat3: format, backtrack[], input[], lookahead[].
                 int backtrackCount = R.U16(t, sub + 2);
-                int inputAt = sub + 4 + (backtrackCount * 2);
-                coverage = R.U16(t, inputAt) == 0 ? 0 : R.U16(t, inputAt + 2);
+                int inputAt = 4 + (backtrackCount * 2);
+                coverage = R.U16(t, sub + inputAt) == 0 ? 0 : Off(t, sub, inputAt + 2);
             }
-        }
-        else if (contextual && format is not (1 or 2))
-        {
-            return digest;
         }
         else
         {
-            coverage = R.U16(t, sub + 2);
+            coverage = LOff(t, sub, 2, medium ? 4 : 2);
         }
         if (coverage == 0)
         {
             return digest;
         }
-        Coverage.CollectDigest(t, sub + coverage, ref digest);
+        Coverage.CollectDigest(t, coverage, ref digest);
         return digest;
     }
 

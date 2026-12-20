@@ -110,11 +110,12 @@ public sealed class LayoutApiDifferentialTests
         Assert.True(failures.Count <= Baseline, summary + "\n" + string.Join('\n', failures.Take(20)));
     }
 
-    // Against 15.2 one face differs: context-format6.ttf uses a beyond-64k (24-bit) ContextFormat, which the port
-    // neither applies nor walks. Native 15.0 differs on 4 more, all 15.0 → 15.2 changes: an empty-directory
-    // face whose script list 15.0 still reads, two per-lookup closures where 15.2 stops contextual recursion at
-    // non-1:1 lookups (covered sequence indices), and gsub-closure-stages.ttf, which 15.2 closes one stage further.
-    private static int Baseline => OracleNative.Version.StartsWith("15.2", StringComparison.Ordinal) ? 1 : 5;
+    // Against 15.2 every face matches (context-format6.ttf, a beyond-64k ContextFormat6, included). Native 15.0
+    // differs on 5, all 15.0 → 15.2 changes: context-format6.ttf (15.0 has no beyond-64k support), an
+    // empty-directory face whose script list 15.0 still reads, two per-lookup closures where 15.2 stops contextual
+    // recursion at non-1:1 lookups (covered sequence indices), and gsub-closure-stages.ttf, which 15.2 closes one
+    // stage further.
+    private static int Baseline => OracleNative.Version.StartsWith("15.2", StringComparison.Ordinal) ? 0 : 5;
 
     private static string FirstDifference(string a, string b)
     {
@@ -162,7 +163,7 @@ public sealed class LayoutApiDifferentialTests
 
     // ---- Managed.
 
-    private static string ManagedDigest(Face face)
+    internal static string ManagedDigest(Face face)
     {
         var sb = new StringBuilder();
         foreach (uint table in new[] { GsubTag, GposTag })
@@ -263,7 +264,7 @@ public sealed class LayoutApiDifferentialTests
         return [.. r];
     }
 
-    private static unsafe string NativeDigest(byte[] data, int index)
+    internal static unsafe string NativeDigest(byte[] data, int index)
     {
         var sb = new StringBuilder();
         fixed (byte* p = data)

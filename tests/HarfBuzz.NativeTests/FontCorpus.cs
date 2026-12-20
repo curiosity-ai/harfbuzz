@@ -71,6 +71,11 @@ public static class FontCorpus
             }
             AddDir(Path.Combine(root, "test", "api", "fonts"), "api");
         }
+        // Extra font directories (path-separated), e.g. the corpus converted to the beyond-64k tables.
+        foreach (string dir in (Environment.GetEnvironmentVariable("HB_NATIVE_EXTRA_FONTS") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            AddDir(dir, "extra");
+        }
         if (Environment.GetEnvironmentVariable("HB_NATIVE_SYSTEM_FONTS") != "0")
         {
             foreach (string dir in SystemFontDirectories())

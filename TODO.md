@@ -612,6 +612,70 @@ are compared by their inflated streams, with `/Length` and the xref table left o
 writes the same pixels as libpng but not the same PNG bytes. `render` returns a new `byte[]`, so there is
 no `recycle_blob`.
 
+## Beyond-64k and paint funcs (hb-be)
+
+HarfBuzz 15.2 builds with beyond-64k support unless HB_MINI (`HB_NO_BEYOND_64K` is only set by hb-config.hh
+under HB_MINI), so the port always has it, matching the default build.
+
+Ported, by C++ file:
+- hb-ot-maxp-table.hh / hb-ot-dual.hh: MAXP (24-bit glyph count) wins over maxp when it sanitizes
+  (`Face.LoadGlyphCount`); the dual accelerators prefer HHEA/HMTX, VHEA/VMTX, GVAR, GLYF+LOCA when present
+  (`OtFace.MetricsAccelerator`, `OtFace.Gvar`, `OT/Glyf.cs`).
+- OT/glyf (glyf.hh, SimpleGlyph.hh, CompositeGlyph.hh, path-builder.hh): GLYF cubic contours (FLAG_CUBIC only
+  in GLYF), path builder cubic pairing, 24-bit composite glyph ids; GVAR's 24-bit glyph count and data offsets.
+- hb-open-file.hh: extended TTC headers (already present); hb-ot-vorg-table.hh: VORG version 2 (24-bit ids).
+- hb-ot-layout-common.hh / Coverage*.hh / ClassDef*.hh: Coverage formats 3/4, ClassDef formats 3/4; GSUBGPOS
+  1.2 scriptList2/featureList2/lookupList2 (`LookupOffsetSize`); GDEF 1.4 offset2s (glyph classes, attach list,
+  LigCaretList2, mark attach classes, mark glyph sets).
+- OT/Layout/GSUB/*, OT/Layout/GPOS/*, hb-ot-layout-gsubgpos.hh: every MediumTypes subtable format applied, not
+  only accepted: Single/Multiple/Alternate/Ligature/ReverseChain substitution, Single/Pair/Cursive/MarkBase/
+  MarkLig/MarkMark positioning, ContextFormat4–6 and ChainContextFormat4–5 with their mixed offset/value sizes
+  (RuleSet<Types> = 16-bit rule offsets with Types glyphs, ClassRuleSet = Types offsets with 16-bit classes).
+  Hot paths are generic over `ILayoutTypes` (`OT/Layout/LayoutTypes.cs`: `SmallTypes`, `MediumTypes`); cold
+  code (closure, collect, would-apply, sanitize) takes the sizes at run time. Digests/caches, sanitize
+  (`LayoutSanitize.cs`), closure/collect/intersects (`Closure.cs`), would-substitute, glyph alternates, carets.
+- hb-ot-layout-base-table.hh: BaseCoord format 4 (already read); hb-ot-layout-jstf-table.hh: JSTF 1.1
+  scriptList2 (`BaseJstf.cs`, 24-bit extender glyphs; sanitize of the list after scriptList).
+- Found by the new layout-sanitize fuzz and fixed (all formats, not only beyond-64k): GPOS apply-time lazy
+  sanitize of anchors, devices and cursive anchors (`ApplyContext.LazySanitize`, upstream's lazy_some_gpos);
+  null Rule/ChainRule offsets read as HarfBuzz's Null objects; a null Extension offset; Coverage collect on
+  unknown formats; GDEF `mark_glyph_set_bitmaps` (bit vector over [min, max] when narrower than 512 glyphs,
+  built by collect_coverage, so broken unsorted coverage answers as upstream's does).
+- hb-paint.h / hb-paint.cc / COLR.hh: `IPaintFuncs.FillGlyph`, `PushGroupFor`, `PushClipPathStart`,
+  `PushClipPathEnd` are default interface methods with HarfBuzz's nil behaviour (decompose into clip/color/
+  unclip; push_group; null; nothing). COLR calls `FillGlyph` for COLRv0 layers and solid PaintGlyph, and
+  `PushGroupFor(SrcOver)` / `PushGroupFor(mode)` around PaintComposite's backdrop and source, as 15.2 does.
+  On a struct that does not implement them the default runs on the caller's copy, not a boxed one
+  (`PaintFuncsExtensions.FillGlyph/PushGroupFor` detect the default once per struct type), so struct state
+  and existing implementers (ColorGlyphRasterizer, GpuPaint, PaintExtents) see exactly the old calls. The
+  internal `IPaintFillGlyph` is gone: RasterPaint/VectorPaint's FillGlyph and the PushClipPath methods of
+  RasterPaint/VectorPaint/GpuPaint now implement the interface methods.
+
+Tests: `Upstream/BeyondGlyphCountTests.cs` (test-be-num-glyphs.c, test-be-glyph-advance.c: 6/6),
+`Upstream/OtLayoutTests.cs` (the two beyond-64k test-ot-layout cases), `Upstream/JstfTests.cs` (src/test-jstf.cc),
+`Upstream/PaintTests.cs` (test-paint.c: the 29 results-paint traces, OpenType flavor, plus the
+push_clip_path and fill_glyph API cases), `PaintFuncsTests.cs` (defaults vs overrides, struct state),
+`ShapeSuite/Beyond64kShapingTests.cs`: the shaping suite has no beyond-64k fonts, so
+`scripts/beyond64k/` converts test/shape/data fonts with fontTools' `beyond64k.upper_tables` ("upper": tables
+renamed to the uppercase beyond-64k ones; "shift": layout tables rewritten to the MediumTypes formats) and
+pins the native 15.2 hb-shape output; the 488 fonts and 1663 cases are in `Fonts/Beyond64k/beyond64k.tar.br`.
+C# vs upstream expectations on the converted suites: in-house 5716/5716, text-rendering 437/437, aots
+274/276 (two cmap4 cases that native misses identically, a fontTools artifact); vs native pins, shift
+in-house 5468/5468 and text-rendering 372/372.
+
+Native (15.2 oracle built from .references with hb-features.h from the .in minus #mesondefine lines, see
+`scripts/beyond64k/build.sh`; `HB_NATIVE_EXTRA_FONTS=<dirs>` adds the converted fonts as group "extra"):
+layout API differential baseline 15.2 is now 0 (context format 6 fixed); cmap, color, face API, metrics,
+outlines, shaping, variations, vertical kerning and sanitize seeds 1–6 all 0 mismatches with the extra fonts;
+SanitizerDifferentialTests also corrupts MAXP/HHEA/HMTX/GLYF/LOCA/GVAR/VHEA/VMTX/VORG. New
+`LayoutSanitizeDifferentialTests` corrupts GSUB/GPOS/GDEF (cuts and 8/16/24/32-bit writes;
+`HB_LAYOUT_MUTATIONS`, `HB_LAYOUT_DUMP`) and compares layout digests and shaping: seeds 1–13 at 8 mutations, 0
+mismatches. `ColorFontsFullPaintFuncs` compares paint traces with fill_glyph and push_group_for set on both
+sides: 0 mismatches on 1322 fonts.
+
+Left: nothing in this area. (The FreeType flavor of test-paint and its helper tests — budgets, sweep tiles,
+color-line normalization — are not ported here.)
+
 ## Public API (hb-api)
 
 The public, non-subset `hb_*` API of HarfBuzz 15.2 (every function declared in `src/*.h` except
@@ -652,23 +716,20 @@ test-base-minmax, test-buffer, test-collect-unicodes, test-common, test-version,
 test-font-scale, test-font (22 of 32: the HB_FONT_FUNCS/FreeType, Fontations, user-data and legacy
 trampoline cases do not apply), test-get-table-tags (not the ct/ft cases), test-glyph-names, test-map,
 test-ot-alternates, test-ot-ligature-carets, test-ot-collect-glyphs, test-ot-extents-cff, test-ot-face,
-test-ot-fetch, test-ot-glyphname, test-ot-layout (not the two beyond-64k cases), test-ot-math, test-ot-meta,
+test-ot-fetch, test-ot-glyphname, test-ot-layout, test-ot-math, test-ot-meta,
 test-ot-metrics, test-ot-metrics-tt-var, test-ot-name, test-ot-nullable-output, test-ot-tag,
 test-paged-getters (not the deprecated hb_ot_var_get_axes), test-set, test-shape-justify,
 test-shape-plan, test-shape (not the HarfRust case), test-style, test-unicode (properties, script round
-trip, normalization; not the unicode-funcs object cases), test-var-coords, test-be-glyph-advance and the
-maxp case of test-be-num-glyphs. Native differential tests against 15.2 (`tests/HarfBuzz.NativeTests`,
+trip, normalization; not the unicode-funcs object cases), test-var-coords, test-be-glyph-advance,
+test-be-num-glyphs, test-jstf (src/) and test-paint (OpenType flavor; hb-be). Native differential tests against 15.2 (`tests/HarfBuzz.NativeTests`,
 skipped unless `HB_ORACLE_LIB` is 15.2): layout API (`LayoutApiDifferentialTests`), face API on 904 faces
 (name, MATH, meta, var, style, glyph names, classes, carets, metrics, baselines; 0 mismatches), buffer
 serialize/deserialize (~3000 inputs; 0 mismatches).
 
 Left:
-- [ ] Beyond-64k (HB_NO_BEYOND_64K off in 15.2): extended TTC headers, MAXP/GLYF/LOCA, and the 24-bit
-      layout formats (sanitized but not applied). Blocks the rest of test-be-num-glyphs and two test-ot-layout
-      cases; one known layout-API differential mismatch (context format 6 beyond 64k).
-- [ ] `IPaintFuncs` has no push_clip_path_start/end, push_group_for or fill_glyph callbacks of its own
-      (fill_glyph arrives decomposed, push_group_for as push_group); adding them is an interface change for
-      the color owners.
+- [x] Beyond-64k (HB_NO_BEYOND_64K off in 15.2): done on hb-be, see "Beyond-64k and paint funcs (hb-be)".
+- [x] `IPaintFuncs` push_clip_path_start/end, push_group_for and fill_glyph: default interface methods, called by
+      COLR where 15.2 calls them; done on hb-be, see "Beyond-64k and paint funcs (hb-be)".
 - [ ] `FontFuncs` and `Face.CreateForTables`: `SetFuncs(null)` means the OpenType functions (HarfBuzz:
       empty funcs); a face for tables compiles the tables HarfBuzz reads up front and asks the callback
       lazily only through `ReferenceTable`.
@@ -1217,11 +1278,11 @@ Totals: 445 ported, 106 n/a, 0 missing (of 551).
 | `hb_paint_funcs_set_push_transform_func` | `IPaintFuncs.PushTransform` | ported |
 | `hb_paint_funcs_set_pop_transform_func` | `IPaintFuncs.PopTransform` | ported |
 | `hb_paint_funcs_set_color_glyph_func` | `IPaintFuncs.ColorGlyph` | ported |
-| `hb_paint_funcs_set_fill_glyph_func` | `IPaintFuncs: decomposed into PushClipGlyph, Color, PopClip` | ported: as HarfBuzz's default fill_glyph; hb-raster/hb-vector use the internal IPaintFillGlyph |
+| `hb_paint_funcs_set_fill_glyph_func` | `IPaintFuncs.FillGlyph` | ported: default method decomposes into PushClipGlyph, Color, PopClip |
 | `hb_paint_funcs_set_push_clip_glyph_func` | `IPaintFuncs.PushClipGlyph` | ported |
 | `hb_paint_funcs_set_push_clip_rectangle_func` | `IPaintFuncs.PushClipRectangle` | ported |
-| `hb_paint_funcs_set_push_clip_path_start_func` |  | n/a: the C# COLR walk clips to glyphs and rectangles; hb-raster/hb-vector handle clip paths internally |
-| `hb_paint_funcs_set_push_clip_path_end_func` |  | n/a: the C# COLR walk clips to glyphs and rectangles; hb-raster/hb-vector handle clip paths internally |
+| `hb_paint_funcs_set_push_clip_path_start_func` | `IPaintFuncs.PushClipPathStart` | ported: default method returns null (RasterPaint, VectorPaint, GpuPaint implement it) |
+| `hb_paint_funcs_set_push_clip_path_end_func` | `IPaintFuncs.PushClipPathEnd` | ported: default method does nothing |
 | `hb_paint_funcs_set_pop_clip_func` | `IPaintFuncs.PopClip` | ported |
 | `hb_paint_funcs_set_color_func` | `IPaintFuncs.Color` | ported |
 | `hb_paint_funcs_set_image_func` | `IPaintFuncs.Image` | ported |
@@ -1229,7 +1290,7 @@ Totals: 445 ported, 106 n/a, 0 missing (of 551).
 | `hb_paint_funcs_set_radial_gradient_func` | `IPaintFuncs.RadialGradient` | ported |
 | `hb_paint_funcs_set_sweep_gradient_func` | `IPaintFuncs.SweepGradient` | ported |
 | `hb_paint_funcs_set_push_group_func` | `IPaintFuncs.PushGroup` | ported |
-| `hb_paint_funcs_set_push_group_for_func` | `IPaintFuncs.PushGroup` | ported: the default push_group_for calls push_group; no separate callback |
+| `hb_paint_funcs_set_push_group_for_func` | `IPaintFuncs.PushGroupFor` | ported: default method calls PushGroup |
 | `hb_paint_funcs_set_pop_group_func` | `IPaintFuncs.PopGroup` | ported |
 | `hb_paint_funcs_set_custom_palette_color_func` | `IPaintFuncs.CustomPaletteColor` | ported |
 | `hb_paint_push_transform` | `IPaintFuncs.PushTransform` | ported |
@@ -1237,11 +1298,11 @@ Totals: 445 ported, 106 n/a, 0 missing (of 551).
 | `hb_paint_push_inverse_font_transform` |  | n/a: the walk passes font-scaled values (y up) and pushes its own transforms |
 | `hb_paint_pop_transform` | `IPaintFuncs.PopTransform` | ported |
 | `hb_paint_color_glyph` | `IPaintFuncs.ColorGlyph` | ported |
-| `hb_paint_fill_glyph` | `IPaintFuncs: decomposed into PushClipGlyph, Color, PopClip` | ported: as HarfBuzz's default fill_glyph; hb-raster/hb-vector use the internal IPaintFillGlyph |
+| `hb_paint_fill_glyph` | `IPaintFuncs.FillGlyph` | ported |
 | `hb_paint_push_clip_glyph` | `IPaintFuncs.PushClipGlyph` | ported |
 | `hb_paint_push_clip_rectangle` | `IPaintFuncs.PushClipRectangle` | ported |
-| `hb_paint_push_clip_path_start` | `RasterPaint / VectorPaint (internal)` | n/a: see above |
-| `hb_paint_push_clip_path_end` | `RasterPaint / VectorPaint (internal)` | n/a: see above |
+| `hb_paint_push_clip_path_start` | `IPaintFuncs.PushClipPathStart` | ported |
+| `hb_paint_push_clip_path_end` | `IPaintFuncs.PushClipPathEnd` | ported |
 | `hb_paint_pop_clip` | `IPaintFuncs.PopClip` | ported |
 | `hb_paint_color` | `IPaintFuncs.Color` | ported |
 | `hb_paint_image` | `IPaintFuncs.Image` | ported |
@@ -1249,7 +1310,7 @@ Totals: 445 ported, 106 n/a, 0 missing (of 551).
 | `hb_paint_radial_gradient` | `IPaintFuncs.RadialGradient` | ported |
 | `hb_paint_sweep_gradient` | `IPaintFuncs.SweepGradient` | ported |
 | `hb_paint_push_group` | `IPaintFuncs.PushGroup` | ported |
-| `hb_paint_push_group_for` | `IPaintFuncs.PushGroup` | ported: the default push_group_for calls push_group; no separate callback |
+| `hb_paint_push_group_for` | `IPaintFuncs.PushGroupFor` | ported |
 | `hb_paint_pop_group` | `IPaintFuncs.PopGroup` | ported |
 | `hb_paint_custom_palette_color` | `IPaintFuncs.CustomPaletteColor` | ported |
 | `hb_paint_reduce_linear_anchors` | `PaintHelpers (hb-raster merge)` | ported |

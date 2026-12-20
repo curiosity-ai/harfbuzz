@@ -107,9 +107,15 @@ public readonly ref struct ColorLine(ReadOnlySpan<ColorStop> stops, PaintExtend 
 /// Paint callbacks (<c>hb_paint_funcs_t</c>). Coordinates are in the font's scaled units, y up.
 /// <see cref="Font.PaintGlyph{TPaint}"/> calls these to describe a glyph as transforms, clips,
 /// groups and fills; implement it on a struct and pass it by reference to avoid allocations.
-/// Fills that HarfBuzz would send to <c>fill_glyph</c> arrive decomposed into
-/// <see cref="PushClipGlyph"/>, <see cref="Color(bool, HarfBuzz.Color)"/> and <see cref="PopClip"/>,
-/// as HarfBuzz's default <c>fill_glyph</c> does.
+/// <para>
+/// <see cref="FillGlyph"/>, <see cref="PushGroupFor"/>, <see cref="PushClipPathStart"/> and
+/// <see cref="PushClipPathEnd"/> have default implementations that do what HarfBuzz's defaults do: a
+/// fill decomposes into <see cref="PushClipGlyph"/>, <see cref="Color(bool, HarfBuzz.Color)"/> and
+/// <see cref="PopClip"/>, <see cref="PushGroupFor"/> calls <see cref="PushGroup"/>, and path clips are not
+/// supported. COLR calls <see cref="FillGlyph"/> and <see cref="PushGroupFor"/> where HarfBuzz does. On a
+/// struct that does not implement them, the decomposition runs on the caller's copy (not a boxed one), so
+/// struct state stays consistent.
+/// </para>
 /// </summary>
 public interface IPaintFuncs
 {
@@ -152,15 +158,67 @@ public interface IPaintFuncs
 
     /// <summary>Overrides a palette color (<c>custom_palette_color</c>); return false to use the palette's.</summary>
     bool CustomPaletteColor(uint colorIndex, out Color color);
+
+    /// <summary>
+    /// Fills <paramref name="glyph"/>'s outline, in the current transform, with a solid color (<c>fill_glyph</c>).
+    /// The default clips to the glyph, fills and unclips, as HarfBuzz's does.
+    /// </summary>
+    void FillGlyph(uint glyph, Font font, bool isForeground, Color color)
+    {
+        if (GetType().IsValueType)
+        {
+            // A boxed copy of a struct: let the caller decompose on its own copy (PaintFuncsExtensions.FillGlyph).
+            PaintDefaults.BoxedDefault = true;
+            return;
+        }
+        PushClipGlyph(glyph, font);
+        Color(isForeground, color);
+        PopClip();
+    }
+
+    /// <summary>
+    /// Starts a group that will be composited with <paramref name="mode"/> by the matching
+    /// <see cref="PopGroup"/> (<c>push_group_for</c>). The default calls <see cref="PushGroup"/>.
+    /// </summary>
+    void PushGroupFor(CompositeMode mode)
+    {
+        if (GetType().IsValueType)
+        {
+            PaintDefaults.BoxedDefault = true;
+            return;
+        }
+        PushGroup();
+    }
+
+    /// <summary>
+    /// Starts clipping to an arbitrary path (<c>push_clip_path_start</c>): returns a sink to draw the path into,
+    /// in the current transform, until <see cref="PushClipPathEnd"/>, after which the clip is in effect until
+    /// <see cref="PopClip"/>. Null (the default) when path clips are not supported.
+    /// </summary>
+    IGlyphOutlineSink? PushClipPathStart() => null;
+
+    /// <summary>Ends the path started by <see cref="PushClipPathStart"/> and pushes it as a clip (<c>push_clip_path_end</c>).</summary>
+    void PushClipPathEnd()
+    {
+    }
 }
 
 /// <summary>
-/// Paint funcs (a class) with a <c>fill_glyph</c> callback of their own, as hb-raster's and hb-vector's
-/// have; <see cref="Font.PaintGlyph{TPaint}"/> and COLR call it in place of clip, fill, unclip.
+/// Lets the default <see cref="IPaintFuncs"/> methods tell the generic callers that they ran on a boxed copy
+/// of a struct, which then decompose on the caller's own copy instead.
 /// </summary>
-internal interface IPaintFillGlyph
+internal static class PaintDefaults
 {
-    void FillGlyph(uint glyph, Font font, bool isForeground, Color color);
+    [ThreadStatic]
+    internal static bool BoxedDefault;
+}
+
+/// <summary>Per struct type: whether it leaves <see cref="IPaintFuncs.FillGlyph"/> / <see cref="IPaintFuncs.PushGroupFor"/> to the default.</summary>
+internal static class PaintDefaults<TPaint>
+    where TPaint : IPaintFuncs
+{
+    internal static bool FillGlyphIsDefault;
+    internal static bool PushGroupForIsDefault;
 }
 
 /// <summary>
@@ -255,20 +313,47 @@ internal static class PaintFuncsExtensions
         p.PushTransform(upem / xs, 0, 0, upem / ys, 0, 0);
     }
 
-    /// <summary>
-    /// <c>fill_glyph</c>: the paint funcs' own when they have one (<see cref="IPaintFillGlyph"/>), else the
-    /// default: clip to the glyph, fill, unclip.
-    /// </summary>
+    /// <summary><c>fill_glyph</c> on any paint funcs: theirs, or the default decomposition on the caller's copy.</summary>
     public static void FillGlyph<TPaint>(ref TPaint p, uint glyph, Font font, bool isForeground, Color color)
         where TPaint : IPaintFuncs
     {
-        if (!typeof(TPaint).IsValueType && p is IPaintFillGlyph f)
+        if (!typeof(TPaint).IsValueType || !PaintDefaults<TPaint>.FillGlyphIsDefault)
         {
-            f.FillGlyph(glyph, font, isForeground, color);
-            return;
+            PaintDefaults.BoxedDefault = false;
+            p.FillGlyph(glyph, font, isForeground, color);
+            if (!PaintDefaults.BoxedDefault)
+            {
+                return;
+            }
+            PaintDefaults.BoxedDefault = false;
+            if (typeof(TPaint).IsValueType)
+            {
+                PaintDefaults<TPaint>.FillGlyphIsDefault = true;
+            }
         }
         p.PushClipGlyph(glyph, font);
         p.Color(isForeground, color);
         p.PopClip();
+    }
+
+    /// <summary><c>push_group_for</c> on any paint funcs: theirs, or the default <c>push_group</c> on the caller's copy.</summary>
+    public static void PushGroupFor<TPaint>(ref TPaint p, CompositeMode mode)
+        where TPaint : IPaintFuncs
+    {
+        if (!typeof(TPaint).IsValueType || !PaintDefaults<TPaint>.PushGroupForIsDefault)
+        {
+            PaintDefaults.BoxedDefault = false;
+            p.PushGroupFor(mode);
+            if (!PaintDefaults.BoxedDefault)
+            {
+                return;
+            }
+            PaintDefaults.BoxedDefault = false;
+            if (typeof(TPaint).IsValueType)
+            {
+                PaintDefaults<TPaint>.PushGroupForIsDefault = true;
+            }
+        }
+        p.PushGroup();
     }
 }

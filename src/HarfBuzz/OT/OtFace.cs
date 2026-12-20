@@ -14,7 +14,10 @@ internal static class OtTags
         Kern = T("kern"), Morx = T("morx"), Mort = T("mort"), Kerx = T("kerx"), Trak = T("trak"), Ankr = T("ankr"),
         Fvar = T("fvar"), Avar = T("avar"), Gvar = T("gvar"), Hvar = T("HVAR"), Vvar = T("VVAR"), Mvar = T("MVAR"), Varc = T("VARC"),
         Name = T("name"), Sbix = T("sbix"), Cbdt = T("CBDT"), Cblc = T("CBLC"), Colr = T("COLR"), Cpal = T("CPAL"),
-        Base = T("BASE"), Math = T("MATH"), Feat = T("feat"), Ltag = T("ltag");
+        Base = T("BASE"), Math = T("MATH"), Feat = T("feat"), Ltag = T("ltag"),
+        // The beyond-64k companion tables (uppercase tags).
+        BigMaxp = T("MAXP"), BigHhea = T("HHEA"), BigHmtx = T("HMTX"), BigVhea = T("VHEA"), BigVmtx = T("VMTX"),
+        BigGlyf = T("GLYF"), BigLoca = T("LOCA"), BigGvar = T("GVAR");
 }
 
 /// <summary>Per-face accelerators for the OpenType font functions (<c>hb_ot_face_t</c>).</summary>
@@ -38,8 +41,8 @@ internal sealed class OtFace
         Os2Version = os2.Length >= 2 ? R.U16(os2, 0) : -1;
         // OS2::get_font_page: only version 0 has one (the Null OS/2 reads as version 0, page 0).
         Cmap = new CmapAccelerator(face, Os2Version == 0 ? (R.U16(os2, 62) & 0xFF00) : 0);
-        Hmtx = new MetricsAccelerator(face, OtTags.Hmtx, OtTags.Hhea, horizontal: true);
-        Vmtx = new MetricsAccelerator(face, OtTags.Vmtx, OtTags.Vhea, horizontal: false);
+        Hmtx = MetricsAccelerator.Create(face, horizontal: true);
+        Vmtx = MetricsAccelerator.Create(face, horizontal: false);
         _post = new PostNames(face);
 
         // glyf_accelerator_t: valid formats only; the beyond-64k GLYF/LOCA pair wins when both exist.
@@ -169,33 +172,55 @@ internal sealed class OtFace
         }
     }
 
-    /// <summary>The gvar table as <c>gvar::accelerator_t</c> holds it: empty when <c>gvar::sanitize_shallow</c> rejects it.</summary>
+    /// <summary>
+    /// The gvar table as <c>gvar_accelerator_t</c> holds it (<c>hb_dual_accelerator_t</c>): the beyond-64k GVAR
+    /// when it sanitizes and has data, else gvar; empty when <c>sanitize_shallow</c> rejects it.
+    /// </summary>
     public ReadOnlySpan<byte> Gvar
     {
         get
         {
             if (_gvarState == 0)
             {
-                _gvarState = SanitizeGvar(Face.Table(OtTags.Gvar), (uint)GlyphCount) ? 1 : 2;
+                ReadOnlySpan<byte> big = Face.Table(OtTags.BigGvar);
+                _gvarState = !big.IsEmpty && SanitizeGvar(big, (uint)GlyphCount, wide: true) && R.U32(big, 0) != 0 ? 3
+                    : SanitizeGvar(Face.Table(OtTags.Gvar), (uint)GlyphCount, wide: false) ? 1 : 2;
             }
-            return _gvarState == 1 ? Face.Table(OtTags.Gvar) : default;
+            return _gvarState switch
+            {
+                1 => Face.Table(OtTags.Gvar),
+                3 => Face.Table(OtTags.BigGvar),
+                _ => default,
+            };
+        }
+    }
+
+    /// <summary>The <see cref="Gvar"/> in use is GVAR (24-bit glyph count and GlyphVariationData offsets).</summary>
+    public bool GvarWide
+    {
+        get
+        {
+            _ = Gvar;
+            return _gvarState == 3;
         }
     }
 
     /// <summary>
-    /// <c>gvar::sanitize_shallow</c>: version 1, the shared tuples and an offset for each of the face's
-    /// glyphs and one past the last; the glyph variation data is checked when it is read.
+    /// <c>gvar_GVAR::sanitize_shallow</c>: version 1, the shared tuples and an offset for each of the face's
+    /// glyphs and one past the last; the glyph variation data is checked when it is read. GVAR's glyph count
+    /// is 24-bit, which moves the fields after it one byte.
     /// </summary>
-    private static bool SanitizeGvar(ReadOnlySpan<byte> t, uint numGlyphs)
+    private static bool SanitizeGvar(ReadOnlySpan<byte> t, uint numGlyphs, bool wide)
     {
         if (t.IsEmpty)
         {
             return true;
         }
+        int w = wide ? 1 : 0;
         var c = new Sanitizer(t, numGlyphs);
-        return c.CheckStruct(0, 20) && c.U16(0) == 1 &&
+        return c.CheckStruct(0, 20 + w) && c.U16(0) == 1 &&
             c.CheckStruct(8, 4) && c.CheckArray(c.U32(8), (long)c.U16(4) * c.U16(6), 2) &&
-            c.CheckArray(20, (long)numGlyphs + 1, (c.U16(14) & 1) != 0 ? 4 : 2);
+            c.CheckArray(20 + w, (long)numGlyphs + 1, (c.U16(14 + w) & 1) != 0 ? 4 : 2);
     }
 
     /// <summary>The COLR table as <c>COLR::accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
@@ -378,22 +403,34 @@ internal sealed class OtFace
         return false;
     }
 
-    /// <summary>VORG default vertical origin, if the table exists.</summary>
+    /// <summary>
+    /// <c>VORG::get_y_origin</c> when the table has data: version 1 (16-bit glyph ids) or the beyond-64k version 2
+    /// (24-bit glyph ids and count); a table that fails <c>VORG::sanitize</c> has none.
+    /// </summary>
     public bool TryGetVorg(uint glyph, out int y)
     {
         ReadOnlySpan<byte> vorg = Face.Table(OtTags.Vorg);
         y = 0;
-        if (vorg.Length < 8 || R.U16(vorg, 0) != 1)
+        int major = R.U16(vorg, 0);
+        int w = major == 2 ? 3 : 2;
+        // VORGFormat1_2::sanitize: check_struct, the version, vertYOrigins.sanitize_shallow.
+        if (major is not (1 or 2) || vorg.Length < 6 + w)
+        {
+            return false;
+        }
+        int n = (int)Layout.LT.Value(vorg, 6, w);
+        int recordSize = w + 2;
+        if (!R.Has(vorg, 6 + w, (long)n * recordSize))
         {
             return false;
         }
         y = R.I16(vorg, 4);
-        int n = R.U16(vorg, 6);
         int lo = 0, hi = n - 1;
         while (lo <= hi)
         {
             int mid = (lo + hi) >>> 1;
-            uint g = R.U16(vorg, 8 + (mid * 4));
+            int rec = 6 + w + (mid * recordSize);
+            uint g = Layout.LT.Value(vorg, rec, w);
             if (g < glyph)
             {
                 lo = mid + 1;
@@ -404,7 +441,7 @@ internal sealed class OtFace
             }
             else
             {
-                y = R.I16(vorg, 8 + (mid * 4) + 2);
+                y = R.I16(vorg, rec + w);
                 break;
             }
         }
@@ -420,13 +457,40 @@ internal sealed class MetricsAccelerator
     private readonly int _numBearings;
     private readonly int _numAdvances;
     private readonly int _defaultAdvance;
-    public readonly uint HeaTag;
 
-    public MetricsAccelerator(Face face, uint tag, uint heaTag, bool horizontal)
+    /// <summary>
+    /// <c>hmtx_accelerator_t</c> / <c>vmtx_accelerator_t</c> (<c>hb_dual_accelerator_t</c>): the beyond-64k
+    /// HMTX/VMTX with HHEA/VHEA's 32-bit metric count when it has data, else hmtx/vmtx with hhea/vhea.
+    /// </summary>
+    public static MetricsAccelerator Create(Face face, bool horizontal)
     {
-        HeaTag = heaTag;
+        var upper = new MetricsAccelerator(face, horizontal ? OtTags.BigHmtx : OtTags.BigVmtx,
+            horizontal ? OtTags.BigHhea : OtTags.BigVhea, horizontal, wideCount: true);
+        return upper.HasData ? upper
+            : new MetricsAccelerator(face, horizontal ? OtTags.Hmtx : OtTags.Vmtx, horizontal ? OtTags.Hhea : OtTags.Vhea, horizontal, wideCount: false);
+    }
+
+    /// <summary>
+    /// The hhea/vhea table as <c>hhea_accelerator_t</c> / <c>vhea_accelerator_t</c> read it (<c>HB_DUAL_GET</c>):
+    /// HHEA/VHEA when it sanitizes, else hhea/vhea when it does, else empty. The fields read here (up to
+    /// numberOfLongMetrics) are at the same offsets in both.
+    /// </summary>
+    public static ReadOnlySpan<byte> Hea(Face face, bool horizontal)
+    {
+        ReadOnlySpan<byte> t = face.Table(horizontal ? OtTags.BigHhea : OtTags.BigVhea);
+        if (t.Length >= 38 && R.U16(t, 0) == 1)
+        {
+            return t;
+        }
+        t = face.Table(horizontal ? OtTags.Hhea : OtTags.Vhea);
+        return t.Length >= 36 && R.U16(t, 0) == 1 ? t : default;
+    }
+
+    private MetricsAccelerator(Face face, uint tag, uint heaTag, bool horizontal, bool wideCount)
+    {
         ReadOnlySpan<byte> hea = face.Table(heaTag);
-        int numLong = hea.Length >= 36 && R.U16(hea, 0) == 1 ? R.U16(hea, 34) : 0;
+        long numLong = wideCount ? (hea.Length >= 38 && R.U16(hea, 0) == 1 ? R.U32(hea, 34) : 0)
+            : hea.Length >= 36 && R.U16(hea, 0) == 1 ? R.U16(hea, 34) : 0;
         _defaultAdvance = horizontal ? face.Upem / 2 : face.Upem;
         _table = new Layout.TableBytes(face.ReferenceTable(new Tag(tag)));
         int len = _table.Length;
@@ -434,7 +498,7 @@ internal sealed class MetricsAccelerator
         {
             len--;
         }
-        _numLongMetrics = Math.Min(numLong, len / 4);
+        _numLongMetrics = (int)Math.Min(numLong, len / 4);
         len -= _numLongMetrics * 4;
         int numBearings = face.GlyphCount;
         if (numBearings < _numLongMetrics)

@@ -369,10 +369,9 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **1100 / 1132 byte-identical.** Every suite is at 100 % except:
-instantiate_cff2_partial (0/16) (CFF2 partial instancing), downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (the
-CFF2→CFF1 downgrade), avar2_region_endpoints (0/6), avar2_region_endpoints_negative (0/6),
-avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
+fallback) with per-suite baselines. **1116 / 1132 byte-identical.** Every suite is at 100 % except:
+downgrade_cff2 (0/2), downgrade_cff2_iftb (0/1) (the CFF2→CFF1 downgrade), avar2_region_endpoints (0/6),
+avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
 
 - [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
       virtual links, snapshots, zerocopy, repack_last), plan (`hb_subset_plan_t`: unicode/gid closure,
@@ -401,12 +400,13 @@ avar2_null_varstore_partial_instance (0/1) (avar2 partial instancing).
       instancing of glyf/gvar (`Tables/GlyfInstancer.cs`, `Var/GvarSubset.cs`), cvar→cvt, HVAR/VVAR, MVAR, GDEF
       var store + GPOS/GDEF device deltas, FeatureVariations (collect_feature_substitutes_with_variations,
       condition formats 1-5 classified/evaluated), COLRv1 (paint value deltas, scale→transform rewrites,
-      non-negative radial gradients, instanced var store and delta-set index map), CFF2 full instancing
-      (blends resolved at the instance, absolute-coordinate rounding `cff2_cs_rounding_t`, Private DICT blends,
+      non-negative radial gradients, instanced var store and delta-set index map), CFF2 full and partial
+      instancing (`Cff/Cff2Instancing.cs`: per-VarData region transforms, folded defaults, rewritten
+      charstring and Private DICT blends, instanced CFF2 var store; full instances resolve blends
+      at the instance; absolute-coordinate rounding `cff2_cs_rounding_t` with deltas, Private DICT blends,
       `update_instance_metrics_map_from_cff2`), STAT, fvar, avar v1,
       OS/2/hhea/post metrics, head bbox
-- [ ] Instancer still missing: CFF2 partial instancing + CFF2→CFF1 downgrade (`cff2_instancing_plan_t`,
-      `hb-subset-cff2-round.hh`, `hb-subset-cff2-to-cff1.hh`, `hb-cff-specializer.hh`,
+- [ ] Instancer still missing: the CFF2→CFF1 downgrade (`hb-subset-cff2-to-cff1.hh`, `hb-cff-specializer.hh`,
       `hb-cff-width-optimizer.hh`), avar2 partial instancing (reachable ranges, culling), BASE instancing, VARC, layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)

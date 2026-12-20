@@ -132,7 +132,7 @@ internal sealed class ItemVariations
     public readonly Dictionary<uint, uint> VaridxMap = [];
     public bool HasLong;
 
-    private static string RegionKey(SortedDictionary<uint, AxisRange> r) => new TupleDelta { AxisTuples = r }.AxisKey();
+    internal static string RegionKey(SortedDictionary<uint, AxisRange> r) => new TupleDelta { AxisTuples = r }.AxisKey();
 
     /// <summary><c>instantiate</c> (without layout conditions).</summary>
     public bool Instantiate(byte[] t, int ivs, SubsetPlan plan, bool optimize = true, bool useNoVariationIdx = true, IncBimap[]? innerMaps = null)
@@ -146,6 +146,24 @@ internal sealed class ItemVariations
     public bool CreateFromItemVarStore(byte[] t, int ivs, Dictionary<uint, uint> axesOldIndexTagMap, IncBimap[]? innerMaps)
     {
         if (innerMaps is { Length: 0 }) innerMaps = null; // an empty hb_array_t
+        if (!GetVarRegions(t, ivs, axesOldIndexTagMap, _origRegionList)) return false;
+
+        int numVarData = VarStoreReader.DataSetCount(t, ivs);
+        if (innerMaps is not null && innerMaps.Length != numVarData) return false;
+        for (int i = 0; i < numVarData; i++)
+        {
+            if (innerMaps is not null && innerMaps[i].Population == 0) continue;
+            TupleVariations vt = new();
+            if (!CreateFromItemVarData(t, VarStoreReader.DataSet(t, ivs, i), vt, out int itemCount, innerMaps?[i])) return false;
+            _varDataNumRows.Add(itemCount);
+            _vars.Add(vt);
+        }
+        return true;
+    }
+
+    /// <summary><c>VarRegionList::get_var_regions</c>: each region's non-zero-peak axes, by tag.</summary>
+    internal static bool GetVarRegions(byte[] t, int ivs, Dictionary<uint, uint> axesOldIndexTagMap, List<SortedDictionary<uint, AxisRange>> output)
+    {
         int regions = VarStoreReader.Regions(t, ivs);
         int axisCount = VarStoreReader.RegionAxisCount(t, regions);
         int regionCount = VarStoreReader.RegionCount(t, regions) & 0x7FFF;
@@ -161,18 +179,7 @@ internal sealed class ItemVariations
                 float maxVal = R.I16(t, rec + (i * 6) + 4) / 16384f;
                 if (defVal != 0f) axisTuples[tag] = new AxisRange(minVal, defVal, maxVal);
             }
-            _origRegionList.Add(axisTuples);
-        }
-
-        int numVarData = VarStoreReader.DataSetCount(t, ivs);
-        if (innerMaps is not null && innerMaps.Length != numVarData) return false;
-        for (int i = 0; i < numVarData; i++)
-        {
-            if (innerMaps is not null && innerMaps[i].Population == 0) continue;
-            TupleVariations vt = new();
-            if (!CreateFromItemVarData(t, VarStoreReader.DataSet(t, ivs, i), vt, out int itemCount, innerMaps?[i])) return false;
-            _varDataNumRows.Add(itemCount);
-            _vars.Add(vt);
+            output.Add(axisTuples);
         }
         return true;
     }
@@ -514,9 +521,12 @@ internal sealed class ItemVariations
         return true;
     }
 
-    private bool SerializeRegionList(Serializer c, List<uint> axisTags)
+    private bool SerializeRegionList(Serializer c, List<uint> axisTags) => SerializeRegionList(c, axisTags, RegionList);
+
+    /// <summary><c>VarRegionList::serialize (axis_tags, regions)</c>.</summary>
+    internal static bool SerializeRegionList(Serializer c, List<uint> axisTags, List<SortedDictionary<uint, AxisRange>> regionList)
     {
-        int axisCount = axisTags.Count, regionCount = RegionList.Count;
+        int axisCount = axisTags.Count, regionCount = regionList.Count;
         if (axisCount == 0 || regionCount == 0) return false;
         if (regionCount > 0x7FFF)
         {
@@ -527,7 +537,7 @@ internal sealed class ItemVariations
         if (o < 0) return false;
         c.PutU16(o, (uint)axisCount);
         c.PutU16(o + 2, (uint)regionCount);
-        foreach (SortedDictionary<uint, AxisRange> region in RegionList)
+        foreach (SortedDictionary<uint, AxisRange> region in regionList)
         {
             foreach (uint tag in axisTags)
             {

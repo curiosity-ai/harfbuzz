@@ -85,7 +85,7 @@ public sealed class SubsetSuiteTests
         ["colrv1_alpha_instance"] = 3, // of 3
         ["instantiate_glyf"] = 4, // of 4
         ["instantiate_cff2"] = 1, // of 1
-        ["instantiate_cff2_partial"] = 0, // of 16
+        ["instantiate_cff2_partial"] = 16, // of 16
         ["downgrade_cff2"] = 0, // of 2
         ["instantiate_cff2_tsb"] = 1, // of 1
         ["full_instance"] = 4, // of 4

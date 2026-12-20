@@ -412,7 +412,7 @@ avar2_region_endpoints_negative (0/6), avar2_null_varstore_partial_instance (0/1
       variation records (`_collect_instanced_lookup_variations`)
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL
 - [x] MATH (closure, variation indices), BASE (variation indices; instancing not ported)
-- [ ] SVG, kern, STAT instancing, VARC subset
+- [ ] SVG, kern, VARC subset
 - [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim
       (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
       hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, colr (4 of

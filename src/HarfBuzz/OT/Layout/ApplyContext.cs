@@ -654,6 +654,7 @@ internal sealed partial class ApplyContext
         return Buffer.RandomState;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public bool Match(MatchKind kind, int data, ref GlyphInfo info, uint value) => kind switch
     {
         MatchKind.None => true,

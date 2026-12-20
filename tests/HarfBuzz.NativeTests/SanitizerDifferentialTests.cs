@@ -12,16 +12,18 @@ namespace HarfBuzz.NativeTests;
 
 public sealed class SanitizerDifferentialTests
 {
-    // Fonts with a corrupted variant whose digest differs from native 15.0. All 33 are 15.0 → 15.2
-    // changes: run with HB_ORACLE_LIB set to a build of .references/harfbuzz (15.2) and every variant
-    // matches (COLR/VARC extents rounding, CBDT format 19, VARC budgets, glyf phantom fixes; TODO.md).
-    // HB_SANITIZE_ALL=1 reports every mismatching variant, HB_SANITIZE_DUMP=dir writes them.
-    private const int SanitizeBaseline = 33;
+    // Fonts with a corrupted variant whose digest differs from native 15.0: 104 since the digest also covers glyph
+    // names and a variation location (HVAR/VVAR/MVAR, gvar, VARC), mostly 15.0's variable extents and v-origins. All
+    // are 15.0 → 15.2 changes: with HB_ORACLE_LIB set to a build of .references/harfbuzz (15.2) the baseline is 0
+    // and seeds 1–7 match (TODO.md). HB_SANITIZE_ALL=1 reports every mismatching variant, HB_SANITIZE_DUMP=dir
+    // writes them.
+    private const int SanitizeBaseline = 104;
 
     private static readonly string[] TargetTables =
-        ["cmap", "glyf", "loca", "hmtx", "hhea", "vmtx", "head", "maxp", "fvar", "CPAL", "COLR", "sbix"];
+        ["cmap", "glyf", "loca", "hmtx", "hhea", "vmtx", "head", "maxp", "fvar", "CPAL", "COLR", "sbix",
+         "VARC", "HVAR", "VVAR", "MVAR", "avar", "gvar", "post", "OS/2", "vhea"];
 
-    private static readonly Tag[] SpecialTables = [Tag.Create("COLR"), Tag.Create("CPAL"), Tag.Create("sbix"), Tag.Create("fvar")];
+    private static readonly Tag[] SpecialTables = [Tag.Create("COLR"), Tag.Create("CPAL"), Tag.Create("sbix"), Tag.Create("fvar"), Tag.Create("VARC")];
 
     private static int Seed => int.TryParse(Environment.GetEnvironmentVariable("HB_NATIVE_SEED"), CultureInfo.InvariantCulture, out int s) ? s : 1;
 
@@ -137,12 +139,52 @@ public sealed class SanitizerDifferentialTests
         for (int i = 0; i < Math.Max(native.Count, managed.Count); i++)
         {
             string? n = native.ElementAtOrDefault(i), m = managed.ElementAtOrDefault(i);
-            if (n != m && !(n is not null && m is not null && n.StartsWith("draw ", StringComparison.Ordinal) && NearlyEqual(n, m)))
+            if (n != m && !(n is not null && m is not null && n.StartsWith("draw ", StringComparison.Ordinal) && NearlyEqual(n, m))
+                && !NullGvarDataOffset(data, index, n))
             {
                 return $"line {i}: native '{n}', managed '{m}'";
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// A glyph whose GlyphVariationData has a null data offset with shared point numbers: HarfBuzz decodes them from
+    /// its Null pool and compares that address with the end of the font's bytes (undefined; it depends on where the
+    /// allocator put the blob), so its outline at a variation location is not comparable. The port treats the data
+    /// as unreadable (no tuples apply), what 15.2 does when the blob lies below the library.
+    /// </summary>
+    private static bool NullGvarDataOffset(byte[] font, int index, string? line)
+    {
+        if (line is null || !(line.StartsWith("var glyph ", StringComparison.Ordinal) || line.StartsWith("draw var ", StringComparison.Ordinal)))
+        {
+            return false;
+        }
+        string[] parts = line.Split(' ');
+        if (!uint.TryParse(parts[2], CultureInfo.InvariantCulture, out uint glyph))
+        {
+            return false;
+        }
+        try
+        {
+            var face = new Face(font, index);
+            ReadOnlySpan<byte> t = face.ReferenceTable(Tag.Create("gvar")).Span;
+            if (t.Length < 20 || glyph >= (uint)face.GlyphCount)
+            {
+                return false;
+            }
+            bool longOffsets = (BinaryPrimitives.ReadUInt16BigEndian(t[14..]) & 1) != 0;
+            static long Offset(ReadOnlySpan<byte> t, bool longOffsets, uint i) =>
+                longOffsets ? BinaryPrimitives.ReadUInt32BigEndian(t[(20 + ((int)i * 4))..]) : BinaryPrimitives.ReadUInt16BigEndian(t[(20 + ((int)i * 2))..]) * 2L;
+            long array = BinaryPrimitives.ReadUInt32BigEndian(t[16..]);
+            long start = array + Offset(t, longOffsets, glyph), end = array + Offset(t, longOffsets, glyph + 1);
+            return end - start >= 4 && end <= t.Length && (BinaryPrimitives.ReadUInt16BigEndian(t[(int)start..]) & 0x8000) != 0
+                && BinaryPrimitives.ReadUInt16BigEndian(t[((int)start + 2)..]) == 0;
+        }
+        catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Outlines through VARC transforms differ in float rounding: compare their numbers within 0.15.</summary>
@@ -332,6 +374,18 @@ public sealed class SanitizerDifferentialTests
 
     private static readonly uint[] Selectors = [0xFE00, 0xFE0E, 0xFE0F, 0xE0100];
 
+    /// <summary>Normalized coordinates (F2DOT14) away from the named instances: 0.6, -0.35, 0.8, ...</summary>
+    private static int[] VariationLocation(int axes)
+    {
+        ReadOnlySpan<int> values = [9830, -5734, 13107, 4096];
+        var location = new int[axes];
+        for (int a = 0; a < axes; a++)
+        {
+            location[a] = values[a % values.Length];
+        }
+        return location;
+    }
+
     private static IEnumerable<uint> Glyphs(uint glyphCount)
     {
         uint step = Math.Max(1, glyphCount / 48);
@@ -428,6 +482,18 @@ public sealed class SanitizerDifferentialTests
                     lines.Add($"draw {g} {Path_(ops)}");
                 }
             }
+            byte* nameBuffer = stackalloc byte[128];
+            foreach (uint g in Glyphs(glyphs))
+            {
+                if (OracleNative.hb_font_get_glyph_name(font, g, nameBuffer, 128) != 0)
+                {
+                    // SAFETY: HarfBuzz wrote a NUL-terminated name of at most 127 bytes.
+                    string name = Encoding.Latin1.GetString(new ReadOnlySpan<byte>(nameBuffer, 128)[..new ReadOnlySpan<byte>(nameBuffer, 128).IndexOf((byte)0)]);
+                    uint back = 0xFFFFFFFF;
+                    OracleNative.hb_font_get_glyph_from_name(font, nameBuffer, -1, &back);
+                    lines.Add($"name {g} '{name}' -> {(int)back}");
+                }
+            }
             uint axes = OracleNative.hb_ot_var_get_axis_count(face);
             var infos = new OracleNative.AxisInfo[axes];
             fixed (OracleNative.AxisInfo* a = infos)
@@ -452,6 +518,37 @@ public sealed class SanitizerDifferentialTests
                     OracleNative.hb_ot_var_named_instance_get_design_coords(face, i, &n, c);
                 }
                 lines.Add($"instance {i} {string.Join(' ', coords.Take((int)n).Select(F))}");
+            }
+            if (axes > 0)
+            {
+                // A location off every named instance: HVAR/VVAR/MVAR, gvar and VARC deltas.
+                int[] location = VariationLocation((int)axes);
+                fixed (int* l = location)
+                {
+                    // SAFETY: one coordinate per axis.
+                    OracleNative.hb_font_set_var_coords_normalized(font, l, axes);
+                }
+                OracleNative.FontExtentsNative h, v;
+                bool hok = OracleNative.hb_font_get_h_extents(font, &h) != 0, vok = OracleNative.hb_font_get_v_extents(font, &v) != 0;
+                lines.Add($"var hext {hok} {h.Ascender} {h.Descender} {h.LineGap} vext {vok} {v.Ascender} {v.Descender} {v.LineGap}");
+                foreach (uint g in Glyphs(glyphs))
+                {
+                    GlyphExtents e;
+                    bool ok = OracleNative.hb_font_get_glyph_extents(font, g, &e) != 0;
+                    int ox, oy;
+                    bool ook = OracleNative.hb_font_get_glyph_v_origin(font, g, &ox, &oy) != 0;
+                    lines.Add($"var glyph {g} adv {OracleNative.hb_font_get_glyph_h_advance(font, g)} {OracleNative.hb_font_get_glyph_v_advance(font, g)} ext {(ok ? e : "none")} vorg {(ook ? $"{ox},{oy}" : "none")}");
+                    if (draw)
+                    {
+                        var ops = new List<PathOp>();
+                        GCHandle hd = GCHandle.Alloc(ops);
+                        // SAFETY: the handle outlives the synchronous draw call.
+                        OracleNative.hb_font_draw_glyph(font, g, OracleNative.DrawFuncs, GCHandle.ToIntPtr(hd));
+                        hd.Free();
+                        lines.Add($"draw var {g} {Path_(ops)}");
+                    }
+                }
+                OracleNative.hb_font_set_var_coords_normalized(font, null, 0);
             }
             uint palettes = OracleNative.hb_ot_color_palette_get_count(face);
             lines.Add($"cpal {palettes}");
@@ -536,6 +633,14 @@ public sealed class SanitizerDifferentialTests
                 lines.Add($"draw {g} {Path_(sink.Ops)}");
             }
         }
+        foreach (uint g in Glyphs(glyphs))
+        {
+            if (font.TryGetGlyphName(g, out string name))
+            {
+                name = name.Length > 127 ? name[..127] : name; // as hb_font_get_glyph_name into 128 bytes
+                lines.Add($"name {g} '{name}' -> {(font.TryGetGlyphFromName(name, out uint back) ? (int)back : 0)}"); // hb sets 0 on failure
+            }
+        }
         var fvar = new OT.Var.Fvar(face);
         lines.Add($"fvar {fvar.AxisCount} axes, {fvar.InstanceCount} instances");
         for (int a = 0; a < fvar.AxisCount; a++)
@@ -547,6 +652,25 @@ public sealed class SanitizerDifferentialTests
         {
             fvar.TryGetNamedInstance(i, out float[] coords);
             lines.Add($"instance {i} {string.Join(' ', coords.Select(F))}");
+        }
+        if (fvar.AxisCount > 0)
+        {
+            font.SetVariationCoordsNormalized(VariationLocation(fvar.AxisCount));
+            bool hok = font.TryGetHExtents(out FontExtents h), vok = font.TryGetVExtents(out FontExtents v);
+            lines.Add($"var hext {hok} {(hok ? h.Ascender : 0)} {(hok ? h.Descender : 0)} {(hok ? h.LineGap : 0)} vext {vok} {(vok ? v.Ascender : 0)} {(vok ? v.Descender : 0)} {(vok ? v.LineGap : 0)}");
+            foreach (uint g in Glyphs(glyphs))
+            {
+                bool ok = font.TryGetGlyphExtents(g, out GlyphExtents e);
+                bool ook = font.TryGetGlyphVOrigin(g, out int ox, out int oy);
+                lines.Add($"var glyph {g} adv {font.GetGlyphHAdvance(g)} {font.GetGlyphVAdvance(g)} ext {(ok ? e : "none")} vorg {(ook ? $"{ox},{oy}" : "none")}");
+                if (draw)
+                {
+                    var sink = new Sink([]);
+                    font.DrawGlyph(g, ref sink);
+                    lines.Add($"draw var {g} {Path_(sink.Ops)}");
+                }
+            }
+            font.SetVariationCoordsNormalized([]);
         }
         int palettes = OtColor.PaletteCount(face);
         lines.Add($"cpal {palettes}");

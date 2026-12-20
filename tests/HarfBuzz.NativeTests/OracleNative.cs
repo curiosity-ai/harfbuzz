@@ -79,6 +79,32 @@ internal static unsafe partial class OracleNative
     public static partial void hb_font_set_var_named_instance(nint font, uint instance);
 
     [LibraryImport(Lib)]
+    public static partial void hb_font_set_var_coords_normalized(nint font, int* coords, uint length);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_font_get_h_extents(nint font, FontExtentsNative* extents);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_font_get_v_extents(nint font, FontExtentsNative* extents);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_font_get_glyph_v_origin(nint font, uint glyph, int* x, int* y);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_font_get_glyph_name(nint font, uint glyph, byte* name, uint size);
+
+    [LibraryImport(Lib)]
+    public static partial int hb_font_get_glyph_from_name(nint font, byte* name, int length, uint* glyph);
+
+    /// <summary><c>hb_font_extents_t</c>: ascender, descender, line gap and nine reserved fields.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FontExtentsNative
+    {
+        public int Ascender, Descender, LineGap;
+        private readonly int _r9, _r8, _r7, _r6, _r5, _r4, _r3, _r2, _r1;
+    }
+
+    [LibraryImport(Lib)]
     public static partial int hb_font_get_nominal_glyph(nint font, uint unicode, uint* glyph);
 
     [LibraryImport(Lib)]

@@ -515,7 +515,10 @@ internal static class Hvar
             }
             uint varIdx = DeltaSetIndexMap.Map(t, advMap, glyph);
             float delta = ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx, font.Coords);
-            return (int)Math.Clamp(advance + HbMath.RoundF(delta), 0, int.MaxValue);
+            // hb_clamp_to<unsigned> (advance + roundf (delta)): a float sum clamped to unsigned, which the caller
+            // then reads as an hb_position_t (wrapping past INT32_MAX).
+            float sum = advance + HbMath.RoundF(delta);
+            return unchecked((int)(uint)Math.Clamp((double)sum, 0, uint.MaxValue));
         }
         if (!face.Ot.Gvar.IsEmpty && font.Ot.HasGlyf)
         {

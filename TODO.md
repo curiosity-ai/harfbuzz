@@ -389,6 +389,20 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       (`x0 + xx * x + xy * y`), and `translate` adds `xx * x + xy * y` to `x0` in one step. Swept with
       `scripts/drawbits.cc` vs `HbShape --debug-drawbits`: every VARC test font glyph, and the first 25 glyphs of every
       gvar/CFF2 font in api/ and text-rendering-tests at two locations, bit for bit (`OutlinesAreBitIdenticalToHarfBuzz`)
+- [x] Sanitizers for HVAR, VVAR and MVAR (`HVARVVAR::sanitize`, `MVAR::sanitize`); post already behaved as its
+      sanitizer, and its glyph-from-name now sorts with a port of `hb_qsort_inline` (`HbSort`) and binary-searches as
+      HarfBuzz does, so a repeated name finds HarfBuzz's glyph; `TryGetGlyphName` ends a name at a NUL byte (strncpy).
+      The sanitize fuzz now also corrupts VARC, HVAR, VVAR, MVAR, avar, gvar, post, OS/2 and vhea, and its digest adds
+      glyph names and every glyph at a variation location (advances, extents, v-origins, outlines, font extents).
+      Against 15.2: seeds 1–7 all match (16 326 variants of 239 faces per seed). Against 15.0 the baseline is now 104
+      (the Validation table's 33 predates the larger digest). Fixed on the way, all exact 15.2 behavior:
+  - with variation coordinates, glyf extents come from the points only (no header fallback when gvar fails)
+  - `calculate_scalar` zeroes a tuple on a zero coordinate before it looks at an intermediate region; a shared tuple
+    is missing only when `(index + 1) * axisCount` exceeds the shared tuples (never with zero axes)
+  - a null GlyphVariationData data offset is HarfBuzz's Null object: shared point numbers fail there and tuple data is
+    out of range (15.2 compares a Null-pool pointer with the blob's end, so its result depends on where the allocator
+    put the font; the fuzz skips those glyphs' variation lines, `NullGvarDataOffset`)
+  - HVAR/VVAR and glyf-phantom variable advances clamp to unsigned and wrap through hb_position_t as in C++
 
 ## GPU text (hb-gpu)
 

@@ -284,6 +284,34 @@ public sealed class SanitizerTests
         Assert.Equal(valid ? 1 : 0, new OT.Var.Fvar(face).InstanceCount);
     }
 
+    // ---- gvar ----
+
+    /// <summary>
+    /// <c>TupleVariationHeader::calculate_scalar</c> zeroes a tuple on a zero coordinate before it looks at an
+    /// intermediate region, even an invalid one (whose axis is otherwise skipped). Found by the corruption fuzz:
+    /// varc-ac01-conditional with a corrupted gvar offset makes a VARC leaf read such tuples, whose data runs past
+    /// the glyph; HarfBuzz 15.2 never applies them and draws the glyph (extents -17,746,847,-840).
+    /// </summary>
+    [Fact]
+    public void ZeroCoordinateZeroesIntermediateTuples()
+    {
+        byte[] data = File.ReadAllBytes(ApiFont("varc-ac01-conditional.ttf"));
+        int n = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(4));
+        for (int i = 0; i < n; i++)
+        {
+            int r = 12 + (i * 16);
+            if (BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(r)) == Tag.Create("gvar").Value)
+            {
+                int off = (int)BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(r + 8));
+                BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(off + 14), 65532);
+                BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(off + 26), 255);
+            }
+        }
+        var font = new Font(new Face(data));
+        Assert.True(font.TryGetGlyphExtents(1, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(-17, 746, 847, -840), e);
+    }
+
     // ---- DMAP ----
 
     // test-subset-cmap.c test_subset_DMAP: a cmap and a DMAP that overrides it.

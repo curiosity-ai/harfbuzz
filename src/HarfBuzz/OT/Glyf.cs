@@ -681,7 +681,9 @@ internal static class Glyf
         }
         var ph = pts[^PhantomCount..];
         float result = vertical ? ph[PhantomTop].Y - ph[PhantomBottom].Y : ph[PhantomRight].X - ph[PhantomLeft].X;
-        return (int)Math.Clamp(HbMath.RoundF(result), 0f, uint.MaxValue / 2f);
+        // hb_clamp (roundf (result), 0.f, (float) UINT_MAX / 2) returned as unsigned and read as an hb_position_t:
+        // the upper bound, 2^31, wraps to INT32_MIN.
+        return unchecked((int)(uint)Math.Clamp(HbMath.RoundF(result), 0f, uint.MaxValue / 2f));
     }
 
     public static bool TryGetExtentsWithVariations(Font font, uint glyph, out GlyphExtents extents) =>
@@ -778,7 +780,16 @@ internal static class Gvar
         {
             int v = i < coords.Length ? coords[i] : 0;
             int p = R.I16(peak, i * 2);
-            if (p == 0 || v == p)
+            if (p == 0)
+            {
+                continue;
+            }
+            // A zero coordinate on a peaked axis zeroes the tuple, before the intermediate region is looked at.
+            if (v == 0)
+            {
+                return 0f;
+            }
+            if (v == p)
             {
                 continue;
             }
@@ -805,7 +816,7 @@ internal static class Gvar
                     scalar *= (float)(e - v) / (e - p);
                 }
             }
-            else if (v == 0 || v < Math.Min(0, p) || v > Math.Max(0, p))
+            else if (v < Math.Min(0, p) || v > Math.Max(0, p))
             {
                 return 0f;
             }
@@ -998,9 +1009,12 @@ internal static class Gvar
         sharedIndices.Clear();
         // get_tuple_iterator: the shared point numbers (charged as decoded, even when they fail), then
         // the first tuple header must fit.
-        bool hasTuples = (tupleCount & SharedPointNumbers) == 0 || DecompilePoints(data, ref serialized, sharedIndices);
+        // A null data offset is HarfBuzz's Null object, outside the glyph's bytes: the shared point numbers fail to
+        // decode there (nothing is applied) and every tuple's serialized data is out of range.
+        bool nullData = dataOffset == 0;
+        bool hasTuples = (tupleCount & SharedPointNumbers) == 0 || (!nullData && DecompilePoints(data, ref serialized, sharedIndices));
         int sharedCharge = sharedIndices.Count;
-        if (!hasTuples)
+        if (!hasTuples && !nullData)
         {
             int q = dataOffset;
             sharedCharge = DeclaredPointCount(data, ref q);
@@ -1036,7 +1050,8 @@ internal static class Gvar
             int index = R.U16(data, h + 2);
             int headerLength = 4 + ((index & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((index & IntermediateRegion) != 0 ? axisCount * 4 : 0);
             // A shared tuple index past the shared tuples has a zero scalar.
-            bool sharedPeakMissing = (index & EmbeddedPeakTuple) == 0 && (index & TupleIndexMask) >= sharedTupleCount;
+            // ((index + 1) * coord_count > shared_tuples.length): never with no axes.
+            bool sharedPeakMissing = (index & EmbeddedPeakTuple) == 0 && ((long)(index & TupleIndexMask) + 1) * axisCount > (long)sharedTupleCount * axisCount;
             ReadOnlySpan<byte> peak = (index & EmbeddedPeakTuple) != 0
                 ? data.Slice(h + 4, axisCount * 2)
                 : sharedPeakMissing ? default : R.Slice(sharedTuples, (index & TupleIndexMask) * axisCount * 2, axisCount * 2);
@@ -1082,7 +1097,7 @@ internal static class Gvar
                 }
                 privatePointsChecked = true;
             }
-            if (!R.Has(data, tupleData, size))
+            if (nullData || !R.Has(data, tupleData, size))
             {
                 return false;
             }

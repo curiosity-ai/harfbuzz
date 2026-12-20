@@ -210,7 +210,7 @@ internal static class GvarSubset
         if (coordsCount.Count == 0)
         {
             // No tuple at all: compile_shared_tuples fails, as HarfBuzz's does on an empty map.
-            if (glyphVariations.Exists(v => !v.IsEmpty)) return false;
+            return false;
         }
         shared.Sort(static (a, b) =>
         {

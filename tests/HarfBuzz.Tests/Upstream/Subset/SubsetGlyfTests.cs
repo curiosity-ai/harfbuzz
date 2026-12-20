@@ -442,7 +442,7 @@ public sealed class SubsetGlyfTests
 
     // TODO(grieger): test for long loca generation.
 
-    [Fact(Skip = "needs partial instancing")]
+    [Fact]
         public void test_subset_glyf_zero_contour_instructions(){
       Face face = hb_test_open_font_file ("fonts/empty-hinted.ttf");
       /* No instance, partial instance, full instance, and pinning at default. */
@@ -499,7 +499,7 @@ public sealed class SubsetGlyfTests
       hb_face_destroy (face);
     }
 
-    [Fact(Skip = "needs partial instancing")]
+    [Fact]
         public void test_subset_glyf_recompute_default_instance_bounds(){
       Face source = hb_test_open_font_file ("fonts/glyf-default-instance-bounds.ttf");
       SubsetInput input = hb_subset_input_create_or_fail ();

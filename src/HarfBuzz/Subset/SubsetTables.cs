@@ -84,8 +84,9 @@ internal static class SubsetTables
                 {
                     handled = true;
                     result = Subsetter.Passthrough(plan, tag);
+                    return null;
                 }
-                return null; // TODO(instancer)
+                return Var.MvarSubset.Subset;
             case "cvar":
                 if (plan.UserAxesLocation.Count == 0 || (plan.HasAvar2 && !plan.HasNormalizedCoords))
                 {

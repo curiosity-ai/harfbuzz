@@ -553,8 +553,21 @@ internal static class HvarSubset
 
         if (plan.HasNormalizedCoords)
         {
-            // TODO(instancer): item_variations_t::instantiate.
-            return false;
+            ItemVariations itemVars = new();
+            if (!itemVars.Instantiate(t, varStore, plan, maps[0] != 0, false, innerMaps)) return false;
+            s.Push();
+            if (!itemVars.Serialize(s, plan.AxisTags))
+            {
+                s.PopDiscard();
+                return false;
+            }
+            s.AddLink(outp + 4, 4, s.PopPack());
+            if (maps[0] != 0)
+            {
+                foreach (IndexMapSubsetPlan p in imPlans)
+                    if (!p.RemapAfterInstantiation(plan, itemVars.VaridxMap)) return false;
+            }
+            return SerializeIndexMaps(s, outp, imPlans, vvar);
         }
 
         // TODO(avar2): collect_dead_regions for partial instancing.
@@ -565,7 +578,11 @@ internal static class HvarSubset
             return false;
         }
         s.AddLink(outp + 4, 4, s.PopPack());
+        return SerializeIndexMaps(s, outp, imPlans, vvar);
+    }
 
+    private static bool SerializeIndexMaps(Serializer s, int outp, IndexMapSubsetPlan[] imPlans, bool vvar)
+    {
         for (int i = 0; i < 3; i++)
         {
             if (imPlans[i].IsIdentity) continue;
@@ -585,6 +602,47 @@ internal static class HvarSubset
             return false;
         }
         s.AddLink(ofs, 4, s.PopPack());
+        return true;
+    }
+}
+
+/// <summary><c>MVAR::subset</c> (only reached when instancing).</summary>
+internal static class MvarSubset
+{
+    public static bool Subset(SubsetContext c)
+    {
+        SubsetPlan plan = c.Plan;
+        byte[] t = c.SourceArray;
+        if (t.Length == 0 || !HarfBuzz.OT.Var.Mvar.Sanitize(t)) return false;
+        if (plan.AllAxesPinned) return false;
+        Serializer s = c.Serializer;
+        int outp = s.AllocateSize(12);
+        if (outp < 0) return false;
+        t.AsSpan(0, 6).CopyTo(s.Span(outp, 6));
+        int recSize = R.U16(t, 6), recCount = R.U16(t, 8);
+        s.PutU16(outp + 6, 8);
+        s.PutU16(outp + 8, (uint)recCount);
+
+        ItemVariations itemVars = new();
+        int varStore = R.U16(t, 10);
+        if (!itemVars.Instantiate(t, varStore, plan)) return false;
+        s.Push();
+        if (!itemVars.Serialize(s, plan.AxisTags))
+        {
+            s.PopDiscard();
+            return false;
+        }
+        s.AddLink(outp + 10, 2, s.PopPack());
+
+        for (int i = 0; i < recCount; i++)
+        {
+            int rec = 12 + (i * recSize);
+            int o = s.AllocateSize(8);
+            if (o < 0) return false;
+            t.AsSpan(rec, 4).CopyTo(s.Span(o, 4));
+            uint varIdx = R.U32(t, rec + 4);
+            s.PutU32(o + 4, itemVars.VaridxMap.TryGetValue(varIdx, out uint n) ? n : 0xFFFFFFFF);
+        }
         return true;
     }
 }

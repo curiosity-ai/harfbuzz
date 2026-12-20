@@ -19,6 +19,16 @@ internal static class GdefSubset
 
     public static int MarkGlyphSetsDef(ReadOnlySpan<byte> t) => R.U32(t, 0) >= 0x00010002 ? RootOff16(t, 12) : 0;
 
+    /// <summary><c>remap_varidx_after_instantiation</c>.</summary>
+    internal static void RemapVaridxAfterInstantiation(Dictionary<uint, uint> varidxMap, Dictionary<uint, (uint NewIdx, int Delta)> map)
+    {
+        foreach (uint key in map.Keys.ToArray())
+        {
+            (uint idx, int delta) = map[key];
+            map[key] = (varidxMap.TryGetValue(idx, out uint n) ? n : 0xFFFFFFFF, delta);
+        }
+    }
+
     public static int VarStore(ReadOnlySpan<byte> t) => R.U32(t, 0) >= 0x00010003 ? RootOff32(t, 14) : 0;
 
     /// <summary><c>MarkGlyphSets::collect_used_mark_sets</c>.</summary>
@@ -54,6 +64,21 @@ internal static class GdefSubset
         if (version >= 0x00010003)
         {
             if (plan.AllAxesPinned) s.PutU32(outp + 14, 0);
+            else if (plan.HasNormalizedCoords)
+            {
+                s.PutU32(outp + 14, 0);
+                if (VarStore(t) != 0)
+                {
+                    Var.ItemVariations itemVars = new();
+                    if (!s.CheckSuccess(itemVars.Instantiate(arr, VarStore(t), plan, true, true, plan.GdefVarstoreInnerMaps))) return false;
+                    s.Push();
+                    subsetVarstore = itemVars.Serialize(s, plan.AxisTags);
+                    if (subsetVarstore) s.AddLink(outp + 14, 4, s.PopPack());
+                    else s.PopDiscard();
+                    varstoreIndex = s.LastAddedChildIndex();
+                    RemapVaridxAfterInstantiation(itemVars.VaridxMap, plan.LayoutVariationIdxDeltaMap);
+                }
+            }
             else
             {
                 (subsetVarstore, varstoreIndex) = Var.GdefVarStore.Subset(c, arr, VarStore(t), outp + 14);

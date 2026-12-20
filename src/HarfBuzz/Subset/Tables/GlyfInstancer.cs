@@ -152,7 +152,7 @@ internal sealed class GlyfInstancer
                 foreach (Glyf.Component item in components)
                 {
                     if ((walk.Budget -= 16) < 0) return false;
-                    points.Add(new ContourPoint { X = item.Trans.X, Y = item.Trans.Y });
+                    points.Add(new ContourPoint { X = item.Trans.X, Y = item.Trans.Y, IsEndPoint = true });
                 }
                 break;
         }
@@ -296,7 +296,7 @@ internal sealed class GlyfInstancer
             }
             case GlyfGlyphType.Composite:
                 foreach (Glyf.Component item in Glyf.Components(g, glyph.Extended))
-                    points.Add(new ContourPoint { X = item.Trans.X, Y = item.Trans.Y });
+                    points.Add(new ContourPoint { X = item.Trans.X, Y = item.Trans.Y, IsEndPoint = true });
                 break;
         }
         uint gid = glyph.Gid;

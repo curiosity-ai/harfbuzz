@@ -350,9 +350,9 @@ internal static class Colr
         {
             budget = ref Unsafe.As<TPaint, PaintExtentsContext>(ref funcs).BudgetRemaining;
         }
-        else if (typeof(TPaint) == typeof(HarfBuzz.Gpu.GpuPaint))
+        else if (!typeof(TPaint).IsValueType && funcs is IPaintBudget paintBudget)
         {
-            budget = ref Unsafe.As<TPaint, HarfBuzz.Gpu.GpuPaint>(ref funcs).BudgetRemainingRef;
+            budget = ref paintBudget.PaintBudgetRemaining();
         }
         Span<uint> glyphPath = stackalloc uint[MaxNestingLevel + 2];
         Span<uint> layerPath = stackalloc uint[MaxNestingLevel + 2];

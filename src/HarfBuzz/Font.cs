@@ -1009,7 +1009,20 @@ public sealed partial class Font
     public bool TryGetGlyphContourPoint(uint glyph, uint pointIndex, out int x, out int y)
     {
         x = y = 0;
-        return _funcs is not null && _funcs.GetGlyphContourPoint(this, glyph, pointIndex, out x, out y);
+        if (_funcs is null || !_funcs.GetGlyphContourPoint(this, glyph, pointIndex, out x, out y))
+        {
+            return false;
+        }
+        // Synthetic slant, then synthetic bold unless in place (the sum is clamped, not the shift).
+        if (SlantXY != 0)
+        {
+            x = ClampToInt(x + HbMath.RoundF(y * SlantXY));
+        }
+        if (!EmboldenInPlace)
+        {
+            x = Buffer.SaturateAdd(x, _xScale < 0 ? -XStrength : XStrength);
+        }
+        return true;
     }
 
     internal bool GetGlyphContourPointForOrigin(uint glyph, uint pointIndex, Direction direction, out int x, out int y)

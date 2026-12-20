@@ -275,7 +275,7 @@ public sealed class Face
     }
 
     /// <summary>The tables a face made by <see cref="CreateForTables"/> lists (<c>hb_face_set_get_table_tags_func</c>).</summary>
-    private sealed record TablesFace(Tag[] Tags);
+    private sealed record TablesFace(Tag[] Tags, Func<Tag, ReadOnlyMemory<byte>> Reference);
 
     private TablesFace? _tablesFace;
 
@@ -292,7 +292,8 @@ public sealed class Face
     /// <c>hb_face_create_for_tables</c>: a face whose tables come from <paramref name="referenceTable"/> (empty for a
     /// missing table). The callback is asked, once, for every table HarfBuzz reads and every tag
     /// <paramref name="tableTags"/> lists; those tags are what <see cref="GetTableTags"/> returns
-    /// (<c>hb_face_set_get_table_tags_func</c>; none without it).
+    /// (<c>hb_face_set_get_table_tags_func</c>; none without it). <see cref="ReferenceTable"/> asks the callback
+    /// again for any other tag.
     /// </summary>
     public static Face CreateForTables(Func<Tag, ReadOnlyMemory<byte>> referenceTable, IEnumerable<Tag>? tableTags = null)
     {
@@ -308,7 +309,7 @@ public sealed class Face
         }
         uint[] tags = [.. tables.Keys];
         Array.Sort(tags);
-        var face = new Face(Compile(tags, tables)) { _tablesFace = new TablesFace(listed) };
+        var face = new Face(Compile(tags, tables)) { _tablesFace = new TablesFace(listed, referenceTable) };
         return face;
     }
 
@@ -536,7 +537,9 @@ public sealed class Face
 
     /// <summary>The bytes of table <paramref name="tag"/>, empty when missing or out of range (<c>hb_face_reference_table</c>).</summary>
     public ReadOnlyMemory<byte> ReferenceTable(Tag tag) =>
-        FindTable(tag.Value, out int offset, out int length) ? Data.Slice(offset, length) : ReadOnlyMemory<byte>.Empty;
+        FindTable(tag.Value, out int offset, out int length) ? Data.Slice(offset, length) :
+        // A face for tables asks its callback for any other tag, as hb_face_create_for_tables does.
+        _tablesFace is { } tf ? tf.Reference(tag) : ReadOnlyMemory<byte>.Empty;
 
     internal ReadOnlySpan<byte> Table(uint tag) =>
         FindTable(tag, out int offset, out int length) ? Data.Span.Slice(offset, length) : default;

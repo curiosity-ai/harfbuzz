@@ -620,7 +620,7 @@ public sealed class Font
         }
     }
 
-    internal void GetGlyphOriginForDirection(uint glyph, Direction direction, out int x, out int y)
+    public void GetGlyphOriginForDirection(uint glyph, Direction direction, out int x, out int y)
     {
         if (direction.IsHorizontal())
         {
@@ -632,14 +632,14 @@ public sealed class Font
         }
     }
 
-    internal void AddGlyphOriginForDirection(uint glyph, Direction direction, ref int x, ref int y)
+    public void AddGlyphOriginForDirection(uint glyph, Direction direction, ref int x, ref int y)
     {
         GetGlyphOriginForDirection(glyph, direction, out int ox, out int oy);
         x = Buffer.SaturateAdd(x, ox);
         y = Buffer.SaturateAdd(y, oy);
     }
 
-    internal void SubtractGlyphOriginForDirection(uint glyph, Direction direction, ref int x, ref int y)
+    public void SubtractGlyphOriginForDirection(uint glyph, Direction direction, ref int x, ref int y)
     {
         GetGlyphOriginForDirection(glyph, direction, out int ox, out int oy);
         x = Buffer.SaturateSub(x, ox);

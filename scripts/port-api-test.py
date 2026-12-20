@@ -35,6 +35,9 @@ types = [
     (r"\bhb_buffer_t\s*\*", "Buffer "),
     (r"\bhb_codepoint_t\b", "uint"),
     (r"\bhb_ot_math_kern_entry_t\b", "MathKernEntry"),
+    (r"\bhb_font_extents_t\b", "FontExtents"),
+    (r"\bhb_glyph_extents_t\b", "GlyphExtents"),
+    (r"\bhb_direction_t\b", "Direction"),
     (r"\bhb_ot_math_glyph_variant_t\b", "MathGlyphVariant"),
     (r"\bhb_ot_math_glyph_part_t\b", "MathGlyphPart"),
     (r"\bhb_tag_t\b", "uint"),
@@ -98,24 +101,37 @@ src = re.sub(r"([(,]\s*)&(\w+)", r"\1ref \2", src)
 src = re.sub(r"(g_assert_cmp\w+\s*\([^;]*?),\s*(==|!=|<=|>=|<|>)\s*,", r'\1, "\2",', src)
 
 # Arrays.
+src = re.sub(r"\b(FontExtents|GlyphExtents)\s+(\w+)\s*=\s*\{\s*0?\s*\}\s*;", r"\1 \2 = default;", src)
+src = re.sub(r"\bhb_variation_t\s+(\w+)\s*=\s*\{\s*(.*?)\s*,\s*([^,}]*?)\s*\}\s*;", r"Variation \1 = new(new Tag(\2), \3);", src)
+def sized_array(m):
+    ty, name, size, body = m.group(1), m.group(2), m.group(3), m.group(4)
+    vals = [v.strip() for v in body.split(",") if v.strip()]
+    if size.isdigit() and len(vals) < int(size):
+        vals += ["0"] * (int(size) - len(vals))
+    return f"{ty}[] {name} = [{', '.join(vals)}];"
+src = re.sub(r"\b(uint|int|float|bool)\s+(\w+)\s*\[\s*(\w*)\s*\]\s*=\s*\{([^;]*)\}\s*;", sized_array, src)
 src = re.sub(r"\b(uint|int|float|bool)\s+(\w+)\s*\[\s*\w*\s*\]\s*=\s*\{([^;]*)\}\s*;", r"\1[] \2 = [\3];", src)
-src = re.sub(r"\b(uint|int|float|bool|MathKernEntry|MathGlyphVariant|MathGlyphPart)\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"\1[] \2 = new \1[\3];", src)
+src = re.sub(r"\b(uint|int|float|bool|MathKernEntry|MathGlyphVariant|MathGlyphPart|GlyphExtents)\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"\1[] \2 = new \1[\3];", src)
 src = re.sub(r"\bchar\s+(\w+)\s*\[\s*(\w+)\s*\]\s*;", r"char[] \1 = new char[\2];", src)
 tables = set(re.findall(r"HB_FACE_ADD_TABLE\s*\(\s*\w+\s*,\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)", src))
 def char_array(m):
-    name, body = m.group(1), re.sub(r"/\*.*?\*/", "", m.group(2), flags=re.S)
+    name, size, body = m.group(1), m.group(2), re.sub(r"/\*.*?\*/", "", m.group(3), flags=re.S)
     values = [re.sub(r"^\(char\)\s*", "", v.strip()) for v in body.split(",") if v.strip()]
+    if size.isdigit() and len(values) < int(size):
+        values += ["0"] * (int(size) - len(values))
     if name in tables:
         return f"byte[] {name} = [" + ", ".join(f"(byte){v}" for v in values) + "];"
     return f"char[] {name} = [" + ", ".join(f"(char){v}" for v in values) + "];"
-src = re.sub(r"\bchar\s+(\w+)\s*\[\s*\w*\s*\]\s*=\s*\{([^;]*)\}\s*;", char_array, src)
+src = re.sub(r"\bchar\s+(\w+)\s*\[\s*(\w*)\s*\]\s*=\s*\{([^;]*)\}\s*;", char_array, src)
 src = re.sub(r"sizeof\s*\((\w+)\)", r"(uint)\1.Length", src)
 src = re.sub(r"G_N_ELEMENTS\s*\(\s*(\w+)\s*\)", r"(uint)\1.Length", src)
 
 # Uninitialized locals get their default (C# requires definite assignment).
+src = re.sub(r"^(\s*)(FontExtents|GlyphExtents)\s+(\w+)\s*;", r"\1\2 \3 = default;", src, flags=re.M)
 src = re.sub(r"^(\s*)(uint|int|bool|float|double)\s+(\w+(?:\s*,\s*\w+)*)\s*;", lambda m: m.group(1) + m.group(2) + " " + ", ".join(v.strip() + " = default" for v in m.group(3).split(",")) + ";", src, flags=re.M)
 
 src = re.sub(r"\bconst (\w+)\[\] ", r"\1[] ", src)
+src = re.sub(r"(\d)\.F\b", r"\1f", src)
 
 body = "\n".join("    " + l if l.strip() else "" for l in src.strip().splitlines())
 print(f"""// Port of test/api/{src_path.split('/')[-1]} (first pass by scripts/port-api-test.py).

@@ -134,3 +134,46 @@ internal static partial class HbApi
     public const uint HB_OT_MAX_TAGS_PER_SCRIPT = (uint)OtLayoutInfo.MaxTagsPerScript;
     public const uint HB_OT_MAX_TAGS_PER_LANGUAGE = (uint)OtLayoutInfo.MaxTagsPerLanguage;
 }
+
+internal static partial class HbApi
+{
+    public static bool hb_ot_metrics_get_position(Font font, MetricsTag tag, ref int position)
+    {
+        bool ok = OtMetricsInfo.TryGetPosition(font, tag, out int p);
+        if (ok)
+        {
+            position = p;
+        }
+        return ok;
+    }
+    public static bool hb_ot_metrics_get_position(Font font, MetricsTag tag, object? position) => OtMetricsInfo.TryGetPosition(font, tag, out _);
+    public static void hb_ot_metrics_get_position_with_fallback(Font font, MetricsTag tag, ref int position) => position = OtMetricsInfo.GetPositionWithFallback(font, tag);
+    public static void hb_ot_metrics_get_position_with_fallback(Font font, MetricsTag tag, object? position) => OtMetricsInfo.GetPositionWithFallback(font, tag);
+    public static float hb_ot_metrics_get_variation(Font font, MetricsTag tag) => OtMetricsInfo.GetVariation(font, tag);
+    public static int hb_ot_metrics_get_x_variation(Font font, MetricsTag tag) => OtMetricsInfo.GetXVariation(font, tag);
+    public static int hb_ot_metrics_get_y_variation(Font font, MetricsTag tag) => OtMetricsInfo.GetYVariation(font, tag);
+    public static void hb_font_set_var_coords_design(Font font, float[] coords, uint n) => font.SetVariationCoordsDesign(coords.AsSpan(0, (int)n));
+    public static void hb_font_set_var_coords_normalized(Font font, int[] coords, uint n) => font.SetVariationCoordsNormalized(coords.AsSpan(0, (int)n));
+    public static void hb_font_get_extents_for_direction(Font font, Direction d, ref FontExtents e) => e = font.GetExtentsForDirection(d);
+    public static bool hb_font_get_glyph_extents(Font font, uint glyph, ref GlyphExtents e)
+    {
+        bool ok = font.TryGetGlyphExtents(glyph, out GlyphExtents x);
+        e = x;
+        return ok;
+    }
+    public static int hb_font_get_glyph_h_advance(Font font, uint glyph) => font.GetGlyphHAdvance(glyph);
+    public static int hb_font_get_glyph_v_advance(Font font, uint glyph) => font.GetGlyphVAdvance(glyph);
+    public static void hb_font_get_glyph_advance_for_direction(Font font, uint glyph, Direction d, ref int x, ref int y) => font.GetGlyphAdvanceForDirection(glyph, d, out x, out y);
+    public static bool hb_font_get_glyph_v_origin(Font font, uint glyph, ref int x, ref int y) => font.TryGetGlyphVOrigin(glyph, out x, out y);
+    public static bool hb_font_get_glyph_h_origin(Font font, uint glyph, ref int x, ref int y) => font.TryGetGlyphHOrigin(glyph, out x, out y);
+    public static uint hb_face_get_upem(Face face) => (uint)face.Upem;
+    public static uint hb_face_get_glyph_count(Face face) => (uint)face.GlyphCount;
+    public static Face hb_test_open_font_file_with_index(string path, uint index) => ApiFonts.Face(path, (int)index);
+}
+
+internal static partial class HbApi
+{
+    public static void hb_font_get_glyph_origin_for_direction(Font font, uint glyph, Direction d, ref int x, ref int y) => font.GetGlyphOriginForDirection(glyph, d, out x, out y);
+    public static void hb_font_set_variations(Font font, ref Variation v, uint n) => font.SetVariations(n == 0 ? [] : [v]);
+    public static void hb_font_set_variations(Font font, Variation[] v, uint n) => font.SetVariations(v.AsSpan(0, (int)n));
+}

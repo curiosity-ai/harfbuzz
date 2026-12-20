@@ -870,8 +870,11 @@ internal sealed partial class ApplyContext
 
     // ---- Matching helpers.
 
-    /// <summary><c>match_input</c>. <paramref name="input"/> is the offset of a HBUINT16 array of count-1 values.</summary>
-    public bool MatchInput(int count, int input, MatchKind kind, int matchData, out int endPosition, out uint totalComponentCount, bool wantComponents = false)
+    /// <summary>
+    /// <c>match_input</c>. <paramref name="input"/> is the offset of an array of count-1 values of <paramref name="w"/>
+    /// bytes each (HBUINT16, or HBUINT24 in the beyond-64k formats).
+    /// </summary>
+    public bool MatchInput(int count, int input, int w, MatchKind kind, int matchData, out int endPosition, out uint totalComponentCount, bool wantComponents = false)
     {
         totalComponentCount = 0;
         Buffer buffer = Buffer;
@@ -899,7 +902,7 @@ internal sealed partial class ApplyContext
         int ligbase = 0; // 0 not checked, 1 may not skip, 2 may skip
         for (int i = 1; i < count; i++)
         {
-            if (!skippy.Next(out int unsafeTo, R.U16(t, input + ((i - 1) * 2))))
+            if (!skippy.Next(out int unsafeTo, LT.Value(t, input + ((i - 1) * w), w)))
             {
                 endPosition = unsafeTo;
                 return false;
@@ -1042,7 +1045,7 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary><c>match_backtrack</c>.</summary>
-    public bool MatchBacktrack(int count, int backtrack, MatchKind kind, int matchData, out int matchStart)
+    public bool MatchBacktrack(int count, int backtrack, int w, MatchKind kind, int matchData, out int matchStart)
     {
         if (count == 0)
         {
@@ -1055,7 +1058,7 @@ internal sealed partial class ApplyContext
         skippy.SetMatchFunc(kind, matchData);
         for (int i = 0; i < count; i++)
         {
-            if (!skippy.Prev(out int unsafeFrom, R.U16(t, backtrack + (i * 2))))
+            if (!skippy.Prev(out int unsafeFrom, LT.Value(t, backtrack + (i * w), w)))
             {
                 matchStart = unsafeFrom;
                 return false;
@@ -1066,7 +1069,7 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary><c>match_lookahead</c>.</summary>
-    public bool MatchLookahead(int count, int lookahead, MatchKind kind, int matchData, int startIndex, out int endIndex)
+    public bool MatchLookahead(int count, int lookahead, int w, MatchKind kind, int matchData, int startIndex, out int endIndex)
     {
         if (count == 0)
         {
@@ -1079,7 +1082,7 @@ internal sealed partial class ApplyContext
         skippy.SetMatchFunc(kind, matchData);
         for (int i = 0; i < count; i++)
         {
-            if (!skippy.Next(out int unsafeTo, R.U16(t, lookahead + (i * 2))))
+            if (!skippy.Next(out int unsafeTo, LT.Value(t, lookahead + (i * w), w)))
             {
                 endIndex = unsafeTo;
                 return false;
@@ -1179,13 +1182,13 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary><c>context_apply_lookup</c>.</summary>
-    public bool ContextApplyLookup(int inputCount, int input, int lookupCount, int lookupRecords, MatchKind kind, int matchData)
+    public bool ContextApplyLookup(int inputCount, int input, int w, int lookupCount, int lookupRecords, MatchKind kind, int matchData)
     {
         if (inputCount > MaxContextLength || !Buffer.Successful)
         {
             return false;
         }
-        if (MatchInput(inputCount, input, kind, matchData, out int matchEnd, out _))
+        if (MatchInput(inputCount, input, w, kind, matchData, out int matchEnd, out _))
         {
             Buffer.UnsafeToBreak(Buffer.Idx, matchEnd);
             ApplyLookup(inputCount, lookupCount, lookupRecords, matchEnd);
@@ -1199,7 +1202,7 @@ internal sealed partial class ApplyContext
     public readonly record struct ChainMatch(MatchKind Backtrack, int BacktrackData, MatchKind Input, int InputData, MatchKind Lookahead, int LookaheadData);
 
     /// <summary><c>chain_context_apply_lookup</c>.</summary>
-    public bool ChainContextApplyLookup(int backtrackCount, int backtrack, int inputCount, int input, int lookaheadCount, int lookahead,
+    public bool ChainContextApplyLookup(int backtrackCount, int backtrack, int inputCount, int input, int lookaheadCount, int lookahead, int w,
         int lookupCount, int lookupRecords, in ChainMatch m)
     {
         if (inputCount > MaxContextLength || !Buffer.Successful)
@@ -1209,19 +1212,19 @@ internal sealed partial class ApplyContext
         int startIndex = Buffer.OutLen;
         int endIndex = Buffer.Idx;
         int matchEnd = 0;
-        bool ok = MatchInput(inputCount, input, m.Input, m.InputData, out matchEnd, out _);
+        bool ok = MatchInput(inputCount, input, w, m.Input, m.InputData, out matchEnd, out _);
         if (ok)
         {
             // A failed input match keeps end_index at buffer->idx (unsafe_to_concat of nothing).
             endIndex = matchEnd;
-            ok = MatchLookahead(lookaheadCount, lookahead, m.Lookahead, m.LookaheadData, matchEnd, out endIndex);
+            ok = MatchLookahead(lookaheadCount, lookahead, w, m.Lookahead, m.LookaheadData, matchEnd, out endIndex);
         }
         if (!ok)
         {
             Buffer.UnsafeToConcat(Buffer.Idx, endIndex);
             return false;
         }
-        if (!MatchBacktrack(backtrackCount, backtrack, m.Backtrack, m.BacktrackData, out startIndex))
+        if (!MatchBacktrack(backtrackCount, backtrack, w, m.Backtrack, m.BacktrackData, out startIndex))
         {
             Buffer.UnsafeToConcatFromOutBuffer(startIndex, endIndex);
             return false;
@@ -1233,22 +1236,24 @@ internal sealed partial class ApplyContext
 
     // ---- Context and ChainContext subtables (shared by GSUB 5/6 and GPOS 7/8).
 
-    /// <summary>Rule::apply: rule = inputCount, lookupCount, input[inputCount-1], lookupRecords.</summary>
-    private bool RuleApply(int rule, MatchKind kind, int matchData)
+    /// <summary>Rule::apply: rule = inputCount, lookupCount, input[inputCount-1] (<c>Types::HBUINT</c>), lookupRecords.</summary>
+    private bool RuleApply<TT>(int rule, MatchKind kind, int matchData)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
         int inputCount = R.U16(t, rule);
         int lookupCount = R.U16(t, rule + 2);
         int input = rule + 4;
-        int records = input + (Math.Max(0, inputCount - 1) * 2);
-        return ContextApplyLookup(inputCount, input, lookupCount, records, kind, matchData);
+        int records = input + (Math.Max(0, inputCount - 1) * TT.Size);
+        return ContextApplyLookup(inputCount, input, TT.Size, lookupCount, records, kind, matchData);
     }
 
     /// <summary>
     /// RuleSet::apply with HarfBuzz's fast path over the first two input glyphs. <paramref name="digest"/> holds the
     /// first input classes of the set's rules (all ones when unknown).
     /// </summary>
-    private bool RuleSetApply(int ruleSet, MatchKind kind, int matchData, ulong digest = ulong.MaxValue)
+    private bool RuleSetApply<TT>(int ruleSet, MatchKind kind, int matchData, ulong digest = ulong.MaxValue)
+        where TT : ILayoutTypes
     {
         if (ruleSet == 0)
         {
@@ -1258,7 +1263,7 @@ internal sealed partial class ApplyContext
         int numRules = R.U16(t, ruleSet);
         if (numRules <= 4)
         {
-            return RuleSetApplySlow(ruleSet, numRules, kind, matchData);
+            return RuleSetApplySlow<TT>(ruleSet, numRules, kind, matchData);
         }
         SkippyIter skippy = IterContext;
         skippy.Reset(Buffer.Idx);
@@ -1275,7 +1280,7 @@ internal sealed partial class ApplyContext
         {
             if (skippy.DoMaySkip(Buffer.Info[skippy.Idx]) != SkippyIter.MaySkip.No)
             {
-                return RuleSetApplySlow(ruleSet, numRules, kind, matchData);
+                return RuleSetApplySlow<TT>(ruleSet, numRules, kind, matchData);
             }
             first = ref Buffer.Info[skippy.Idx];
             hasFirst = true;
@@ -1295,11 +1300,10 @@ internal sealed partial class ApplyContext
             bool ret = false;
             for (int i = 0; i < numRules && !ret; i++)
             {
-                int o = R.U16(t, ruleSet + 2 + (i * 2));
-                int r = o == 0 ? 0 : ruleSet + o;
+                int r = LT.Off<TT>(t, ruleSet, 2 + (i * TT.Size));
                 if (R.U16(t, r) <= 1)
                 {
-                    ret = RuleApply(r, kind, matchData);
+                    ret = RuleApply<TT>(r, kind, matchData);
                 }
                 else
                 {
@@ -1317,7 +1321,7 @@ internal sealed partial class ApplyContext
         {
             if (skippy.DoMaySkip(Buffer.Info[skippy.Idx]) != SkippyIter.MaySkip.No)
             {
-                return RuleSetApplySlow(ruleSet, numRules, kind, matchData);
+                return RuleSetApplySlow<TT>(ruleSet, numRules, kind, matchData);
             }
             second = ref Buffer.Info[skippy.Idx];
             hasSecond = true;
@@ -1328,16 +1332,15 @@ internal sealed partial class ApplyContext
         long secondValue = -1;
         for (int i = 0; i < numRules; i++)
         {
-            int o = R.U16(t, ruleSet + 2 + (i * 2));
-            int r = o == 0 ? 0 : ruleSet + o;
+            int r = LT.Off<TT>(t, ruleSet, 2 + (i * TT.Size));
             int inputCount = R.U16(t, r);
             int input = r + 4;
-            if (inputCount <= 1 || (kind == MatchKind.None || (hasFirst && firstValue == R.U16(t, input))))
+            if (inputCount <= 1 || (kind == MatchKind.None || (hasFirst && firstValue == TT.U(t, input))))
             {
                 if (!hasSecond || inputCount <= 2 || kind == MatchKind.None
-                    || (secondValue >= 0 ? secondValue : (secondValue = MatchValue(kind, matchData, ref second))) == R.U16(t, input + 2))
+                    || (secondValue >= 0 ? secondValue : (secondValue = MatchValue(kind, matchData, ref second))) == TT.U(t, input + TT.Size))
                 {
-                    if (RuleApply(r, kind, matchData))
+                    if (RuleApply<TT>(r, kind, matchData))
                     {
                         if (unsafeTo != -1)
                         {
@@ -1359,9 +1362,8 @@ internal sealed partial class ApplyContext
                 }
                 for (; i + 1 < numRules; i++)
                 {
-                    int o2 = R.U16(t, ruleSet + 2 + ((i + 1) * 2));
-                    int r2 = o2 == 0 ? 0 : ruleSet + o2;
-                    if (R.U16(t, r2) <= 1 || R.U16(t, r2 + 4) != R.U16(t, input))
+                    int r2 = LT.Off<TT>(t, ruleSet, 2 + ((i + 1) * TT.Size));
+                    if (R.U16(t, r2) <= 1 || TT.U(t, r2 + 4) != TT.U(t, input))
                     {
                         break;
                     }
@@ -1393,13 +1395,13 @@ internal sealed partial class ApplyContext
     private uint MatchValue(MatchKind kind, int data, ref GlyphInfo info) =>
         kind == MatchKind.Glyph ? info.Codepoint : GetClass(kind, data, ref info);
 
-    private bool RuleSetApplySlow(int ruleSet, int numRules, MatchKind kind, int matchData)
+    private bool RuleSetApplySlow<TT>(int ruleSet, int numRules, MatchKind kind, int matchData)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
         for (int i = 0; i < numRules; i++)
         {
-            int o = R.U16(t, ruleSet + 2 + (i * 2));
-            if (RuleApply(o == 0 ? 0 : ruleSet + o, kind, matchData))
+            if (RuleApply<TT>(LT.Off<TT>(t, ruleSet, 2 + (i * TT.Size)), kind, matchData))
             {
                 return true;
             }
@@ -1408,93 +1410,108 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary>
-    /// Context subtable formats 1–3 (GSUB 5 / GPOS 7). For format 2, <paramref name="cache"/> also holds the rule
-    /// sets' first-class digests and whether the lookup's syllable-byte class cache is this subtable's
-    /// (<see cref="ContextCache"/>; <c>apply_cached</c>).
+    /// Context subtable formats 1–3 and their beyond-64k formats 4–6 (GSUB 5 / GPOS 7). For formats 2/5,
+    /// <paramref name="cache"/> also holds the rule sets' first-class digests and whether the lookup's syllable-byte
+    /// class cache is this subtable's (<see cref="ContextCache"/>; <c>apply_cached</c>).
     /// </summary>
-    public bool ContextApply(int sub, ushort[]? cache)
+    public bool ContextApply(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => ContextFormat1<SmallTypes>(sub, cache),
+        2 => ContextFormat2<SmallTypes>(sub, cache),
+        3 => ContextFormat3<SmallTypes>(sub, cache),
+        4 => ContextFormat1<MediumTypes>(sub, cache),
+        5 => ContextFormat2<MediumTypes>(sub, cache),
+        6 => ContextFormat3<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>ContextFormat1_4</c>: format, coverage, <c>Types::ArrayOf</c> rule set offsets.</summary>
+    private bool ContextFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        uint glyph = Buffer.Cur().Codepoint;
-        switch (R.U16(t, sub))
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
         {
-            case 1:
-            {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
-                if (index == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                int count = R.U16(t, sub + 4);
-                int rs = index < count ? Off16(sub, 6 + (index * 2)) : 0;
-                return RuleSetApply(rs, MatchKind.Glyph, 0);
-            }
-            case 2:
-            {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
-                if (index == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                int classDef = Off16(sub, 4);
-                MatchKind kind;
-                if (_classCacheActive && ContextCache.IsCacheUser(cache, ContextCache.ContextBlocks))
-                {
-                    SetClassCache(cache);
-                    kind = MatchKind.ClassCached;
-                }
-                else if (cache is not null && _classCaches)
-                {
-                    // HarfBuzz looks these classes up uncached; a mapping cache gives the same answers.
-                    SetClassCache(cache);
-                    kind = MatchKind.ClassMappedInput;
-                }
-                else
-                {
-                    kind = MatchKind.Class;
-                }
-                uint klass = GetClass(kind, classDef, ref Buffer.Cur());
-                int count = R.U16(t, sub + 6);
-                int rs = klass < count ? Off16(sub, 8 + ((int)klass * 2)) : 0;
-                ulong digest = ContextCache.RuleSetDigest(cache, ContextCache.ContextBlocks, klass); // part of the output, not only a cache
-                return RuleSetApply(rs, kind, classDef, digest);
-            }
-            case 3:
-            {
-                int glyphCount = R.U16(t, sub + 2);
-                int lookupCount = R.U16(t, sub + 4);
-                int index = Coverage.Get(t, Off16(sub, 6), glyph, cache, 0);
-                if (index == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                int records = sub + 6 + (glyphCount * 2);
-                return ContextApplyLookup(glyphCount, sub + 8, lookupCount, records, MatchKind.Coverage, sub);
-            }
-            default:
-                return false;
+            return false;
         }
+        int array = sub + 2 + TT.LSize;
+        int rs = index < TT.U(t, array) ? LT.Off<TT>(t, sub, 2 + TT.LSize + TT.Size + (index * TT.Size)) : 0;
+        return RuleSetApply<TT>(rs, MatchKind.Glyph, 0);
     }
 
-    /// <summary>ChainRule::apply.</summary>
-    private bool ChainRuleApply(int rule, in ChainMatch m)
+    /// <summary><c>ContextFormat2_5</c>: format, coverage, class definition, <c>Types::ArrayOf</c> rule set offsets.</summary>
+    private bool ContextFormat2<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
+        {
+            return false;
+        }
+        int classDef = LT.LOff<TT>(t, sub, 2 + TT.LSize);
+        MatchKind kind;
+        if (_classCacheActive && ContextCache.IsCacheUser(cache, ContextCache.ContextBlocks))
+        {
+            SetClassCache(cache);
+            kind = MatchKind.ClassCached;
+        }
+        else if (cache is not null && _classCaches)
+        {
+            // HarfBuzz looks these classes up uncached; a mapping cache gives the same answers.
+            SetClassCache(cache);
+            kind = MatchKind.ClassMappedInput;
+        }
+        else
+        {
+            kind = MatchKind.Class;
+        }
+        uint klass = GetClass(kind, classDef, ref Buffer.Cur());
+        int array = sub + 2 + (2 * TT.LSize);
+        int rs = klass < TT.U(t, array) ? LT.Off<TT>(t, sub, 2 + (2 * TT.LSize) + TT.Size + ((int)klass * TT.Size)) : 0;
+        ulong digest = ContextCache.RuleSetDigest(cache, ContextCache.ContextBlocks, klass); // part of the output, not only a cache
+        return RuleSetApply<TT>(rs, kind, classDef, digest);
+    }
+
+    /// <summary><c>ContextFormat3_6</c>: format, glyphCount, lookupCount, <c>Types::OffsetTo</c> coverages, lookup records.</summary>
+    private bool ContextFormat3<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
+        int glyphCount = R.U16(t, sub + 2);
+        int lookupCount = R.U16(t, sub + 4);
+        int index = Coverage.Get(t, LT.Off<TT>(t, sub, 6), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
+        {
+            return false;
+        }
+        int records = sub + 6 + (glyphCount * TT.Size);
+        return ContextApplyLookup(glyphCount, sub + 6 + TT.Size, TT.Size, lookupCount, records, MatchKind.Coverage, sub);
+    }
+
+    /// <summary>ChainRule::apply (values are <c>Types::HBUINT</c>).</summary>
+    private bool ChainRuleApply<TT>(int rule, in ChainMatch m)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
+        int w = TT.Size;
         int backtrackCount = R.U16(t, rule);
         int backtrack = rule + 2;
-        int inputAt = backtrack + (backtrackCount * 2);
+        int inputAt = backtrack + (backtrackCount * w);
         int inputCount = R.U16(t, inputAt);
         int input = inputAt + 2;
-        int lookaheadAt = input + (Math.Max(0, inputCount - 1) * 2);
+        int lookaheadAt = input + (Math.Max(0, inputCount - 1) * w);
         int lookaheadCount = R.U16(t, lookaheadAt);
         int lookahead = lookaheadAt + 2;
-        int lookupAt = lookahead + (lookaheadCount * 2);
+        int lookupAt = lookahead + (lookaheadCount * w);
         int lookupCount = R.U16(t, lookupAt);
-        return ChainContextApplyLookup(backtrackCount, backtrack, inputCount, input, lookaheadCount, lookahead, lookupCount, lookupAt + 2, m);
+        return ChainContextApplyLookup(backtrackCount, backtrack, inputCount, input, lookaheadCount, lookahead, w, lookupCount, lookupAt + 2, m);
     }
 
     /// <summary>ChainRuleSet::apply with HarfBuzz's fast path (<paramref name="digest"/> as for <see cref="RuleSetApply"/>).</summary>
-    private bool ChainRuleSetApply(int ruleSet, in ChainMatch m, ulong digest = ulong.MaxValue)
+    private bool ChainRuleSetApply<TT>(int ruleSet, in ChainMatch m, ulong digest = ulong.MaxValue)
+        where TT : ILayoutTypes
     {
         if (ruleSet == 0)
         {
@@ -1504,7 +1521,7 @@ internal sealed partial class ApplyContext
         int numRules = R.U16(t, ruleSet);
         if (numRules <= 4)
         {
-            return ChainRuleSetApplySlow(ruleSet, numRules, m);
+            return ChainRuleSetApplySlow<TT>(ruleSet, numRules, m);
         }
         SkippyIter skippy = IterContext;
         skippy.Reset(Buffer.Idx);
@@ -1519,7 +1536,7 @@ internal sealed partial class ApplyContext
         {
             if (skippy.DoMaySkip(Buffer.Info[skippy.Idx]) != SkippyIter.MaySkip.No)
             {
-                return ChainRuleSetApplySlow(ruleSet, numRules, m);
+                return ChainRuleSetApplySlow<TT>(ruleSet, numRules, m);
             }
             first = ref Buffer.Info[skippy.Idx];
             unsafeTo1 = skippy.Idx + 1;
@@ -1537,11 +1554,11 @@ internal sealed partial class ApplyContext
             bool ret = false;
             for (int i = 0; i < numRules && !ret; i++)
             {
-                int r = Off16(ruleSet, 2 + (i * 2));
-                ChainRuleLayout(t, r, out _, out int inputCount, out _, out int lookaheadCount, out _);
+                int r = LT.Off<TT>(t, ruleSet, 2 + (i * TT.Size));
+                ChainRuleLayout(t, r, TT.Size, out _, out int inputCount, out _, out int lookaheadCount, out _);
                 if (inputCount <= 1 && lookaheadCount == 0)
                 {
-                    ret = ChainRuleApply(r, m);
+                    ret = ChainRuleApply<TT>(r, m);
                 }
                 else
                 {
@@ -1559,7 +1576,7 @@ internal sealed partial class ApplyContext
         {
             if (skippy.DoMaySkip(Buffer.Info[skippy.Idx]) != SkippyIter.MaySkip.No)
             {
-                return ChainRuleSetApplySlow(ruleSet, numRules, m);
+                return ChainRuleSetApplySlow<TT>(ruleSet, numRules, m);
             }
             second = ref Buffer.Info[skippy.Idx];
             hasSecond = true;
@@ -1569,23 +1586,23 @@ internal sealed partial class ApplyContext
         long firstLookahead = -1, secondInput = -1, secondLookahead = -1;
         for (int i = 0; i < numRules; i++)
         {
-            int r = Off16(ruleSet, 2 + (i * 2));
-            ChainRuleLayout(t, r, out _, out int lenP1, out int input, out int lookaheadLen, out int lookahead);
+            int r = LT.Off<TT>(t, ruleSet, 2 + (i * TT.Size));
+            ChainRuleLayout(t, r, TT.Size, out _, out int lenP1, out int input, out int lookaheadLen, out int lookahead);
             bool firstOk = lenP1 > 1
-                ? (m.Input == MatchKind.None || firstInput == R.U16(t, input))
+                ? (m.Input == MatchKind.None || firstInput == TT.U(t, input))
                 : (lookaheadLen == 0 || m.Lookahead == MatchKind.None
-                    || (firstLookahead >= 0 ? firstLookahead : (firstLookahead = MatchValue(m.Lookahead, m.LookaheadData, ref first))) == R.U16(t, lookahead));
+                    || (firstLookahead >= 0 ? firstLookahead : (firstLookahead = MatchValue(m.Lookahead, m.LookaheadData, ref first))) == TT.U(t, lookahead));
             if (firstOk)
             {
                 lenP1 = Math.Max(lenP1, 1);
                 bool secondOk = !hasSecond || (lenP1 > 2
                     ? (m.Input == MatchKind.None
-                        || (secondInput >= 0 ? secondInput : (secondInput = MatchValue(m.Input, m.InputData, ref second))) == R.U16(t, input + 2))
+                        || (secondInput >= 0 ? secondInput : (secondInput = MatchValue(m.Input, m.InputData, ref second))) == TT.U(t, input + TT.Size))
                     : (lookaheadLen <= 2 - lenP1 || m.Lookahead == MatchKind.None
-                        || (secondLookahead >= 0 ? secondLookahead : (secondLookahead = MatchValue(m.Lookahead, m.LookaheadData, ref second))) == R.U16(t, lookahead + ((2 - lenP1) * 2))));
+                        || (secondLookahead >= 0 ? secondLookahead : (secondLookahead = MatchValue(m.Lookahead, m.LookaheadData, ref second))) == TT.U(t, lookahead + ((2 - lenP1) * TT.Size))));
                 if (secondOk)
                 {
-                    if (ChainRuleApply(r, m))
+                    if (ChainRuleApply<TT>(r, m))
                     {
                         if (unsafeTo != -1)
                         {
@@ -1609,9 +1626,9 @@ internal sealed partial class ApplyContext
                 {
                     for (; i + 1 < numRules; i++)
                     {
-                        int r2 = Off16(ruleSet, 2 + ((i + 1) * 2));
-                        ChainRuleLayout(t, r2, out _, out int lenP1b, out int input2, out _, out _);
-                        if (lenP1b <= 1 || R.U16(t, input2) != R.U16(t, input))
+                        int r2 = LT.Off<TT>(t, ruleSet, 2 + ((i + 1) * TT.Size));
+                        ChainRuleLayout(t, r2, TT.Size, out _, out int lenP1b, out int input2, out _, out _);
+                        if (lenP1b <= 1 || TT.U(t, input2) != TT.U(t, input))
                         {
                             break;
                         }
@@ -1626,22 +1643,23 @@ internal sealed partial class ApplyContext
         return false;
     }
 
-    private static void ChainRuleLayout(ReadOnlySpan<byte> t, int rule, out int backtrackCount, out int inputCount, out int input, out int lookaheadCount, out int lookahead)
+    private static void ChainRuleLayout(ReadOnlySpan<byte> t, int rule, int w, out int backtrackCount, out int inputCount, out int input, out int lookaheadCount, out int lookahead)
     {
         backtrackCount = R.U16(t, rule);
-        int inputAt = rule + 2 + (backtrackCount * 2);
+        int inputAt = rule + 2 + (backtrackCount * w);
         inputCount = R.U16(t, inputAt);
         input = inputAt + 2;
-        int lookaheadAt = input + (Math.Max(0, inputCount - 1) * 2);
+        int lookaheadAt = input + (Math.Max(0, inputCount - 1) * w);
         lookaheadCount = R.U16(t, lookaheadAt);
         lookahead = lookaheadAt + 2;
     }
 
-    private bool ChainRuleSetApplySlow(int ruleSet, int numRules, in ChainMatch m)
+    private bool ChainRuleSetApplySlow<TT>(int ruleSet, int numRules, in ChainMatch m)
+        where TT : ILayoutTypes
     {
         for (int i = 0; i < numRules; i++)
         {
-            if (ChainRuleApply(Off16(ruleSet, 2 + (i * 2)), m))
+            if (ChainRuleApply<TT>(LT.Off<TT>(T, ruleSet, 2 + (i * TT.Size)), m))
             {
                 return true;
             }
@@ -1649,84 +1667,101 @@ internal sealed partial class ApplyContext
         return false;
     }
 
-    /// <summary>ChainContext subtable formats 1–3 (GSUB 6 / GPOS 8); the format 2 caches as for <see cref="ContextApply"/>.</summary>
-    public bool ChainContextApply(int sub, ushort[]? cache)
+    /// <summary>
+    /// ChainContext subtable formats 1–3 and the beyond-64k formats 4–5 (GSUB 6 / GPOS 8; there is no beyond-64k
+    /// coverage-based format); the formats 2/5 caches as for <see cref="ContextApply"/>.
+    /// </summary>
+    public bool ChainContextApply(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => ChainContextFormat1<SmallTypes>(sub, cache),
+        2 => ChainContextFormat2<SmallTypes>(sub, cache),
+        3 => ChainContextFormat3(sub, cache),
+        4 => ChainContextFormat1<MediumTypes>(sub, cache),
+        5 => ChainContextFormat2<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>ChainContextFormat1_4</c>: format, coverage, <c>Types::ArrayOf</c> chain rule set offsets.</summary>
+    private bool ChainContextFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        uint glyph = Buffer.Cur().Codepoint;
-        switch (R.U16(t, sub))
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
         {
-            case 1:
-            {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
-                if (index == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                int count = R.U16(t, sub + 4);
-                int rs = index < count ? Off16(sub, 6 + (index * 2)) : 0;
-                return ChainRuleSetApply(rs, new ChainMatch(MatchKind.Glyph, 0, MatchKind.Glyph, 0, MatchKind.Glyph, 0));
-            }
-            case 2:
-            {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
-                if (index == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                int backtrackClassDef = Off16(sub, 4);
-                int inputClassDef = Off16(sub, 6);
-                int lookaheadClassDef = Off16(sub, 8);
-                MatchKind backtrackKind, inputKind, lookaheadKind;
-                if (_classCacheActive && ContextCache.IsCacheUser(cache, ContextCache.ChainBlocks))
-                {
-                    // The hot subtable: input classes in the syllable byte's high nibble, lookahead (and backtrack,
-                    // when it uses the same class definition) in the low nibble, misses through the mapping caches.
-                    SetClassCache(cache);
-                    inputKind = MatchKind.ClassCachedHigh;
-                    lookaheadKind = MatchKind.ClassCachedLow;
-                    backtrackKind = backtrackClassDef == lookaheadClassDef ? MatchKind.ClassCachedLow : MatchKind.ClassMappedBacktrack;
-                }
-                else if (cache is not null && _classCaches)
-                {
-                    SetClassCache(cache);
-                    inputKind = MatchKind.ClassMappedInput;
-                    lookaheadKind = MatchKind.ClassMappedLookahead;
-                    backtrackKind = backtrackClassDef == lookaheadClassDef ? MatchKind.ClassMappedLookahead : MatchKind.ClassMappedBacktrack;
-                }
-                else
-                {
-                    inputKind = lookaheadKind = backtrackKind = MatchKind.Class;
-                }
-                uint klass = GetClass(inputKind, inputClassDef, ref Buffer.Cur());
-                int count = R.U16(t, sub + 10);
-                int rs = klass < count ? Off16(sub, 12 + ((int)klass * 2)) : 0;
-                ulong digest = ContextCache.RuleSetDigest(cache, ContextCache.ChainBlocks, klass); // part of the output, not only a cache
-                return ChainRuleSetApply(rs, new ChainMatch(backtrackKind, backtrackClassDef, inputKind, inputClassDef, lookaheadKind, lookaheadClassDef), digest);
-            }
-            case 3:
-            {
-                int backtrackCount = R.U16(t, sub + 2);
-                int backtrack = sub + 4;
-                int inputAt = backtrack + (backtrackCount * 2);
-                int inputCount = R.U16(t, inputAt);
-                int input = inputAt + 2;
-                int index = Coverage.Get(t, Off16(sub, inputAt - sub + 2), glyph, cache, 0);
-                if (index == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                int lookaheadAt = input + (inputCount * 2);
-                int lookaheadCount = R.U16(t, lookaheadAt);
-                int lookahead = lookaheadAt + 2;
-                int lookupAt = lookahead + (lookaheadCount * 2);
-                int lookupCount = R.U16(t, lookupAt);
-                return ChainContextApplyLookup(backtrackCount, backtrack, inputCount, input + 2, lookaheadCount, lookahead, lookupCount, lookupAt + 2,
-                    new ChainMatch(MatchKind.Coverage, sub, MatchKind.Coverage, sub, MatchKind.Coverage, sub));
-            }
-            default:
-                return false;
+            return false;
         }
+        int array = sub + 2 + TT.LSize;
+        int rs = index < TT.U(t, array) ? LT.Off<TT>(t, sub, 2 + TT.LSize + TT.Size + (index * TT.Size)) : 0;
+        return ChainRuleSetApply<TT>(rs, new ChainMatch(MatchKind.Glyph, 0, MatchKind.Glyph, 0, MatchKind.Glyph, 0));
+    }
+
+    /// <summary>
+    /// <c>ChainContextFormat2_5</c>: format, coverage, backtrack/input/lookahead class definitions, then an
+    /// <c>Array16Of</c> of <c>Types::OffsetTo</c> chain rule sets.
+    /// </summary>
+    private bool ChainContextFormat2<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
+        {
+            return false;
+        }
+        int backtrackClassDef = LT.LOff<TT>(t, sub, 2 + TT.LSize);
+        int inputClassDef = LT.LOff<TT>(t, sub, 2 + (2 * TT.LSize));
+        int lookaheadClassDef = LT.LOff<TT>(t, sub, 2 + (3 * TT.LSize));
+        MatchKind backtrackKind, inputKind, lookaheadKind;
+        if (_classCacheActive && ContextCache.IsCacheUser(cache, ContextCache.ChainBlocks))
+        {
+            // The hot subtable: input classes in the syllable byte's high nibble, lookahead (and backtrack,
+            // when it uses the same class definition) in the low nibble, misses through the mapping caches.
+            SetClassCache(cache);
+            inputKind = MatchKind.ClassCachedHigh;
+            lookaheadKind = MatchKind.ClassCachedLow;
+            backtrackKind = backtrackClassDef == lookaheadClassDef ? MatchKind.ClassCachedLow : MatchKind.ClassMappedBacktrack;
+        }
+        else if (cache is not null && _classCaches)
+        {
+            SetClassCache(cache);
+            inputKind = MatchKind.ClassMappedInput;
+            lookaheadKind = MatchKind.ClassMappedLookahead;
+            backtrackKind = backtrackClassDef == lookaheadClassDef ? MatchKind.ClassMappedLookahead : MatchKind.ClassMappedBacktrack;
+        }
+        else
+        {
+            inputKind = lookaheadKind = backtrackKind = MatchKind.Class;
+        }
+        uint klass = GetClass(inputKind, inputClassDef, ref Buffer.Cur());
+        int countAt = 2 + (4 * TT.LSize);
+        int count = R.U16(t, sub + countAt);
+        int rs = klass < count ? LT.Off<TT>(t, sub, countAt + 2 + ((int)klass * TT.Size)) : 0;
+        ulong digest = ContextCache.RuleSetDigest(cache, ContextCache.ChainBlocks, klass); // part of the output, not only a cache
+        return ChainRuleSetApply<TT>(rs, new ChainMatch(backtrackKind, backtrackClassDef, inputKind, inputClassDef, lookaheadKind, lookaheadClassDef), digest);
+    }
+
+    /// <summary><c>ChainContextFormat3</c>: format, backtrack, input and lookahead coverage arrays, lookup records.</summary>
+    private bool ChainContextFormat3(int sub, ushort[]? cache)
+    {
+        ReadOnlySpan<byte> t = T;
+        int backtrackCount = R.U16(t, sub + 2);
+        int backtrack = sub + 4;
+        int inputAt = backtrack + (backtrackCount * 2);
+        int inputCount = R.U16(t, inputAt);
+        int input = inputAt + 2;
+        int index = Coverage.Get(t, Off16(sub, inputAt - sub + 2), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
+        {
+            return false;
+        }
+        int lookaheadAt = input + (inputCount * 2);
+        int lookaheadCount = R.U16(t, lookaheadAt);
+        int lookahead = lookaheadAt + 2;
+        int lookupAt = lookahead + (lookaheadCount * 2);
+        int lookupCount = R.U16(t, lookupAt);
+        return ChainContextApplyLookup(backtrackCount, backtrack, inputCount, input + 2, lookaheadCount, lookahead, 2, lookupCount, lookupAt + 2,
+            new ChainMatch(MatchKind.Coverage, sub, MatchKind.Coverage, sub, MatchKind.Coverage, sub));
     }
 
     /// <summary>Resolves a 16-bit offset at <paramref name="baseOffset"/> + <paramref name="at"/>; 0 when null.</summary>

@@ -2,8 +2,8 @@
 // OT/Layout/{Common,GSUB,GPOS,GDEF}/*.hh: GSUB, GPOS and GDEF are sanitized when the face loads
 // them (GSUBGPOS::accelerator_t with lazy_some_gpos, GDEF::accelerator_t); a table that fails reads
 // as empty. HarfBuzz 15.2 sanitizes without edits, so one bad offset rejects the whole table.
-// The beyond-64k (MediumTypes) subtable formats and the version 1.2 / GDEF 1.4 lists are accepted
-// without checks: the port does not apply them.
+// The beyond-64k (MediumTypes) subtable formats and the version 1.2 / GDEF 1.4 lists are sanitized as the
+// same templates with their field sizes.
 namespace HarfBuzz.OT.Layout;
 
 internal static partial class LayoutSanitize
@@ -37,12 +37,25 @@ internal static partial class LayoutSanitize
         bool featureListOk = Offset16(ref c, 6, 0, static (ref Sanitizer c, long p) => FeatureList(ref c, p));
         bool lookupListOk = Offset16(ref c, 8, 0, gsub ? static (ref Sanitizer c, long p) => LookupList(ref c, p, true)
             : static (ref Sanitizer c, long p) => LookupList(ref c, p, false));
+        long featureList = c.U16(6);
         if (version >= 0x00010002)
         {
-            // scriptList2/featureList2/lookupList2 (beyond 64k): replace the 16-bit lists when set.
-            if (c.U32(14) != 0) scriptListOk = true;
-            if (c.U32(18) != 0) featureListOk = true;
-            if (c.U32(22) != 0) lookupListOk = true;
+            // scriptList2/featureList2/lookupList2 (beyond 64k): 32-bit offsets that replace the 16-bit lists when set;
+            // LookupList2's lookup offsets are 32-bit.
+            if (c.U32(14) != 0)
+            {
+                scriptListOk = Offset32(ref c, 14, 0, static (ref Sanitizer c, long p) => ScriptList(ref c, p));
+            }
+            if (c.U32(18) != 0)
+            {
+                featureListOk = Offset32(ref c, 18, 0, static (ref Sanitizer c, long p) => FeatureList(ref c, p));
+                featureList = c.U32(18);
+            }
+            if (c.U32(22) != 0)
+            {
+                lookupListOk = Offset32(ref c, 22, 0, gsub ? static (ref Sanitizer c, long p) => LookupList(ref c, p, true, 4)
+                    : static (ref Sanitizer c, long p) => LookupList(ref c, p, false, 4));
+            }
         }
         if (!(scriptListOk && featureListOk && lookupListOk))
         {
@@ -50,7 +63,6 @@ internal static partial class LayoutSanitize
         }
         if (version >= 0x00010001)
         {
-            long featureList = c.U16(6);
             long fv = c.U32(10);
             if (fv != 0 && !FeatureVariations(ref c, fv, featureList))
             {
@@ -80,9 +92,33 @@ internal static partial class LayoutSanitize
         }
         bool glyphClassDefOk = Offset16(ref c, 4, 0, static (ref Sanitizer c, long p) => ClassDef(ref c, p));
         bool attachListOk = Offset16(ref c, 6, 0, static (ref Sanitizer c, long p) => AttachList(ref c, p));
-        bool ligCaretListOk = Offset16(ref c, 8, 0, static (ref Sanitizer c, long p) => LigCaretList(ref c, p));
+        bool ligCaretListOk = Offset16(ref c, 8, 0, static (ref Sanitizer c, long p) => LigCaretList(ref c, p, 2));
         bool markAttachClassDefOk = Offset16(ref c, 10, 0, static (ref Sanitizer c, long p) => ClassDef(ref c, p));
         bool markGlyphSetsOk = version < 0x00010002 || Offset16(ref c, 12, 0, static (ref Sanitizer c, long p) => MarkGlyphSets(ref c, p));
+        if (version >= 0x00010004)
+        {
+            // Beyond 64k: 32-bit offsets that replace the 16-bit ones when set (LigCaretList2 is LigCaretList<MediumTypes>).
+            if (c.U32(18) != 0)
+            {
+                glyphClassDefOk = Offset32(ref c, 18, 0, static (ref Sanitizer c, long p) => ClassDef(ref c, p));
+            }
+            if (c.U32(22) != 0)
+            {
+                attachListOk = Offset32(ref c, 22, 0, static (ref Sanitizer c, long p) => AttachList(ref c, p));
+            }
+            if (c.U32(26) != 0)
+            {
+                ligCaretListOk = Offset32(ref c, 26, 0, static (ref Sanitizer c, long p) => LigCaretList(ref c, p, 3));
+            }
+            if (c.U32(30) != 0)
+            {
+                markAttachClassDefOk = Offset32(ref c, 30, 0, static (ref Sanitizer c, long p) => ClassDef(ref c, p));
+            }
+            if (c.U32(34) != 0)
+            {
+                markGlyphSetsOk = Offset32(ref c, 34, 0, static (ref Sanitizer c, long p) => MarkGlyphSets(ref c, p));
+            }
+        }
         return glyphClassDefOk && attachListOk && ligCaretListOk && markAttachClassDefOk && markGlyphSetsOk
             && (version < 0x00010003 || Offset32(ref c, 14, 0, static (ref Sanitizer c, long p) => ItemVariationStore(ref c, p)));
     }
@@ -196,7 +232,7 @@ internal static partial class LayoutSanitize
         {
             1 => c.CheckStruct(p, 6) && Array16(ref c, p + 4, 2),
             2 => Array16(ref c, p + 2, 6),
-            3 => c.CheckStruct(p, 8) && Array24(ref c, p + 5, 2),
+            3 => c.CheckStruct(p, 8) && Array24(ref c, p + 5, 3),
             4 => Array24(ref c, p + 2, 8),
             _ => true,
         };
@@ -320,21 +356,22 @@ internal static partial class LayoutSanitize
         return true;
     }
 
-    private static bool LookupList(ref Sanitizer c, long p, bool gsub)
+    /// <summary><c>List16OfOffsetTo&lt;Lookup, HBUINT16/HBUINT32&gt;</c>: <paramref name="offSize"/>-byte lookup offsets.</summary>
+    private static bool LookupList(ref Sanitizer c, long p, bool gsub, int offSize = 2)
     {
-        if (!Array16(ref c, p, 2))
+        if (!Array16(ref c, p, offSize))
         {
             return false;
         }
         int count = c.U16(p);
         for (int i = 0; i < count; i++)
         {
-            long field = p + 2 + (i * 2L);
-            if (!c.CheckStruct(field, 2))
+            long field = p + 2 + (i * (long)offSize);
+            if (!c.CheckStruct(field, offSize))
             {
                 return false;
             }
-            uint o = c.U16(field);
+            uint o = offSize == 2 ? c.U16(field) : c.U32(field);
             if (o != 0 && !Lookup(ref c, p + o, gsub))
             {
                 return false;
@@ -400,96 +437,155 @@ internal static partial class LayoutSanitize
     }
 
     // ---- Subtables ----
+    // The beyond-64k (MediumTypes) formats are the same templates as the 16-bit ones with other field sizes:
+    // w is Types::size (glyph ids, Types::HBUINT, Types::Offset: 2 or 3), l is Types::LOffset's (2 or 4).
+
+    /// <summary>An offset of <paramref name="size"/> bytes (2, 3 or 4) at <paramref name="field"/>; null is fine.</summary>
+    private static bool OffsetN(ref Sanitizer c, long field, long @base, int size, Check check) => size switch
+    {
+        2 => Offset16(ref c, field, @base, check),
+        3 => Offset24(ref c, field, @base, check),
+        _ => Offset32(ref c, field, @base, check),
+    };
+
+    /// <summary><c>ArrayOf&lt;T, LenType&gt;::sanitize_shallow</c> with a <paramref name="countSize"/>-byte count (2 or 3).</summary>
+    private static bool ArrayN(ref Sanitizer c, long p, int countSize, int itemSize) =>
+        countSize == 2 ? Array16(ref c, p, itemSize) : Array24(ref c, p, itemSize);
+
+    private static uint CountN(ref Sanitizer c, long p, int countSize) => countSize == 2 ? c.U16(p) : c.U24(p);
+
+    /// <summary><c>ArrayOf&lt;OffsetTo&lt;T&gt;&gt;::sanitize (c, base)</c>: a <paramref name="countSize"/>-byte count of <paramref name="offSize"/>-byte offsets.</summary>
+    private static bool OffsetArrayN(ref Sanitizer c, long p, int countSize, int offSize, long @base, Check check)
+    {
+        if (!ArrayN(ref c, p, countSize, offSize))
+        {
+            return false;
+        }
+        uint count = CountN(ref c, p, countSize);
+        for (uint i = 0; i < count; i++)
+        {
+            if (!OffsetN(ref c, p + countSize + (i * (long)offSize), @base, offSize, check))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool Cov(ref Sanitizer c, long field, long @base, int size = 2) =>
+        OffsetN(ref c, field, @base, size, static (ref Sanitizer c, long p) => Coverage(ref c, p));
+
+    private static bool Cd(ref Sanitizer c, long field, long @base, int size = 2) =>
+        OffsetN(ref c, field, @base, size, static (ref Sanitizer c, long p) => ClassDef(ref c, p));
+
+    /// <summary>
+    /// A subtable's format as its 16-bit counterpart and its field sizes; 0 for formats without a sanitizer of their
+    /// own (they pass). See <see cref="GsubGpos.SubtableFormat(bool, ReadOnlySpan{byte}, int, int, out bool)"/>.
+    /// </summary>
+    private static int Format(ref Sanitizer c, long p, bool gsub, int type, out int w, out int l)
+    {
+        int format = GsubGpos.SubtableFormat(gsub, c.Data, p is > 0 and <= int.MaxValue ? (int)p : 0, type, out bool medium);
+        w = medium ? 3 : 2;
+        l = medium ? 4 : 2;
+        return format;
+    }
 
     private static bool SubstSubtable(ref Sanitizer c, long p, int type)
     {
+        if (type is >= 1 and <= 8 && type != GsubExtension && !c.CheckStruct(p, 2))
+        {
+            return false;
+        }
         switch (type)
         {
             case 1: // SingleSubst
-                if (!c.CheckStruct(p, 2))
+                return Format(ref c, p, true, 1, out int w, out int l) switch
                 {
-                    return false;
-                }
-                return c.U16(p) switch
-                {
-                    1 => c.CheckStruct(p, 6) && Cov(ref c, p + 2, p),
-                    2 => Cov(ref c, p + 2, p) && Array16(ref c, p + 4, 2),
+                    1 => c.CheckStruct(p, 2 + l + w) && Cov(ref c, p + 2, p, l),
+                    2 => Cov(ref c, p + 2, p, l) && ArrayN(ref c, p + 2 + l, w, w),
                     _ => true,
                 };
-            case 2 or 3: // MultipleSubst (Sequence), AlternateSubst (AlternateSet)
-                if (!c.CheckStruct(p, 2))
-                {
-                    return false;
-                }
-                return c.U16(p) != 1 || (Cov(ref c, p + 2, p) && OffsetArray16(ref c, p + 4, p, static (ref Sanitizer c, long s) => Array16(ref c, s, 2)));
-            case 4: // LigatureSubst
-                if (!c.CheckStruct(p, 2))
-                {
-                    return false;
-                }
-                return c.U16(p) != 1 || (Cov(ref c, p + 2, p) && OffsetArray16(ref c, p + 4, p, static (ref Sanitizer c, long s) => LigatureSet(ref c, s)));
-            case 5:
-                return Context(ref c, p);
-            case 6:
-                return ChainContext(ref c, p);
-            case GsubExtension:
-                return Extension(ref c, p, gsub: true);
-            case 8: // ReverseChainSingleSubst
-                if (!c.CheckStruct(p, 2))
-                {
-                    return false;
-                }
-                if (c.U16(p) != 1)
+            case 2 or 3: // MultipleSubst (Sequence), AlternateSubst (AlternateSet): Array16Of<Types::HBGlyphID>
+                if (Format(ref c, p, true, type, out w, out l) != 1)
                 {
                     return true;
                 }
-                if (!(Cov(ref c, p + 2, p) && CoverageArray(ref c, p + 4, p)))
+                return Cov(ref c, p + 2, p, l) && OffsetArrayN(ref c, p + 2 + l, w, w, p, w == 2
+                    ? static (ref Sanitizer c, long s) => Array16(ref c, s, 2)
+                    : static (ref Sanitizer c, long s) => Array16(ref c, s, 3));
+            case 4: // LigatureSubst
+                if (Format(ref c, p, true, 4, out w, out l) != 1)
+                {
+                    return true;
+                }
+                return Cov(ref c, p + 2, p, l) && OffsetArrayN(ref c, p + 2 + l, w, w, p, w == 2
+                    ? static (ref Sanitizer c, long s) => LigatureSet(ref c, s, 2)
+                    : static (ref Sanitizer c, long s) => LigatureSet(ref c, s, 3));
+            case 5:
+                return Context(ref c, p, gsub: true);
+            case 6:
+                return ChainContext(ref c, p, gsub: true);
+            case GsubExtension:
+                return Extension(ref c, p, gsub: true);
+            case 8: // ReverseChainSingleSubst
+            {
+                if (Format(ref c, p, true, 8, out w, out l) != 1)
+                {
+                    return true;
+                }
+                // coverage, backtrack, lookahead, then the substitutes.
+                if (!(Cov(ref c, p + 2, p, l) && CoverageArray(ref c, p + 2 + l, p, w)))
                 {
                     return false;
                 }
-                long lookahead = p + 6 + (c.U16(p + 4) * 2L);
-                if (!CoverageArray(ref c, lookahead, p))
+                long lookahead = p + 2 + l + 2 + (c.U16(p + 2 + l) * (long)w);
+                if (!CoverageArray(ref c, lookahead, p, w))
                 {
                     return false;
                 }
-                return Array16(ref c, lookahead + 2 + (c.U16(lookahead) * 2L), 2);
+                return ArrayN(ref c, lookahead + 2 + (c.U16(lookahead) * (long)w), w, w);
+            }
             default:
                 return true;
         }
     }
 
-    private static bool LigatureSet(ref Sanitizer c, long p) =>
-        OffsetArray16(ref c, p, p, static (ref Sanitizer c, long l) =>
-            // Ligature: ligGlyph, HeadlessArrayOf<HBGlyphID16> component
-            c.CheckStruct(l, 2) && c.CheckStruct(l + 2, 2) && (c.U16(l + 2) == 0 || c.CheckRange(l + 4, (c.U16(l + 2) - 1) * 2L)));
+    /// <summary><c>LigatureSet&lt;Types&gt;</c>: Array16Of offsets to Ligatures (ligGlyph, HeadlessArray16Of&lt;Types::HBGlyphID&gt;).</summary>
+    private static bool LigatureSet(ref Sanitizer c, long p, int w) =>
+        OffsetArrayN(ref c, p, 2, w, p, w == 2
+            ? static (ref Sanitizer c, long l) => Ligature(ref c, l, 2)
+            : static (ref Sanitizer c, long l) => Ligature(ref c, l, 3));
 
-    private static bool Cov(ref Sanitizer c, long field, long @base) =>
-        Offset16(ref c, field, @base, static (ref Sanitizer c, long p) => Coverage(ref c, p));
+    private static bool Ligature(ref Sanitizer c, long l, int w) =>
+        c.CheckStruct(l, w) && c.CheckStruct(l + w, 2) && (c.U16(l + w) == 0 || c.CheckRange(l + w + 2, (c.U16(l + w) - 1) * (long)w));
 
-    private static bool Cd(ref Sanitizer c, long field, long @base) =>
-        Offset16(ref c, field, @base, static (ref Sanitizer c, long p) => ClassDef(ref c, p));
-
-    /// <summary><c>Array16Of&lt;Offset16To&lt;Coverage&gt;&gt;::sanitize (c, base)</c>.</summary>
-    private static bool CoverageArray(ref Sanitizer c, long p, long @base) =>
-        OffsetArray16(ref c, p, @base, static (ref Sanitizer c, long q) => Coverage(ref c, q));
+    /// <summary><c>Array16Of&lt;Types::OffsetTo&lt;Coverage&gt;&gt;::sanitize (c, base)</c>.</summary>
+    private static bool CoverageArray(ref Sanitizer c, long p, long @base, int w = 2) =>
+        OffsetArrayN(ref c, p, 2, w, @base, static (ref Sanitizer c, long q) => Coverage(ref c, q));
 
     private static bool CheckLookupCacheSize(ref Sanitizer c, uint count, int digestSize) =>
         count <= uint.MaxValue / (uint)digestSize && c.CheckOps((long)count * digestSize);
 
-    private static bool Context(ref Sanitizer c, long p)
+    private static bool Context(ref Sanitizer c, long p, bool gsub)
     {
         if (!c.CheckStruct(p, 2))
         {
             return false;
         }
-        switch (c.U16(p))
+        switch (Format(ref c, p, gsub, gsub ? 5 : 7, out int w, out int l))
         {
             case 1:
-                return Cov(ref c, p + 2, p) && OffsetArray16(ref c, p + 4, p, static (ref Sanitizer c, long rs) => RuleSet(ref c, rs));
+                // RuleSet<Types> is RuleSetOf<SmallTypes, Rule<Types>>: 16-bit rule offsets, Types::HBUINT glyphs.
+                return Cov(ref c, p + 2, p, l) && OffsetArrayN(ref c, p + 2 + l, w, w, p, w == 2
+                    ? static (ref Sanitizer c, long rs) => RuleSet(ref c, rs, 2, 2)
+                    : static (ref Sanitizer c, long rs) => RuleSet(ref c, rs, 2, 3));
             case 2:
-                return Cov(ref c, p + 2, p) && Cd(ref c, p + 4, p)
-                    && OffsetArray16(ref c, p + 6, p, static (ref Sanitizer c, long rs) => RuleSet(ref c, rs))
-                    && CheckLookupCacheSize(ref c, c.U16(p + 6), RuleSetDigestSize);
+                // ClassRuleSet<Types> is RuleSetOf<Types, Rule<SmallTypes>>: Types::Offset rule offsets, 16-bit classes.
+                return Cov(ref c, p + 2, p, l) && Cd(ref c, p + 2 + l, p, l)
+                    && OffsetArrayN(ref c, p + 2 + (2 * l), w, w, p, w == 2
+                        ? static (ref Sanitizer c, long rs) => RuleSet(ref c, rs, 2, 2)
+                        : static (ref Sanitizer c, long rs) => RuleSet(ref c, rs, 3, 2))
+                    && CheckLookupCacheSize(ref c, CountN(ref c, p + 2 + (2 * l), w), RuleSetDigestSize);
             case 3:
             {
                 if (!c.CheckStruct(p, 6))
@@ -497,50 +593,64 @@ internal static partial class LayoutSanitize
                     return false;
                 }
                 int count = c.U16(p + 2);
-                if (count == 0 || !c.CheckArray(p + 6, count, 2))
+                if (count == 0 || !c.CheckArray(p + 6, count, w))
                 {
                     return false;
                 }
                 for (int i = 0; i < count; i++)
                 {
-                    if (!Cov(ref c, p + 6 + (i * 2L), p))
+                    if (!Cov(ref c, p + 6 + (i * (long)w), p, w))
                     {
                         return false;
                     }
                 }
-                return c.CheckArray(p + 6 + (count * 2L), c.U16(p + 4), 4);
+                return c.CheckArray(p + 6 + (count * (long)w), c.U16(p + 4), 4);
             }
             default:
                 return true;
         }
     }
 
-    private static bool RuleSet(ref Sanitizer c, long p) =>
-        OffsetArray16(ref c, p, p, static (ref Sanitizer c, long r) =>
-        {
-            // Rule: inputCount, lookupCount, inputZ[inputCount - 1], lookupRecordX[lookupCount]
-            if (!c.CheckStruct(r, 4))
-            {
-                return false;
-            }
-            int inputCount = c.U16(r);
-            return c.CheckRange(r + 4, (2L * (inputCount != 0 ? inputCount - 1 : 0)) + (4L * c.U16(r + 2)));
-        });
+    /// <summary>
+    /// <c>RuleSetOf</c>: an Array16Of of <paramref name="offSize"/>-byte offsets to Rules (inputCount, lookupCount,
+    /// inputZ[inputCount - 1] of <paramref name="valueSize"/>-byte values, lookup records).
+    /// </summary>
+    private static bool RuleSet(ref Sanitizer c, long p, int offSize, int valueSize) =>
+        OffsetArrayN(ref c, p, 2, offSize, p, valueSize == 2
+            ? static (ref Sanitizer c, long r) => Rule(ref c, r, 2)
+            : static (ref Sanitizer c, long r) => Rule(ref c, r, 3));
 
-    private static bool ChainContext(ref Sanitizer c, long p)
+    private static bool Rule(ref Sanitizer c, long r, int w)
+    {
+        if (!c.CheckStruct(r, 4))
+        {
+            return false;
+        }
+        int inputCount = c.U16(r);
+        return c.CheckRange(r + 4, ((long)w * (inputCount != 0 ? inputCount - 1 : 0)) + (4L * c.U16(r + 2)));
+    }
+
+    private static bool ChainContext(ref Sanitizer c, long p, bool gsub)
     {
         if (!c.CheckStruct(p, 2))
         {
             return false;
         }
-        switch (c.U16(p))
+        switch (Format(ref c, p, gsub, gsub ? 6 : 8, out int w, out int l))
         {
             case 1:
-                return Cov(ref c, p + 2, p) && OffsetArray16(ref c, p + 4, p, static (ref Sanitizer c, long rs) => ChainRuleSet(ref c, rs));
+                // ChainRuleSet<Types> is ChainRuleSetOf<Types, ChainRule<Types>>.
+                return Cov(ref c, p + 2, p, l) && OffsetArrayN(ref c, p + 2 + l, w, w, p, w == 2
+                    ? static (ref Sanitizer c, long rs) => ChainRuleSet(ref c, rs, 2, 2)
+                    : static (ref Sanitizer c, long rs) => ChainRuleSet(ref c, rs, 3, 3));
             case 2:
-                return Cov(ref c, p + 2, p) && Cd(ref c, p + 4, p) && Cd(ref c, p + 6, p) && Cd(ref c, p + 8, p)
-                    && OffsetArray16(ref c, p + 10, p, static (ref Sanitizer c, long rs) => ChainRuleSet(ref c, rs))
-                    && CheckLookupCacheSize(ref c, c.U16(p + 10), RuleSetDigestSize);
+                // The rule set array is an Array16Of in both ChainContextFormat2 and 5; ChainClassRuleSet<Types> is
+                // ChainRuleSetOf<Types, ChainRule<SmallTypes>> (16-bit classes).
+                return Cov(ref c, p + 2, p, l) && Cd(ref c, p + 2 + l, p, l) && Cd(ref c, p + 2 + (2 * l), p, l) && Cd(ref c, p + 2 + (3 * l), p, l)
+                    && OffsetArrayN(ref c, p + 2 + (4 * l), 2, w, p, w == 2
+                        ? static (ref Sanitizer c, long rs) => ChainRuleSet(ref c, rs, 2, 2)
+                        : static (ref Sanitizer c, long rs) => ChainRuleSet(ref c, rs, 3, 2))
+                    && CheckLookupCacheSize(ref c, c.U16(p + 2 + (4 * l)), RuleSetDigestSize);
             case 3:
             {
                 long backtrack = p + 2;
@@ -565,28 +675,33 @@ internal static partial class LayoutSanitize
         }
     }
 
-    private static bool ChainRuleSet(ref Sanitizer c, long p) =>
-        OffsetArray16(ref c, p, p, static (ref Sanitizer c, long r) =>
+    /// <summary><c>ChainRuleSetOf</c>: an Array16Of of <paramref name="offSize"/>-byte offsets to ChainRules of <paramref name="valueSize"/>-byte values.</summary>
+    private static bool ChainRuleSet(ref Sanitizer c, long p, int offSize, int valueSize) =>
+        OffsetArrayN(ref c, p, 2, offSize, p, valueSize == 2
+            ? static (ref Sanitizer c, long r) => ChainRule(ref c, r, 2)
+            : static (ref Sanitizer c, long r) => ChainRule(ref c, r, 3));
+
+    /// <summary><c>ChainRule::sanitize</c> ("hyper-optimized"): only the lengths, then the lookup records.</summary>
+    private static bool ChainRule(ref Sanitizer c, long r, int w)
+    {
+        if (!c.CheckStruct(r, 2))
         {
-            // ChainRule::sanitize ("hyper-optimized"): only the lengths, then the lookup records.
-            if (!c.CheckStruct(r, 2))
-            {
-                return false;
-            }
-            long input = r + 2 + (c.U16(r) * 2L);
-            if (!c.CheckStruct(input, 2))
-            {
-                return false;
-            }
-            int lenP1 = c.U16(input);
-            long lookahead = input + 2 + ((lenP1 != 0 ? lenP1 - 1 : 0) * 2L);
-            if (!c.CheckStruct(lookahead, 2))
-            {
-                return false;
-            }
-            long lookup = lookahead + 2 + (c.U16(lookahead) * 2L);
-            return c.CheckOps(lookup - r) && Array16(ref c, lookup, 4);
-        });
+            return false;
+        }
+        long input = r + 2 + (c.U16(r) * (long)w);
+        if (!c.CheckStruct(input, 2))
+        {
+            return false;
+        }
+        int lenP1 = c.U16(input);
+        long lookahead = input + 2 + ((lenP1 != 0 ? lenP1 - 1 : 0) * (long)w);
+        if (!c.CheckStruct(lookahead, 2))
+        {
+            return false;
+        }
+        long lookup = lookahead + 2 + (c.U16(lookahead) * (long)w);
+        return c.CheckOps(lookup - r) && Array16(ref c, lookup, 4);
+    }
 
     private static bool Extension(ref Sanitizer c, long p, bool gsub)
     {
@@ -616,41 +731,47 @@ internal static partial class LayoutSanitize
         {
             return false;
         }
-        int format = c.U16(p);
+        int format = Format(ref c, p, false, type, out int w, out int l);
         switch (type)
         {
             case 1: // SinglePos (value devices are checked lazily)
+            {
+                long vf = p + 2 + l;
                 return format switch
                 {
-                    1 => c.CheckStruct(p, 6) && Cov(ref c, p + 2, p) && c.CheckRange(p + 6, ValueLen(c.U16(p + 4)) * 2L),
-                    2 => c.CheckStruct(p, 8) && Cov(ref c, p + 2, p) && SanitizeValues(ref c, p + 8, c.U16(p + 6), ValueLen(c.U16(p + 4)) * 2),
+                    1 => c.CheckStruct(p, 4 + l) && Cov(ref c, p + 2, p, l) && c.CheckRange(vf + 2, ValueLen(c.U16(vf)) * 2L),
+                    2 => c.CheckStruct(p, 4 + l + w) && Cov(ref c, p + 2, p, l) && SanitizeValues(ref c, vf + 2 + w, CountN(ref c, vf + 2, w), ValueLen(c.U16(vf)) * 2),
                     _ => true,
                 };
+            }
             case 2: // PairPos
+            {
+                long vf = p + 2 + l;
                 switch (format)
                 {
                     case 1:
                     {
-                        if (!c.CheckStruct(p, 10) || !CheckLookupCacheSize(ref c, c.U16(p + 8), SetDigestSize))
+                        long array = vf + 4;
+                        if (!c.CheckStruct(p, 6 + l + w) || !CheckLookupCacheSize(ref c, CountN(ref c, array, w), SetDigestSize))
                         {
                             return false;
                         }
-                        int stride = 2 * (1 + ValueLen(c.U16(p + 4)) + ValueLen(c.U16(p + 6)));
-                        if (!Cov(ref c, p + 2, p) || !Array16(ref c, p + 8, 2))
+                        int stride = w + (2 * (ValueLen(c.U16(vf)) + ValueLen(c.U16(vf + 2))));
+                        if (!Cov(ref c, p + 2, p, l) || !ArrayN(ref c, array, w, w))
                         {
                             return false;
                         }
-                        int count = c.U16(p + 8);
-                        for (int i = 0; i < count; i++)
+                        uint count = CountN(ref c, array, w);
+                        for (uint i = 0; i < count; i++)
                         {
-                            long field = p + 10 + (i * 2L);
-                            if (!c.CheckStruct(field, 2))
+                            long field = array + w + (i * (long)w);
+                            if (!c.CheckStruct(field, w))
                             {
                                 return false;
                             }
-                            uint o = c.U16(field);
-                            // PairSet::sanitize (values lazy)
-                            if (o != 0 && !(c.CheckStruct(p + o, 2) && c.CheckRange(p + o + 2, c.U16(p + o), stride)))
+                            uint o = w == 2 ? c.U16(field) : c.U24(field);
+                            // PairSet::sanitize (values lazy): Types::HBUINT count, then the records.
+                            if (o != 0 && !(c.CheckStruct(p + o, w) && c.CheckRange(p + o + w, CountN(ref c, p + o, w), stride)))
                             {
                                 return false;
                             }
@@ -659,54 +780,61 @@ internal static partial class LayoutSanitize
                     }
                     case 2:
                     {
-                        if (!(c.CheckStruct(p, 16) && Cov(ref c, p + 2, p) && Cd(ref c, p + 8, p) && Cd(ref c, p + 10, p)))
+                        long counts = vf + 4 + (2 * l);
+                        if (!(c.CheckStruct(p, 10 + (3 * l)) && Cov(ref c, p + 2, p, l) && Cd(ref c, vf + 4, p, l) && Cd(ref c, vf + 4 + l, p, l)))
                         {
                             return false;
                         }
-                        int stride = 2 * (ValueLen(c.U16(p + 4)) + ValueLen(c.U16(p + 6)));
-                        long count = (long)c.U16(p + 12) * c.U16(p + 14);
-                        return c.CheckRange(p + 16, count, stride) && (stride != 0 || c.CheckOps(count));
+                        int stride = 2 * (ValueLen(c.U16(vf)) + ValueLen(c.U16(vf + 2)));
+                        long count = (long)c.U16(counts) * c.U16(counts + 2);
+                        return c.CheckRange(counts + 4, count, stride) && (stride != 0 || c.CheckOps(count));
                     }
                     default:
                         return true;
                 }
-            case 3: // CursivePos (anchors lazy)
-                return format != 1 || (Cov(ref c, p + 2, p) && Array16(ref c, p + 4, 4));
-            case 4 or 6: // MarkBasePos, MarkMarkPos
-                return format != 1 || (c.CheckStruct(p, 12) && Cov(ref c, p + 2, p) && Cov(ref c, p + 4, p)
-                    && Offset16(ref c, p + 8, p, static (ref Sanitizer c, long a) => MarkArray(ref c, a))
-                    && AnchorMatrixAt(ref c, p + 10, p, c.U16(p + 6)));
+            }
+            case 3: // CursivePos (anchors lazy): Types::ArrayOf of (entry, exit) offsets
+                return format != 1 || (Cov(ref c, p + 2, p, l) && ArrayN(ref c, p + 2 + l, w, 2 * w));
+            case 4 or 6: // MarkBasePos (Types::HBUINT rows), MarkMarkPos (16-bit rows)
+                return format != 1 || (c.CheckStruct(p, 4 + (4 * l)) && Cov(ref c, p + 2, p, l) && Cov(ref c, p + 2 + l, p, l)
+                    && OffsetN(ref c, p + 4 + (2 * l), p, l, w == 2
+                        ? static (ref Sanitizer c, long a) => MarkArray(ref c, a, 2)
+                        : static (ref Sanitizer c, long a) => MarkArray(ref c, a, 3))
+                    && AnchorMatrixAt(ref c, p + 4 + (3 * l), p, l, c.U16(p + 2 + (2 * l)), type == 4 ? w : 2, w));
             case 5: // MarkLigPos
             {
                 if (format != 1)
                 {
                     return true;
                 }
-                if (!(c.CheckStruct(p, 12) && Cov(ref c, p + 2, p) && Cov(ref c, p + 4, p)
-                    && Offset16(ref c, p + 8, p, static (ref Sanitizer c, long a) => MarkArray(ref c, a))))
+                if (!(c.CheckStruct(p, 4 + (4 * l)) && Cov(ref c, p + 2, p, l) && Cov(ref c, p + 2 + l, p, l)
+                    && OffsetN(ref c, p + 4 + (2 * l), p, l, w == 2
+                        ? static (ref Sanitizer c, long a) => MarkArray(ref c, a, 2)
+                        : static (ref Sanitizer c, long a) => MarkArray(ref c, a, 3))))
                 {
                     return false;
                 }
-                // LigatureArray: Array16Of<Offset16To<AnchorMatrix>> (base = the array)
-                if (!c.CheckStruct(p + 10, 2))
+                // LigatureArray: Types::ArrayOf<Types::OffsetTo<AnchorMatrix<Types, HBUINT16>>> (base = the array)
+                long field = p + 4 + (3 * l);
+                if (!c.CheckStruct(field, l))
                 {
                     return false;
                 }
-                uint o = c.U16(p + 10);
+                uint o = l == 2 ? c.U16(field) : c.U32(field);
                 if (o == 0)
                 {
                     return true;
                 }
                 long array = p + o;
-                int cols = c.U16(p + 6);
-                if (!Array16(ref c, array, 2))
+                int cols = c.U16(p + 2 + (2 * l));
+                if (!ArrayN(ref c, array, w, w))
                 {
                     return false;
                 }
-                int n = c.U16(array);
-                for (int i = 0; i < n; i++)
+                uint n = CountN(ref c, array, w);
+                for (uint i = 0; i < n; i++)
                 {
-                    if (!AnchorMatrixAt(ref c, array + 2 + (i * 2L), array, cols))
+                    if (!AnchorMatrixAt(ref c, array + w + (i * (long)w), array, w, cols, 2, w))
                     {
                         return false;
                     }
@@ -714,9 +842,9 @@ internal static partial class LayoutSanitize
                 return true;
             }
             case 7:
-                return Context(ref c, p);
+                return Context(ref c, p, gsub: false);
             case 8:
-                return ChainContext(ref c, p);
+                return ChainContext(ref c, p, gsub: false);
             case GposExtension:
                 return Extension(ref c, p, gsub: false);
             default:
@@ -725,20 +853,22 @@ internal static partial class LayoutSanitize
     }
 
     /// <summary><c>ValueFormat::sanitize_values</c> with lazy device checks.</summary>
-    private static bool SanitizeValues(ref Sanitizer c, long values, int count, int size) =>
+    private static bool SanitizeValues(ref Sanitizer c, long values, long count, int size) =>
         c.CheckRange(values, count, size) && (size != 0 || c.CheckOps(count));
 
-    private static bool MarkArray(ref Sanitizer c, long p)
+    /// <summary><c>MarkArray&lt;Types&gt;</c>: Types::ArrayOf of (class, Types::OffsetTo&lt;Anchor&gt;) records.</summary>
+    private static bool MarkArray(ref Sanitizer c, long p, int w)
     {
-        if (!Array16(ref c, p, 4))
+        int recordSize = 2 + w;
+        if (!ArrayN(ref c, p, w, recordSize))
         {
             return false;
         }
-        int count = c.U16(p);
-        for (int i = 0; i < count; i++)
+        uint count = CountN(ref c, p, w);
+        for (uint i = 0; i < count; i++)
         {
-            long record = p + 2 + (i * 4L);
-            if (!c.CheckStruct(record, 4) || !Offset16(ref c, record + 2, p, static (ref Sanitizer c, long a) => Anchor(ref c, a)))
+            long record = p + w + (i * (long)recordSize);
+            if (!c.CheckStruct(record, recordSize) || !OffsetN(ref c, record + 2, p, w, static (ref Sanitizer c, long a) => Anchor(ref c, a)))
             {
                 return false;
             }
@@ -746,20 +876,23 @@ internal static partial class LayoutSanitize
         return true;
     }
 
-    /// <summary>An <c>Offset16To&lt;AnchorMatrix&gt;</c> with <paramref name="cols"/> columns (anchors lazy).</summary>
-    private static bool AnchorMatrixAt(ref Sanitizer c, long field, long @base, int cols)
+    /// <summary>
+    /// An offset of <paramref name="offSize"/> bytes to an <c>AnchorMatrix&lt;Types, RowCount&gt;</c> with
+    /// <paramref name="cols"/> columns, <paramref name="rowsSize"/>-byte rows and <paramref name="w"/>-byte anchor offsets (anchors lazy).
+    /// </summary>
+    private static bool AnchorMatrixAt(ref Sanitizer c, long field, long @base, int offSize, int cols, int rowsSize, int w)
     {
-        if (!c.CheckStruct(field, 2))
+        if (!c.CheckStruct(field, offSize))
         {
             return false;
         }
-        uint o = c.U16(field);
+        uint o = offSize switch { 2 => c.U16(field), 3 => c.U24(field), _ => c.U32(field) };
         if (o == 0)
         {
             return true;
         }
         long m = @base + o;
-        return c.CheckStruct(m, 2) && c.CheckArray(m + 2, (long)c.U16(m) * cols, 2);
+        return c.CheckStruct(m, rowsSize) && c.CheckArray(m + rowsSize, (long)CountN(ref c, m, rowsSize) * cols, w);
     }
 
     private static bool Anchor(ref Sanitizer c, long p)
@@ -934,8 +1067,9 @@ internal static partial class LayoutSanitize
     private static bool AttachList(ref Sanitizer c, long p) =>
         Cov(ref c, p, p) && OffsetArray16(ref c, p + 2, p, static (ref Sanitizer c, long a) => Array16(ref c, a, 2));
 
-    private static bool LigCaretList(ref Sanitizer c, long p) =>
-        Cov(ref c, p, p) && OffsetArray16(ref c, p + 2, p, static (ref Sanitizer c, long lg) =>
+    /// <summary><c>LigCaretList&lt;Types&gt;</c>: a Types::LOffsetTo coverage and a Types::ArrayOf LigGlyph offsets.</summary>
+    private static bool LigCaretList(ref Sanitizer c, long p, int w) =>
+        Cov(ref c, p, p, w == 2 ? 2 : 4) && OffsetArrayN(ref c, p + (w == 2 ? 2 : 4), w, w, p, static (ref Sanitizer c, long lg) =>
             OffsetArray16(ref c, lg, lg, static (ref Sanitizer c, long cv) => CaretValue(ref c, cv)));
 
     private static bool CaretValue(ref Sanitizer c, long p)

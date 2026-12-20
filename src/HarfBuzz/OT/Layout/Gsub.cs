@@ -16,54 +16,69 @@ internal sealed partial class ApplyContext
         _ => false,
     };
 
-    private bool SingleSubst(int sub, ushort[]? cache)
+    private bool SingleSubst(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => SingleSubstFormat1<SmallTypes>(sub, cache),
+        2 => SingleSubstFormat2<SmallTypes>(sub, cache),
+        3 => SingleSubstFormat1<MediumTypes>(sub, cache),
+        4 => SingleSubstFormat2<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>SingleSubstFormat1_3::apply</c>: format, coverage, delta (wrapping at the glyph id size).</summary>
+    private bool SingleSubstFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
         uint glyph = Buffer.Cur().Codepoint;
-        switch (R.U16(t, sub))
-        {
-            case 1:
-            {
-                if (Coverage.Get(t, Off16(sub, 2), glyph, cache, 0) == Coverage.NotCovered)
-                {
-                    return false;
-                }
-                uint d = R.U16(t, sub + 4);
-                ReplaceGlyph((glyph + d) & 0xFFFFu);
-                return true;
-            }
-            case 2:
-            {
-                int index = Coverage.Get(t, Off16(sub, 2), glyph, cache, 0);
-                if (index == Coverage.NotCovered || index >= R.U16(t, sub + 4))
-                {
-                    return false;
-                }
-                ReplaceGlyph(R.U16(t, sub + 6 + (index * 2)));
-                return true;
-            }
-            default:
-                return false;
-        }
-    }
-
-    private bool MultipleSubst(int sub, ushort[]? cache)
-    {
-        ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
+        if (Coverage.Get(t, LT.LOff<TT>(t, sub, 2), glyph, cache, 0) == Coverage.NotCovered)
         {
             return false;
         }
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        uint d = TT.U(t, sub + 2 + TT.LSize);
+        uint mask = (1u << (8 * TT.Size)) - 1;
+        ReplaceGlyph((glyph + d) & mask);
+        return true;
+    }
+
+    /// <summary><c>SingleSubstFormat2_4::apply</c>: format, coverage, substitute glyph ids.</summary>
+    private bool SingleSubstFormat2<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        int array = sub + 2 + TT.LSize;
+        if (index == Coverage.NotCovered || index >= TT.U(t, array))
+        {
+            return false;
+        }
+        ReplaceGlyph(TT.U(t, array + TT.Size + (index * TT.Size)));
+        return true;
+    }
+
+    private bool MultipleSubst(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => MultipleSubstFormat1<SmallTypes>(sub, cache),
+        2 => MultipleSubstFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>MultipleSubstFormat1_2::apply</c> and <c>Sequence::apply</c>.</summary>
+    private bool MultipleSubstFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
         }
-        int seq = index < R.U16(t, sub + 4) ? Off16(sub, 6 + (index * 2)) : 0;
+        int array = sub + 2 + TT.LSize;
+        int seq = index < TT.U(t, array) ? LT.Off<TT>(t, sub, 2 + TT.LSize + TT.Size + (index * TT.Size)) : 0;
         int count = seq == 0 ? 0 : R.U16(t, seq);
         if (count == 1)
         {
-            ReplaceGlyph(R.U16(t, seq + 2));
+            ReplaceGlyph(TT.U(t, seq + 2));
             return true;
         }
         if (count == 0)
@@ -79,25 +94,31 @@ internal sealed partial class ApplyContext
             {
                 GlyphInfoProps.SetLigPropsForComponent(ref Buffer.Cur(), (uint)i);
             }
-            OutputGlyphForComponent(R.U16(t, seq + 2 + (i * 2)), klass);
+            OutputGlyphForComponent(TT.U(t, seq + 2 + (i * TT.Size)), klass);
         }
         Buffer.SkipGlyph();
         return true;
     }
 
-    private bool AlternateSubst(int sub, ushort[]? cache)
+    private bool AlternateSubst(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => AlternateSubstFormat1<SmallTypes>(sub, cache),
+        2 => AlternateSubstFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>AlternateSubstFormat1_2::apply</c> and <c>AlternateSet::apply</c>.</summary>
+    private bool AlternateSubstFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
         }
-        int set = index < R.U16(t, sub + 4) ? Off16(sub, 6 + (index * 2)) : 0;
+        int array = sub + 2 + TT.LSize;
+        int set = index < TT.U(t, array) ? LT.Off<TT>(t, sub, 2 + TT.LSize + TT.Size + (index * TT.Size)) : 0;
         int count = set == 0 ? 0 : R.U16(t, set);
         if (count == 0)
         {
@@ -129,46 +150,53 @@ internal sealed partial class ApplyContext
         {
             return false;
         }
-        ReplaceGlyph(R.U16(t, set + 2 + ((int)(altIndex - 1) * 2)));
+        ReplaceGlyph(TT.U(t, set + 2 + ((int)(altIndex - 1) * TT.Size)));
         return true;
     }
 
-    private bool LigatureSubst(int sub, ushort[]? cache, SetDigest[]? setDigests)
+    private bool LigatureSubst(int sub, ushort[]? cache, SetDigest[]? setDigests) => R.U16(T, sub) switch
+    {
+        1 => LigatureSubstFormat1<SmallTypes>(sub, cache, setDigests),
+        2 => LigatureSubstFormat1<MediumTypes>(sub, cache, setDigests),
+        _ => false,
+    };
+
+    private bool LigatureSubstFormat1<TT>(int sub, ushort[]? cache, SetDigest[]? setDigests)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
         }
-        int set = index < R.U16(t, sub + 4) ? Off16(sub, 6 + (index * 2)) : 0;
-        return set != 0 && LigatureSetApply(set, setDigests is not null && (uint)index < (uint)setDigests.Length ? setDigests[index] : SetDigest.Full);
+        int array = sub + 2 + TT.LSize;
+        int set = index < TT.U(t, array) ? LT.Off<TT>(t, sub, 2 + TT.LSize + TT.Size + (index * TT.Size)) : 0;
+        return set != 0 && LigatureSetApply<TT>(set, setDigests is not null && (uint)index < (uint)setDigests.Length ? setDigests[index] : SetDigest.Full);
     }
 
-    private bool LigatureSetApply(int set, in SetDigest seconds)
+    /// <summary><c>LigatureSet::apply</c>: Array16Of&lt;Types::OffsetTo&lt;Ligature&gt;&gt;.</summary>
+    private bool LigatureSetApply<TT>(int set, in SetDigest seconds)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
         int numLigs = R.U16(t, set);
         if (numLigs <= 1)
         {
-            return LigatureSetApplySlow(set, numLigs);
+            return LigatureSetApplySlow<TT>(set, numLigs);
         }
         SkippyIter skippy = IterContext;
         skippy.Reset(Buffer.Idx);
         skippy.SetMatchFunc(MatchKind.Always, 0);
         if (!skippy.Next(out int unsafeTo))
         {
-            return LigatureSetApplySlow(set, numLigs);
+            return LigatureSetApplySlow<TT>(set, numLigs);
         }
         uint second = Buffer.Info[skippy.Idx].Codepoint;
         unsafeTo = skippy.Idx + 1;
         if (skippy.DoMaySkip(Buffer.Info[skippy.Idx]) != SkippyIter.MaySkip.No)
         {
-            return LigatureSetApplySlow(set, numLigs);
+            return LigatureSetApplySlow<TT>(set, numLigs);
         }
         if (!seconds.MayHave(second))
         {
@@ -180,12 +208,11 @@ internal sealed partial class ApplyContext
         bool unsafeToConcat = false;
         for (int i = 0; i < numLigs; i++)
         {
-            int lo = R.U16(t, set + 2 + (i * 2));
-            int lig = lo == 0 ? 0 : set + lo;
-            int compCount = R.U16(t, lig + 2);
-            if (compCount <= 1 || R.U16(t, lig + 4) == second)
+            int lig = LT.Off<TT>(t, set, 2 + (i * TT.Size));
+            int compCount = R.U16(t, lig + TT.Size);
+            if (compCount <= 1 || TT.U(t, lig + TT.Size + 2) == second)
             {
-                if (LigatureApply(lig))
+                if (LigatureApply<TT>(lig))
                 {
                     if (unsafeToConcat)
                     {
@@ -206,11 +233,12 @@ internal sealed partial class ApplyContext
         return false;
     }
 
-    private bool LigatureSetApplySlow(int set, int numLigs)
+    private bool LigatureSetApplySlow<TT>(int set, int numLigs)
+        where TT : ILayoutTypes
     {
         for (int i = 0; i < numLigs; i++)
         {
-            if (LigatureApply(Off16(set, 2 + (i * 2))))
+            if (LigatureApply<TT>(LT.Off<TT>(T, set, 2 + (i * TT.Size))))
             {
                 return true;
             }
@@ -218,15 +246,17 @@ internal sealed partial class ApplyContext
         return false;
     }
 
-    private bool LigatureApply(int lig)
+    /// <summary><c>Ligature::apply</c>: ligature glyph, then a HeadlessArray16Of of component glyph ids.</summary>
+    private bool LigatureApply<TT>(int lig)
+        where TT : ILayoutTypes
     {
         if (!Buffer.Successful || lig == 0)
         {
             return false;
         }
         ReadOnlySpan<byte> t = T;
-        uint ligGlyph = R.U16(t, lig);
-        int count = R.U16(t, lig + 2);
+        uint ligGlyph = TT.U(t, lig);
+        int count = R.U16(t, lig + TT.Size);
         if (count == 0)
         {
             return false;
@@ -240,7 +270,7 @@ internal sealed partial class ApplyContext
         {
             return false;
         }
-        if (!MatchInput(count, lig + 4, MatchKind.Glyph, 0, out int matchEnd, out uint totalComponentCount, wantComponents: true))
+        if (!MatchInput(count, lig + TT.Size + 2, TT.Size, MatchKind.Glyph, 0, out int matchEnd, out uint totalComponentCount, wantComponents: true))
         {
             Buffer.UnsafeToConcat(Buffer.Idx, matchEnd);
             return false;
@@ -249,14 +279,22 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool ReverseChainSingleSubst(int sub, ushort[]? cache)
+    private bool ReverseChainSingleSubst(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => ReverseChainSingleSubstFormat1<SmallTypes>(sub, cache),
+        2 => ReverseChainSingleSubstFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary>
+    /// <c>ReverseChainSingleSubstFormat1_2::apply</c>: format, coverage, Array16Of backtrack and lookahead coverage
+    /// offsets, then <c>Types::ArrayOf</c> substitute glyph ids.
+    /// </summary>
+    private bool ReverseChainSingleSubstFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
@@ -265,23 +303,24 @@ internal sealed partial class ApplyContext
         {
             return false;
         }
-        int backtrackCount = R.U16(t, sub + 4);
-        int backtrack = sub + 6;
-        int lookaheadAt = backtrack + (backtrackCount * 2);
+        int backtrackAt = sub + 2 + TT.LSize;
+        int backtrackCount = R.U16(t, backtrackAt);
+        int backtrack = backtrackAt + 2;
+        int lookaheadAt = backtrack + (backtrackCount * TT.Size);
         int lookaheadCount = R.U16(t, lookaheadAt);
         int lookahead = lookaheadAt + 2;
-        int substAt = lookahead + (lookaheadCount * 2);
-        int substCount = R.U16(t, substAt);
+        int substAt = lookahead + (lookaheadCount * TT.Size);
+        uint substCount = TT.U(t, substAt);
         if (index >= substCount)
         {
             return false;
         }
         int startIndex = 0, endIndex = 0;
-        if (MatchBacktrack(backtrackCount, backtrack, MatchKind.Coverage, sub, out startIndex) &&
-            MatchLookahead(lookaheadCount, lookahead, MatchKind.Coverage, sub, Buffer.Idx + 1, out endIndex))
+        if (MatchBacktrack(backtrackCount, backtrack, TT.Size, MatchKind.Coverage, sub, out startIndex) &&
+            MatchLookahead(lookaheadCount, lookahead, TT.Size, MatchKind.Coverage, sub, Buffer.Idx + 1, out endIndex))
         {
             Buffer.UnsafeToBreakFromOutBuffer(startIndex, endIndex);
-            ReplaceGlyphInplace(R.U16(t, substAt + 2 + (index * 2)));
+            ReplaceGlyphInplace(TT.U(t, substAt + TT.Size + (index * TT.Size)));
             return true;
         }
         Buffer.UnsafeToConcatFromOutBuffer(startIndex, endIndex);

@@ -146,44 +146,67 @@ internal sealed partial class ApplyContext
         return ApplyValue(format, baseOffset, values, ref pos);
     }
 
-    private bool SinglePos(int sub, ushort[]? cache)
+    private bool SinglePos(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => SinglePosFormat1<SmallTypes>(sub, cache),
+        2 => SinglePosFormat2<SmallTypes>(sub, cache),
+        3 => SinglePosFormat1<MediumTypes>(sub, cache),
+        4 => SinglePosFormat2<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>SinglePosFormat1_3</c>: format, coverage, value format, one value record.</summary>
+    private bool SinglePosFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        int index = Coverage.Get(t, Off16(sub, 2), Buffer.Cur().Codepoint, cache, 0);
-        if (index == Coverage.NotCovered)
+        if (Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0) == Coverage.NotCovered)
         {
             return false;
         }
-        uint format = R.U16(t, sub + 4);
-        switch (R.U16(t, sub))
-        {
-            case 1:
-                ApplyValue(format, sub, sub + 6, ref Buffer.CurPos());
-                break;
-            case 2:
-                if (index >= R.U16(t, sub + 6))
-                {
-                    return false;
-                }
-                ApplyValue(format, sub, sub + 8 + (index * ValueLen(format) * 2), ref Buffer.CurPos());
-                break;
-            default:
-                return false;
-        }
+        int formatAt = sub + 2 + TT.LSize;
+        ApplyValue(R.U16(t, formatAt), sub, formatAt + 2, ref Buffer.CurPos());
         Buffer.Idx++;
         return true;
     }
 
-    private bool PairPos(int sub, ushort[]? cache, SetDigest[]? pairSets)
+    /// <summary><c>SinglePosFormat2_4</c>: format, coverage, value format, <c>Types::HBUINT</c> count, value records.</summary>
+    private bool SinglePosFormat2<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        int format = R.U16(t, sub);
-        if (format is not (1 or 2))
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), Buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
         {
             return false;
         }
+        int formatAt = sub + 2 + TT.LSize;
+        uint format = R.U16(t, formatAt);
+        if (index >= TT.U(t, formatAt + 2))
+        {
+            return false;
+        }
+        ApplyValue(format, sub, formatAt + 2 + TT.Size + (index * ValueLen(format) * 2), ref Buffer.CurPos());
+        Buffer.Idx++;
+        return true;
+    }
+
+    private bool PairPos(int sub, ushort[]? cache, SetDigest[]? pairSets) => R.U16(T, sub) switch
+    {
+        1 => PairPosFormat1<SmallTypes>(sub, cache, pairSets),
+        2 => PairPosFormat2<SmallTypes>(sub, cache),
+        3 => PairPosFormat1<MediumTypes>(sub, cache, pairSets),
+        4 => PairPosFormat2<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>PairPosFormat1_3</c>: format, coverage, two value formats, <c>Types::ArrayOf</c> pair set offsets.</summary>
+    private bool PairPosFormat1<TT>(int sub, ushort[]? cache, SetDigest[]? pairSets)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
         Buffer buffer = Buffer;
-        int index = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (index == Coverage.NotCovered)
         {
             return false;
@@ -195,23 +218,48 @@ internal sealed partial class ApplyContext
             buffer.UnsafeToConcat(buffer.Idx, unsafeTo);
             return false;
         }
-        uint vf1 = R.U16(t, sub + 4), vf2 = R.U16(t, sub + 6);
+        int formatsAt = sub + 2 + TT.LSize;
+        uint vf1 = R.U16(t, formatsAt), vf2 = R.U16(t, formatsAt + 2);
         int len1 = ValueLen(vf1), len2 = ValueLen(vf2);
-        if (format == 1)
+        // The pair set's second-glyph digest rejects most glyphs before the search; a miss is the
+        // search's not-found result.
+        if (pairSets is not null && (uint)index < (uint)pairSets.Length && !pairSets[index].MayHave(buffer.Info[skippy.Idx].Codepoint))
         {
-            // The pair set's second-glyph digest rejects most glyphs before the search; a miss is the
-            // search's not-found result.
-            if (pairSets is not null && (uint)index < (uint)pairSets.Length && !pairSets[index].MayHave(buffer.Info[skippy.Idx].Codepoint))
-            {
-                buffer.UnsafeToConcat(buffer.Idx, skippy.Idx + 1);
-                return false;
-            }
-            int set = index < R.U16(t, sub + 8) ? Off16(sub, 10 + (index * 2)) : 0;
-            return PairSetApply(set, vf1, vf2, len1, len2, skippy.Idx);
+            buffer.UnsafeToConcat(buffer.Idx, skippy.Idx + 1);
+            return false;
         }
+        int array = formatsAt + 4;
+        int set = index < TT.U(t, array) ? LT.Off<TT>(t, sub, array - sub + TT.Size + (index * TT.Size)) : 0;
+        return PairSetApply<TT>(set, vf1, vf2, len1, len2, skippy.Idx);
+    }
 
-        int classDef1 = Off16(sub, 8), classDef2 = Off16(sub, 10);
-        uint class1Count = R.U16(t, sub + 12), class2Count = R.U16(t, sub + 14);
+    /// <summary>
+    /// <c>PairPosFormat2_4</c>: format, coverage, two value formats, two class definitions, 16-bit class counts,
+    /// the class-pair value matrix.
+    /// </summary>
+    private bool PairPosFormat2<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
+    {
+        ReadOnlySpan<byte> t = T;
+        Buffer buffer = Buffer;
+        int index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), buffer.Cur().Codepoint, cache, 0);
+        if (index == Coverage.NotCovered)
+        {
+            return false;
+        }
+        SkippyIter skippy = IterInput;
+        skippy.ResetFast(buffer.Idx);
+        if (!skippy.Next(out int unsafeTo))
+        {
+            buffer.UnsafeToConcat(buffer.Idx, unsafeTo);
+            return false;
+        }
+        int formatsAt = sub + 2 + TT.LSize;
+        uint vf1 = R.U16(t, formatsAt), vf2 = R.U16(t, formatsAt + 2);
+        int len1 = ValueLen(vf1), len2 = ValueLen(vf2);
+        int classDef1 = LT.LOff<TT>(t, sub, formatsAt - sub + 4), classDef2 = LT.LOff<TT>(t, sub, formatsAt - sub + 4 + TT.LSize);
+        int countsAt = formatsAt + 4 + (2 * TT.LSize);
+        uint class1Count = R.U16(t, countsAt), class2Count = R.U16(t, countsAt + 2);
         uint klass1 = ClassDef.Get(t, classDef1, buffer.Cur().Codepoint, cache, 1);
         uint klass2 = ClassDef.Get(t, classDef2, buffer.Info[skippy.Idx].Codepoint, cache, 2);
         if (klass1 >= class1Count || klass2 >= class2Count)
@@ -220,7 +268,7 @@ internal sealed partial class ApplyContext
             return false;
         }
         int recordLen = len1 + len2;
-        int v = sub + 16 + ((int)((klass1 * class2Count) + klass2) * recordLen * 2);
+        int v = countsAt + 4 + ((int)((klass1 * class2Count) + klass2) * recordLen * 2);
         bool appliedFirst = len1 != 0 && ApplyPairValue(vf1, sub, v, ref buffer.CurPos());
         bool appliedSecond = len2 != 0 && ApplyValue(vf2, sub, v + (len1 * 2), ref buffer.Pos[skippy.Idx]);
         if (appliedFirst || appliedSecond)
@@ -240,19 +288,21 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool PairSetApply(int set, uint vf1, uint vf2, int len1, int len2, int pos)
+    /// <summary><c>PairSet::apply</c>: <c>Types::HBUINT</c> count, records of (second glyph, value1, value2).</summary>
+    private bool PairSetApply<TT>(int set, uint vf1, uint vf2, int len1, int len2, int pos)
+        where TT : ILayoutTypes
     {
         Buffer buffer = Buffer;
         ReadOnlySpan<byte> t = T;
-        int recordSize = 2 + ((len1 + len2) * 2);
-        int count = set == 0 ? 0 : R.U16(t, set);
+        int recordSize = TT.Size + ((len1 + len2) * 2);
+        int count = set == 0 ? 0 : (int)TT.U(t, set);
         uint second = buffer.Info[pos].Codepoint;
         int lo = 0, hi = count - 1, record = -1;
         while (lo <= hi)
         {
             int mid = (int)((uint)(lo + hi) >> 1);
-            int r = set + 2 + (mid * recordSize);
-            uint g = R.U16(t, r);
+            int r = set + TT.Size + (mid * recordSize);
+            uint g = TT.U(t, r);
             if (second < g)
             {
                 hi = mid - 1;
@@ -269,8 +319,8 @@ internal sealed partial class ApplyContext
         }
         if (record >= 0)
         {
-            bool appliedFirst = len1 != 0 && ApplyPairValue(vf1, set, record + 2, ref buffer.CurPos());
-            bool appliedSecond = len2 != 0 && ApplyValue(vf2, set, record + 2 + (len1 * 2), ref buffer.Pos[pos]);
+            bool appliedFirst = len1 != 0 && ApplyPairValue(vf1, set, record + TT.Size, ref buffer.CurPos());
+            bool appliedSecond = len2 != 0 && ApplyValue(vf2, set, record + TT.Size + (len1 * 2), ref buffer.Pos[pos]);
             if (appliedFirst || appliedSecond)
             {
                 buffer.UnsafeToBreak(buffer.Idx, pos + 1);
@@ -346,18 +396,25 @@ internal sealed partial class ApplyContext
 
     // ---- Cursive.
 
-    private bool CursivePos(int sub, ushort[]? cache)
+    private bool CursivePos(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => CursivePosFormat1<SmallTypes>(sub, cache),
+        2 => CursivePosFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>CursivePosFormat1_2</c>: format, coverage, <c>Types::ArrayOf</c> (entry, exit) anchor offset records.</summary>
+    private bool CursivePosFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
         Buffer buffer = Buffer;
-        int coverage = Off16(sub, 2);
-        int count = R.U16(t, sub + 4);
+        int coverage = LT.LOff<TT>(t, sub, 2);
+        int countAt = 2 + TT.LSize;
+        uint count = TT.U(t, sub + countAt);
+        int records = countAt + TT.Size;
         int thisIndex = Coverage.Get(t, coverage, buffer.Cur().Codepoint, cache, 0);
-        int entry = (uint)thisIndex < (uint)count ? Off16(sub, 6 + (thisIndex * 4)) : 0;
+        int entry = (uint)thisIndex < count ? LT.Off<TT>(t, sub, records + (thisIndex * 2 * TT.Size)) : 0;
         if (entry == 0)
         {
             return false;
@@ -370,7 +427,7 @@ internal sealed partial class ApplyContext
             return false;
         }
         int prevIndex = Coverage.Get(t, coverage, buffer.Info[skippy.Idx].Codepoint, cache, 0);
-        int exit = (uint)prevIndex < (uint)count ? Off16(sub, 6 + (prevIndex * 4) + 2) : 0;
+        int exit = (uint)prevIndex < count ? LT.Off<TT>(t, sub, records + (prevIndex * 2 * TT.Size) + TT.Size) : 0;
         if (exit == 0)
         {
             buffer.UnsafeToConcatFromOutBuffer(skippy.Idx, buffer.Idx + 1);
@@ -572,22 +629,28 @@ internal sealed partial class ApplyContext
     }
 
     /// <summary><c>MarkArray::apply</c> with an AnchorMatrix at <paramref name="matrix"/>.</summary>
-    private bool MarkArrayApply(int markArray, int markIndex, int glyphIndex, int matrix, uint classCount, int glyphPos)
+    /// <summary>
+    /// <c>MarkArray::apply</c>: a <c>Types::ArrayOf</c> of (class, anchor offset) mark records, and an anchor matrix
+    /// whose row count is <paramref name="rowsSize"/> bytes (<c>Types::HBUINT</c>, or 16-bit for ligature attaches
+    /// and mark2 arrays).
+    /// </summary>
+    private bool MarkArrayApply<TT>(int markArray, int markIndex, int glyphIndex, int matrix, int rowsSize, uint classCount, int glyphPos)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        int record = markArray + 2 + (markIndex * 4);
-        if (markIndex >= R.U16(t, markArray))
+        int record = markArray + TT.Size + (markIndex * (2 + TT.Size));
+        if (markIndex >= TT.U(t, markArray))
         {
             record = -1;
         }
         uint markClass = record < 0 ? 0u : R.U16(t, record);
-        int markAnchor = record < 0 ? 0 : Off16(markArray, record - markArray + 2);
-        int rows = matrix == 0 ? 0 : R.U16(t, matrix);
-        if ((uint)glyphIndex >= (uint)rows || markClass >= classCount)
+        int markAnchor = record < 0 ? 0 : LT.Off<TT>(t, markArray, record - markArray + 2);
+        uint rows = matrix == 0 ? 0 : LT.Value(t, matrix, rowsSize);
+        if ((uint)glyphIndex >= rows || markClass >= classCount)
         {
             return false;
         }
-        int glyphAnchor = Off16(matrix, 2 + (int)(((glyphIndex * classCount) + markClass) * 2));
+        int glyphAnchor = LT.Off<TT>(t, matrix, rowsSize + (int)(((glyphIndex * classCount) + markClass) * TT.Size));
         if (glyphAnchor == 0)
         {
             return false;
@@ -657,20 +720,25 @@ internal sealed partial class ApplyContext
         return true;
     }
 
-    private bool MarkBasePos(int sub, ushort[]? cache)
+    private bool MarkBasePos(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => MarkBasePosFormat1<SmallTypes>(sub, cache),
+        2 => MarkBasePosFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>MarkBasePosFormat1_2</c>: format, mark and base coverages, 16-bit class count, mark and base arrays.</summary>
+    private bool MarkBasePosFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
         Buffer buffer = Buffer;
-        int markIndex = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
+        int markIndex = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (markIndex == Coverage.NotCovered)
         {
             return false;
         }
-        int baseCoverage = Off16(sub, 4);
+        int baseCoverage = LT.LOff<TT>(t, sub, 2 + TT.LSize);
         if (!FindMarkBase(baseCoverage, lig: false, out int idx))
         {
             return false;
@@ -681,23 +749,30 @@ internal sealed partial class ApplyContext
             buffer.UnsafeToConcatFromOutBuffer(idx, buffer.Idx + 1);
             return false;
         }
-        return MarkArrayApply(Off16(sub, 8), markIndex, baseIndex, Off16(sub, 10), R.U16(t, sub + 6), idx);
+        int classCountAt = 2 + (2 * TT.LSize);
+        return MarkArrayApply<TT>(LT.LOff<TT>(t, sub, classCountAt + 2), markIndex, baseIndex, LT.LOff<TT>(t, sub, classCountAt + 2 + TT.LSize), TT.Size,
+            R.U16(t, sub + classCountAt), idx);
     }
 
-    private bool MarkLigPos(int sub, ushort[]? cache)
+    private bool MarkLigPos(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => MarkLigPosFormat1<SmallTypes>(sub, cache),
+        2 => MarkLigPosFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>MarkLigPosFormat1_2</c>: format, mark and ligature coverages, 16-bit class count, mark and ligature arrays.</summary>
+    private bool MarkLigPosFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
         Buffer buffer = Buffer;
-        int markIndex = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
+        int markIndex = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (markIndex == Coverage.NotCovered)
         {
             return false;
         }
-        int ligCoverage = Off16(sub, 4);
+        int ligCoverage = LT.LOff<TT>(t, sub, 2 + TT.LSize);
         if (!FindMarkBase(ligCoverage, lig: true, out int idx))
         {
             return false;
@@ -708,8 +783,9 @@ internal sealed partial class ApplyContext
             buffer.UnsafeToConcatFromOutBuffer(idx, buffer.Idx + 1);
             return false;
         }
-        int ligArray = Off16(sub, 10);
-        int ligAttach = ligArray != 0 && ligIndex < R.U16(t, ligArray) ? Off16(ligArray, 2 + (ligIndex * 2)) : 0;
+        int classCountAt = 2 + (2 * TT.LSize);
+        int ligArray = LT.LOff<TT>(t, sub, classCountAt + 2 + TT.LSize);
+        int ligAttach = ligArray != 0 && ligIndex < TT.U(t, ligArray) ? LT.Off<TT>(t, ligArray, TT.Size + (ligIndex * TT.Size)) : 0;
         int compCount = ligAttach == 0 ? 0 : R.U16(t, ligAttach);
         if (compCount == 0)
         {
@@ -722,18 +798,23 @@ internal sealed partial class ApplyContext
         int compIndex = ligId != 0 && ligId == markId && markComp > 0
             ? (int)Math.Min((uint)compCount, markComp) - 1
             : compCount - 1;
-        return MarkArrayApply(Off16(sub, 8), markIndex, compIndex, ligAttach, R.U16(t, sub + 6), idx);
+        return MarkArrayApply<TT>(LT.LOff<TT>(t, sub, classCountAt + 2), markIndex, compIndex, ligAttach, 2, R.U16(t, sub + classCountAt), idx);
     }
 
-    private bool MarkMarkPos(int sub, ushort[]? cache)
+    private bool MarkMarkPos(int sub, ushort[]? cache) => R.U16(T, sub) switch
+    {
+        1 => MarkMarkPosFormat1<SmallTypes>(sub, cache),
+        2 => MarkMarkPosFormat1<MediumTypes>(sub, cache),
+        _ => false,
+    };
+
+    /// <summary><c>MarkMarkPosFormat1_2</c>: format, mark1 and mark2 coverages, 16-bit class count, mark1 and mark2 arrays.</summary>
+    private bool MarkMarkPosFormat1<TT>(int sub, ushort[]? cache)
+        where TT : ILayoutTypes
     {
         ReadOnlySpan<byte> t = T;
-        if (R.U16(t, sub) != 1)
-        {
-            return false;
-        }
         Buffer buffer = Buffer;
-        int mark1Index = Coverage.Get(t, Off16(sub, 2), buffer.Cur().Codepoint, cache, 0);
+        int mark1Index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2), buffer.Cur().Codepoint, cache, 0);
         if (mark1Index == Coverage.NotCovered)
         {
             return false;
@@ -762,12 +843,14 @@ internal sealed partial class ApplyContext
             buffer.UnsafeToConcatFromOutBuffer(skippy.Idx, buffer.Idx + 1);
             return false;
         }
-        int mark2Index = Coverage.Get(t, Off16(sub, 4), buffer.Info[j].Codepoint);
+        int mark2Index = Coverage.Get(t, LT.LOff<TT>(t, sub, 2 + TT.LSize), buffer.Info[j].Codepoint);
         if (mark2Index == Coverage.NotCovered)
         {
             buffer.UnsafeToConcatFromOutBuffer(skippy.Idx, buffer.Idx + 1);
             return false;
         }
-        return MarkArrayApply(Off16(sub, 8), mark1Index, mark2Index, Off16(sub, 10), R.U16(t, sub + 6), j);
+        int classCountAt = 2 + (2 * TT.LSize);
+        return MarkArrayApply<TT>(LT.LOff<TT>(t, sub, classCountAt + 2), mark1Index, mark2Index, LT.LOff<TT>(t, sub, classCountAt + 2 + TT.LSize), 2,
+            R.U16(t, sub + classCountAt), j);
     }
 }

@@ -61,7 +61,7 @@ public static partial class OtLayoutInfo
         count = 0;
         Gdef gdef = face.Ot.Gdef;
         ReadOnlySpan<byte> t = gdef.Table;
-        int list = t.Length >= 12 ? R.U16(t, 6) : 0;
+        int list = gdef.AttachList;
         int index = list == 0 ? Coverage.NotCovered : Coverage.Get(t, LayoutClosure.Off16(t, list, 0), glyph);
         if (index == Coverage.NotCovered)
         {
@@ -81,13 +81,12 @@ public static partial class OtLayoutInfo
         count = 0;
         Gdef gdef = font.Face.Ot.Gdef;
         ReadOnlySpan<byte> t = gdef.Table;
-        int list = t.Length >= 12 ? R.U16(t, 8) : 0;
-        int index = list == 0 ? Coverage.NotCovered : Coverage.Get(t, LayoutClosure.Off16(t, list, 0), glyph);
-        if (index == Coverage.NotCovered)
+        int list = gdef.LigCaretList;
+        int ligGlyph = gdef.LigCaretListMedium ? LigGlyph<MediumTypes>(t, list, glyph) : LigGlyph<SmallTypes>(t, list, glyph);
+        if (ligGlyph < 0)
         {
             return 0;
         }
-        int ligGlyph = index < R.U16(t, list + 2) ? LayoutClosure.Off16(t, list, 4 + (index * 2)) : 0;
         int total = ligGlyph == 0 ? 0 : R.U16(t, ligGlyph);
         if ((uint)start < (uint)total)
         {
@@ -98,6 +97,18 @@ public static partial class OtLayoutInfo
             }
         }
         return total;
+    }
+
+    /// <summary><c>LigCaretList&lt;Types&gt;</c>: the LigGlyph of <paramref name="glyph"/>, 0 for a null one, -1 when not covered.</summary>
+    private static int LigGlyph<TT>(ReadOnlySpan<byte> t, int list, uint glyph)
+        where TT : ILayoutTypes
+    {
+        int index = list == 0 ? Coverage.NotCovered : Coverage.Get(t, LT.LOff<TT>(t, list, 0), glyph);
+        if (index == Coverage.NotCovered)
+        {
+            return -1;
+        }
+        return index < TT.U(t, list + TT.LSize) ? LT.Off<TT>(t, list, TT.LSize + TT.Size + (index * TT.Size)) : 0;
     }
 
     private static int CaretValue(Font font, Direction direction, uint glyph, Gdef gdef, int cv)

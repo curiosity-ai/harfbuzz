@@ -210,29 +210,53 @@ public sealed class Face
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(w, cff ? OpenTypeFontFile.CffTag : OpenTypeFontFile.TrueTypeTag);
         int n = tags.Length;
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[4..], (ushort)n);
-        // BinSearchArrayOf header: searchRange, entrySelector, rangeShift (in units of 16-byte records).
-        int entrySelector = n == 0 ? 0 : 31 - System.Numerics.BitOperations.LeadingZeroCount((uint)n);
-        int searchRange = n == 0 ? 0 : 16 << entrySelector;
+        // BinSearchHeader: entrySelector = max (1, bit_storage (n)) - 1, in units of 16-byte records.
+        int entrySelector = Math.Max(1, 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)n)) - 1;
+        int searchRange = 16 << entrySelector;
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[6..], (ushort)searchRange);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[8..], (ushort)entrySelector);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[10..], (ushort)((n * 16) - searchRange));
-        int offset = 12 + (n * 16);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(w[10..], (ushort)(n * 16 > searchRange ? (n * 16) - searchRange : 0));
+        int dirEnd = 12 + (n * 16);
+        int offset = dirEnd;
+        var records = new (uint Tag, uint CheckSum, uint Offset, uint Length)[n];
+        int checksumAdjustment = -1;
         for (int i = 0; i < n; i++)
         {
             ReadOnlySpan<byte> t = tables[tags[i]].Span;
-            Span<byte> rec = w.Slice(12 + (i * 16), 16);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec, tags[i]);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[4..], CalcChecksum(t));
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[8..], (uint)offset);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[12..], (uint)t.Length);
+            int start = offset;
             t.CopyTo(w[offset..]);
             offset += (t.Length + 3) & ~3;
+            if (tags[i] == OtTags.Head && offset - start >= 54)
+            {
+                checksumAdjustment = start + 8;
+                w.Slice(checksumAdjustment, 4).Clear();
+            }
+            records[i] = (tags[i], CalcChecksum(w[start..offset]), (uint)start, (uint)t.Length);
+        }
+        // The table records are sorted by tag (TableRecord::qsort), the data stays in table order.
+        Array.Sort(records, (x, y) => x.Tag.CompareTo(y.Tag));
+        for (int i = 0; i < n; i++)
+        {
+            Span<byte> rec = w.Slice(12 + (i * 16), 16);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec, records[i].Tag);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[4..], records[i].CheckSum);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[8..], records[i].Offset);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(rec[12..], records[i].Length);
+        }
+        if (checksumAdjustment >= 0)
+        {
+            uint sum = CalcChecksum(w[..dirEnd]);
+            foreach (var r in records)
+            {
+                sum += r.CheckSum;
+            }
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(w[checksumAdjustment..], 0xB1B0AFBAu - sum);
         }
         return buf;
     }
 
     /// <summary><c>CheckSum::CalcTableChecksum</c>: the sum of the big-endian 32-bit words, zero-padded.</summary>
-    private static uint CalcChecksum(ReadOnlySpan<byte> t)
+    internal static uint CalcChecksum(ReadOnlySpan<byte> t)
     {
         uint sum = 0;
         int i = 0;

@@ -260,80 +260,14 @@ public static class Subsetter
 
 internal delegate bool SubsetTableHandler(SubsetContext c);
 
-/// <summary>Assembles a font file from tables (<c>_hb_face_builder_data_reference_blob</c>).</summary>
+/// <summary>Assembles the subset font file through a builder face (<c>_hb_face_builder_data_reference_blob</c>).</summary>
 internal static class FaceBuilder
 {
     public static byte[]? Build(Dictionary<uint, byte[]> tables)
     {
-        long faceLength = (tables.Count * 16L) + 12;
-        foreach (byte[] t in tables.Values) faceLength += (t.Length + 3) & ~3L;
-        if (faceLength >= 1L << 31) return null;
-
-        bool isCff = tables.ContainsKey(OtTags.Cff) || tables.ContainsKey(OtTags.Cff2);
-        uint sfntTag = isCff ? OtTags.T("OTTO") : 0x00010000u;
-        List<(uint Tag, byte[] Data)> sorted = [.. tables.Select(kv => (kv.Key, kv.Value))];
-        sorted.Sort((a, b) =>
-        {
-            if (a.Data.Length != b.Data.Length) return a.Data.Length < b.Data.Length ? -1 : 1;
-            return a.Tag.CompareTo(b.Tag);
-        });
-
-        byte[] buf = new byte[faceLength];
-        Span<byte> o = buf;
-        int n = sorted.Count;
-        PutU32(o, 0, sfntTag);
-        PutU16(o, 4, (uint)n);
-        int entrySelector = Math.Max(1, CmapSubset.BitLength((uint)n)) - 1;
-        int searchRange = 16 * (1 << entrySelector);
-        PutU16(o, 6, (uint)searchRange);
-        PutU16(o, 8, (uint)entrySelector);
-        PutU16(o, 10, (uint)(n * 16 > searchRange ? (16 * n) - searchRange : 0));
-        int dirEnd = 12 + (16 * n);
-        int head = dirEnd;
-        (uint Tag, uint Checksum, uint Offset, uint Length)[] recs = new (uint, uint, uint, uint)[n];
-        int checksumAdjustment = -1;
-        for (int i = 0; i < n; i++)
-        {
-            (uint tag, byte[] data) = sorted[i];
-            int start = head;
-            data.CopyTo(buf, start);
-            head += data.Length;
-            head = (head + 3) & ~3;
-            if (tag == OtTags.Head && head - start >= 54)
-            {
-                checksumAdjustment = start + 8;
-                PutU32(o, checksumAdjustment, 0);
-            }
-            recs[i] = (tag, Checksum(o.Slice(start, head - start)), (uint)start, (uint)data.Length);
-        }
-        Array.Sort(recs, (a, b) => a.Tag.CompareTo(b.Tag));
-        for (int i = 0; i < n; i++)
-        {
-            int r = 12 + (16 * i);
-            PutU32(o, r, recs[i].Tag);
-            PutU32(o, r + 4, recs[i].Checksum);
-            PutU32(o, r + 8, recs[i].Offset);
-            PutU32(o, r + 12, recs[i].Length);
-        }
-        if (checksumAdjustment >= 0)
-        {
-            uint sum = Checksum(o[..dirEnd]);
-            foreach (var r in recs) sum += r.Checksum;
-            PutU32(o, checksumAdjustment, 0xB1B0AFBAu - sum);
-        }
-        return head == buf.Length ? buf : buf[..head];
+        Face builder = Face.CreateBuilder();
+        foreach ((uint tag, byte[] data) in tables) builder.BuilderAddTable(new Tag(tag), data);
+        ReadOnlyMemory<byte> blob = builder.ReferenceBlob();
+        return blob.IsEmpty ? null : blob.ToArray();
     }
-
-    internal static uint Checksum(ReadOnlySpan<byte> d)
-    {
-        uint sum = 0;
-        int words = d.Length / 4;
-        for (int i = 0; i < words; i++) sum += R.U32(d, i * 4);
-        int rem = d.Length & 3;
-        for (int i = 0; i < rem; i++) sum += (uint)d[(words * 4) + i] << (24 - (8 * i));
-        return sum;
-    }
-
-    private static void PutU32(Span<byte> o, int p, uint v) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(o[p..], v);
-    private static void PutU16(Span<byte> o, int p, uint v) => System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(o[p..], (ushort)v);
 }

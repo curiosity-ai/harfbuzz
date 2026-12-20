@@ -88,7 +88,7 @@ public sealed class SubsetGlyfTests
       hb_face_destroy (face);
     }
 
-    [Fact(Skip = "beyond-64k MAXP/GLYF/LOCA are not supported yet")]
+    [Fact]
         public void test_subset_GLYF_high_gid(){
       byte[] MAXP_data = [0, 0, 80, 0, 1, 0, 2, 0];
       byte[] head_data = CBytes(54, [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 95, 15, 60, 245, 0, 0, 3, 232, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]);

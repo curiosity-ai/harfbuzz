@@ -548,7 +548,7 @@ public sealed class SubsetCmapTests
 
       hb_face_destroy (face);
     }
-    [Fact(Skip = "beyond-64k MAXP and cmap format 15 are not supported yet")]
+    [Fact]
         public void test_subset_cmap_format15(){
       byte[] MAXP_data = [0, 0, 80, 0, 1, 0, 2, 0];
       byte[] cmap_data = [

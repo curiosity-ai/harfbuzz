@@ -90,7 +90,8 @@ internal static class BasicTables
         public MtxAccelerator(Face face, uint tableTag, uint headerTag, bool horizontal)
         {
             ReadOnlySpan<byte> hea = face.Table(headerTag);
-            uint numLong = HeaSanitize(hea) ? R.U16(hea, 34) : 0u;
+            bool big = IsUpperHea(headerTag);
+            uint numLong = HeaSanitize(hea, big) ? big ? R.U32(hea, 34) : R.U16(hea, 34) : 0u;
             _table = face.Table(tableTag).ToArray();
             _defaultAdvance = horizontal ? (uint)face.Upem / 2 : (uint)face.Upem;
             uint len = (uint)_table.Length;
@@ -121,7 +122,10 @@ internal static class BasicTables
         }
     }
 
-    internal static bool HeaSanitize(ReadOnlySpan<byte> t) => t.Length >= 36 && R.U16(t, 0) == 1;
+    /// <summary><c>_hea::sanitize</c>: HHEA/VHEA (MediumTypes) have a 32-bit numberOfLongMetrics.</summary>
+    internal static bool HeaSanitize(ReadOnlySpan<byte> t, bool big = false) => t.Length >= (big ? 38 : 36) && R.U16(t, 0) == 1;
+
+    private static bool IsUpperHea(uint tag) => tag == OtTags.T("HHEA") || tag == OtTags.T("VHEA");
 
     public static bool HmtxSubset(SubsetContext c) => MtxSubset(c, true);
 
@@ -174,10 +178,18 @@ internal static class BasicTables
     {
         SubsetPlan plan = c.Plan;
         ReadOnlySpan<byte> src = plan.Source.Table(headerTag);
-        if (!HeaSanitize(src)) return false;
+        bool big = IsUpperHea(headerTag);
+        if (!HeaSanitize(src, big)) return false;
         byte[] t = src.ToArray();
-        PutU16(t, 34, numLongMetrics);
-        if ((ushort)numLongMetrics != numLongMetrics) c.Serializer.Err(SerializeError.IntOverflow);
+        if (big)
+        {
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(t.AsSpan(34), numLongMetrics);
+        }
+        else
+        {
+            PutU16(t, 34, numLongMetrics);
+            if ((ushort)numLongMetrics != numLongMetrics) c.Serializer.Err(SerializeError.IntOverflow);
+        }
 
         if (plan.HasNormalizedCoords)
         {

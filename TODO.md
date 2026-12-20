@@ -439,7 +439,11 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       7 skipped with reasons (2 need CFF2 partial instancing / the CFF1 downgrade, 4 beyond-64k tables, 1 non-lazy GPOS sanitize)
 - [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
       instancer); `hb_subset_depend_from_face_or_fail`
-- [ ] Beyond-64k tables (GLYF/LOCA/HMTX/HHEA/MAXP, cmap 15), non-lazy GPOS sanitize before subsetting
+- [x] Beyond-64k tables: HHEA/VHEA with their 32-bit numberOfLongMetrics (HMTX/VMTX subset), GLYF/LOCA/MAXP and
+      cmap 15 (on the merged beyond-64k reading); the 4 beyond-64k API tests pass. `Face.ReferenceBlob` now sorts
+      the table directory by tag and sets head.checkSumAdjustment (as `serialize_single`), and the subsetter
+      assembles its output through `Face.CreateBuilder` (its private face builder is gone)
+- [ ] Non-lazy GPOS sanitize before subsetting
 - [ ] Private readers to unify later with the public table APIs: CFF1 accelerator
       (`Subset/Cff/Cff1Subset.cs`), STAT/fvar/CPAL name id collection (`SubsetPlanLayout.cs`), cmap
       (`Tables/CmapSubset.cs`), GDEF helpers (`Layout/GdefSubset.cs`), ItemVariationStore/DeltaSetIndexMap

@@ -161,7 +161,7 @@ public sealed class SubsetHmtxTests
       return value;
     }
 
-    [Fact(Skip = "beyond-64k HHEA/HMTX/VHEA/VMTX tables are not subset yet")]
+    [Fact]
         public void test_subset_hybrid_hmtx(){
       byte[] maxp_data = [0x00, 0x00, 0x50, 0x00, 0x00, 0x03, 0];
       byte[] MAXP_data = [0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x03, 0];
@@ -277,7 +277,7 @@ public sealed class SubsetHmtxTests
       return instance!;
     }
 
-    [Fact(Skip = "beyond-64k HHEA/HMTX tables are not subset yet")]
+    [Fact]
         public void test_subset_upper_hmtx_after_glyf(){
       Face source = hb_test_open_font_file ("fonts/SourceSansVariable-Roman.abc.ttf");
       Face upper_source = create_upper_metrics_face (source);

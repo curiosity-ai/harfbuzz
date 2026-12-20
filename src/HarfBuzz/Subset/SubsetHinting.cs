@@ -168,7 +168,7 @@ internal static class SubsetHinting
     private static (uint, uint) TableId(Face face, uint tag)
     {
         ReadOnlySpan<byte> t = face.Table(tag);
-        return t.Length == 0 ? (0, 0) : (FaceBuilder.Checksum(t), (uint)t.Length);
+        return t.Length == 0 ? (0, 0) : (Face.CalcChecksum(t), (uint)t.Length);
     }
 
     private static bool MatchesIds(Face face)

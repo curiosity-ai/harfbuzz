@@ -69,14 +69,3 @@ internal sealed class GlyfInstancer
         return false;
     }
 }
-
-internal static class Repacker
-{
-    public static byte[]? ResolveOverflows(IReadOnlyList<SerializeObject?> graph, byte[] buf, uint tag)
-    {
-        _ = graph;
-        _ = buf;
-        _ = tag;
-        return null;
-    }
-}

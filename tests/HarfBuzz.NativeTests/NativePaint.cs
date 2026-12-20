@@ -132,6 +132,13 @@ public sealed unsafe partial class NativeFont
 
     public void SetPpem(uint x, uint y) => PaintNative.hb_font_set_ppem(_font.Handle, x, y);
 
+    /// <summary><c>hb_font_set_synthetic_slant</c> and <c>hb_font_set_synthetic_bold</c>.</summary>
+    public void SetSynthetic(float slant, float xEmbolden, float yEmbolden, bool inPlace)
+    {
+        PaintNative.hb_font_set_synthetic_slant(_font.Handle, slant);
+        PaintNative.hb_font_set_synthetic_bold(_font.Handle, xEmbolden, yEmbolden, inPlace ? 1 : 0);
+    }
+
     /// <summary>Sets variations such as <c>wght=700</c> as <c>(tag, value)</c> pairs.</summary>
     public void SetVariations(ReadOnlySpan<(uint Tag, float Value)> variations)
     {
@@ -369,6 +376,12 @@ internal static unsafe partial class PaintNative
 
     [LibraryImport(Lib)]
     public static partial void hb_font_set_ppem(nint font, uint x, uint y);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_font_set_synthetic_slant(nint font, float slant);
+
+    [LibraryImport(Lib)]
+    public static partial void hb_font_set_synthetic_bold(nint font, float xEmbolden, float yEmbolden, int inPlace);
 
     [LibraryImport(Lib)]
     public static partial void hb_font_set_variations(nint font, void* variations, uint count);

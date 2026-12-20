@@ -284,6 +284,6 @@ public sealed class VerticalKerningTests
         System.IO.Directory.CreateDirectory(dir);
         File.WriteAllLines(Path.Combine(dir, "native-vertical-kerning.txt"), [summary, "", .. failures]);
         TestContext.Current.SendDiagnosticMessage(summary);
-        Assert.True(failures.Count <= Baseline, summary + "\n" + string.Join('\n', failures.Take(10)));
+        Assert.True(failures.Count <= Baselines.For(Baseline), summary + "\n" + string.Join('\n', failures.Take(10)));
     }
 }

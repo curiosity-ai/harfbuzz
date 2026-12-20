@@ -28,10 +28,10 @@ internal struct HbExtents(float xMin, float yMin, float xMax, float yMax)
             this = o;
             return;
         }
-        XMin = MathF.Min(XMin, o.XMin);
-        YMin = MathF.Min(YMin, o.YMin);
-        XMax = MathF.Max(XMax, o.XMax);
-        YMax = MathF.Max(YMax, o.YMax);
+        XMin = HbMin(XMin, o.XMin);
+        YMin = HbMin(YMin, o.YMin);
+        XMax = HbMax(XMax, o.XMax);
+        YMax = HbMax(YMax, o.YMax);
     }
 
     public void Intersect(in HbExtents o)
@@ -41,10 +41,10 @@ internal struct HbExtents(float xMin, float yMin, float xMax, float yMax)
             this = Void;
             return;
         }
-        XMin = MathF.Max(XMin, o.XMin);
-        YMin = MathF.Max(YMin, o.YMin);
-        XMax = MathF.Min(XMax, o.XMax);
-        YMax = MathF.Min(YMax, o.YMax);
+        XMin = HbMax(XMin, o.XMin);
+        YMin = HbMax(YMin, o.YMin);
+        XMax = HbMin(XMax, o.XMax);
+        YMax = HbMin(YMax, o.YMax);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -57,13 +57,20 @@ internal struct HbExtents(float xMin, float yMin, float xMax, float yMax)
         }
         else
         {
-            // hb_min/hb_max: a < b ? a : b (not MathF.Min, which differs for NaN).
-            XMin = x < XMin ? x : XMin;
-            YMin = y < YMin ? y : YMin;
-            XMax = x > XMax ? x : XMax;
-            YMax = y > YMax ? y : YMax;
+            XMin = HbMin(XMin, x);
+            YMin = HbMin(YMin, y);
+            XMax = HbMax(XMax, x);
+            YMax = HbMax(YMax, y);
         }
     }
+
+    /// <summary><c>hb_min (a, b)</c>: <c>a &lt;= b ? a : b</c>, so a NaN on either side gives <paramref name="b"/> (not MathF.Min).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float HbMin(float a, float b) => a <= b ? a : b;
+
+    /// <summary><c>hb_max (a, b)</c>: <c>a &gt;= b ? a : b</c>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float HbMax(float a, float b) => a >= b ? a : b;
 
     /// <summary><c>to_glyph_extents</c>: rounded (half away from zero), y down from the top.</summary>
     public readonly GlyphExtents ToGlyphExtents()

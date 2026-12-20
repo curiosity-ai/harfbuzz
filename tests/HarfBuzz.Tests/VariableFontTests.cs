@@ -146,4 +146,44 @@ public class VariableFontTests
         }
         Assert.Equal(expected, fvar.Normalize(design));
     }
+
+    /// <summary>
+    /// Outlines are bit-identical to HarfBuzz 15.2's floats: gvar tuples that apply to all points (with no private
+    /// point numbers anywhere) add straight onto the points one tuple at a time (<c>decompile_deltas_add_to_points</c>),
+    /// and VARC leaves are scaled first and then transformed point by point (<c>hb_transforming_pen</c>) with
+    /// <c>translate</c>'s <c>x0 += xx * x + xy * y</c>. Expected bits from scripts like the GPU oracle's, against 15.2.
+    /// </summary>
+    [Fact]
+    public void OutlinesAreBitIdenticalToHarfBuzz()
+    {
+        var gvar = new Font(new Face(ApiFontBytes("varc-ac00-ac01.ttf")));
+        gvar.SetVariationCoordsNormalized([5000, -3000, 2000, 1000, -7000]);
+        Assert.Equal(["Q 43c14184 42eec988 43e10322 434e6aeb", "Q 44006260 4392b889 4408bc4f 43ca1650"], Bits(gvar, 4)[2..4]);
+        var varc = new Font(new Face(ApiFontBytes("varc-6868.ttf")));
+        Assert.Equal("M 43e358bf 440fa9bc", Bits(varc, 1)[0]);
+    }
+
+    private static List<string> Bits(Font font, uint glyph)
+    {
+        var sink = new BitsSink { Lines = [] };
+        font.DrawGlyph(glyph, ref sink);
+        return sink.Lines;
+    }
+
+    private struct BitsSink : IGlyphOutlineSink
+    {
+        public List<string> Lines;
+
+        private static string B(float f) => BitConverter.SingleToUInt32Bits(f).ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
+
+        public readonly void MoveTo(float x, float y) => Lines.Add($"M {B(x)} {B(y)}");
+
+        public readonly void LineTo(float x, float y) => Lines.Add($"L {B(x)} {B(y)}");
+
+        public readonly void QuadraticTo(float cx, float cy, float x, float y) => Lines.Add($"Q {B(cx)} {B(cy)} {B(x)} {B(y)}");
+
+        public readonly void CubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) => Lines.Add($"C {B(c1x)} {B(c1y)} {B(c2x)} {B(c2y)} {B(x)} {B(y)}");
+
+        public readonly void Close() => Lines.Add("Z");
+    }
 }

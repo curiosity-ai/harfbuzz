@@ -8,11 +8,11 @@ internal static class OtTags
 {
     public static uint T(string s) => ((uint)s[0] << 24) | ((uint)s[1] << 16) | ((uint)s[2] << 8) | s[3];
 
-    public static readonly uint Head = T("head"), Maxp = T("maxp"), Cmap = T("cmap"), Hmtx = T("hmtx"), Hhea = T("hhea"),
+    public static readonly uint Head = T("head"), Maxp = T("maxp"), Cmap = T("cmap"), Dmap = T("DMAP"), Hmtx = T("hmtx"), Hhea = T("hhea"),
         Vmtx = T("vmtx"), Vhea = T("vhea"), Os2 = T("OS/2"), Post = T("post"), Glyf = T("glyf"), Loca = T("loca"),
         Cff = T("CFF "), Cff2 = T("CFF2"), Vorg = T("VORG"), Gdef = T("GDEF"), Gsub = T("GSUB"), Gpos = T("GPOS"),
         Kern = T("kern"), Morx = T("morx"), Mort = T("mort"), Kerx = T("kerx"), Trak = T("trak"), Ankr = T("ankr"),
-        Fvar = T("fvar"), Avar = T("avar"), Gvar = T("gvar"), Hvar = T("HVAR"), Vvar = T("VVAR"), Mvar = T("MVAR"),
+        Fvar = T("fvar"), Avar = T("avar"), Gvar = T("gvar"), Hvar = T("HVAR"), Vvar = T("VVAR"), Mvar = T("MVAR"), Varc = T("VARC"),
         Name = T("name"), Sbix = T("sbix"), Cbdt = T("CBDT"), Cblc = T("CBLC"), Colr = T("COLR"), Cpal = T("CPAL"),
         Base = T("BASE"), Math = T("MATH"), Feat = T("feat"), Ltag = T("ltag");
 }
@@ -115,7 +115,59 @@ internal sealed class OtFace
     private int _avarState;
     private int _svgState;
 
-    private int _colrState, _cpalState, _sbixState, _gvarState;
+    private int _colrState, _cpalState, _sbixState, _gvarState, _varcState, _hvarState, _vvarState, _mvarState;
+
+    /// <summary>The HVAR table as <c>hmtx_accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Hvar
+    {
+        get
+        {
+            if (_hvarState == 0)
+            {
+                _hvarState = Var.Hvar.Sanitize(Face.Table(OtTags.Hvar), vertical: false) ? 1 : 2;
+            }
+            return _hvarState == 1 ? Face.Table(OtTags.Hvar) : default;
+        }
+    }
+
+    /// <summary>The VVAR table as <c>vmtx_accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Vvar
+    {
+        get
+        {
+            if (_vvarState == 0)
+            {
+                _vvarState = Var.Hvar.Sanitize(Face.Table(OtTags.Vvar), vertical: true) ? 1 : 2;
+            }
+            return _vvarState == 1 ? Face.Table(OtTags.Vvar) : default;
+        }
+    }
+
+    /// <summary>The MVAR table as <c>face->table.MVAR</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Mvar
+    {
+        get
+        {
+            if (_mvarState == 0)
+            {
+                _mvarState = Var.Mvar.Sanitize(Face.Table(OtTags.Mvar)) ? 1 : 2;
+            }
+            return _mvarState == 1 ? Face.Table(OtTags.Mvar) : default;
+        }
+    }
+
+    /// <summary>The VARC table as <c>VARC::accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Varc
+    {
+        get
+        {
+            if (_varcState == 0)
+            {
+                _varcState = OT.Varc.Sanitize(Face.Table(OtTags.Varc)) ? 1 : 2;
+            }
+            return _varcState == 1 ? Face.Table(OtTags.Varc) : default;
+        }
+    }
 
     /// <summary>The gvar table as <c>gvar::accelerator_t</c> holds it: empty when <c>gvar::sanitize_shallow</c> rejects it.</summary>
     public ReadOnlySpan<byte> Gvar
@@ -464,7 +516,6 @@ internal sealed class PostNames
     private readonly int[] _indexToOffset = [];
     private readonly int _pool;
     private readonly int _numIndices;
-    private Dictionary<string, uint>? _byName;
 
     public PostNames(Face face)
     {
@@ -520,28 +571,108 @@ internal sealed class PostNames
         return len == 0 ? null : System.Text.Encoding.Latin1.GetString(t.Slice(at + 1, len));
     }
 
+    /// <summary>
+    /// <c>post::accelerator_t::get_glyph_from_name</c>: a binary search over the glyphs sorted by name (by length,
+    /// then bytes) with HarfBuzz's own unstable sort, so a name the font repeats finds the glyph HarfBuzz finds.
+    /// </summary>
     public bool TryFind(ReadOnlySpan<char> name, out uint glyph)
     {
         glyph = 0;
-        if (_version is not (0x00010000 or 0x00020000))
+        int count = _version == 0x00010000 ? StaticTables.MacGlyphNames.Length : _version == 0x00020000 ? _numIndices : 0;
+        if (count == 0 || name.IsEmpty)
         {
             return false;
         }
-        var map = _byName;
-        if (map is null)
+        byte[][] names = _sortedNames ?? Interlocked.CompareExchange(ref _sortedNames, SortNames(count), null) ?? _sortedNames!;
+        ushort[] gids = _sortedGids!;
+        // The caller's name as bytes: names are Latin-1 here, as they are decoded.
+        Span<byte> key = name.Length <= 256 ? stackalloc byte[name.Length] : new byte[name.Length];
+        for (int i = 0; i < name.Length; i++)
         {
-            map = new Dictionary<string, uint>(StringComparer.Ordinal);
-            uint count = _version == 0x00010000 ? (uint)StaticTables.MacGlyphNames.Length : (uint)_numIndices;
-            for (uint g = 0; g < count; g++)
-            {
-                if (Get(g) is { } n)
-                {
-                    map.TryAdd(n, g);
-                }
-            }
-            _byName = map;
+            key[i] = name[i] <= 0xFF ? (byte)name[i] : (byte)'?';
         }
-        return map.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out glyph);
+        // hb_bsearch with cmp_key: name (o).cmp (key).
+        int min = 0, max = count - 1;
+        while (min <= max)
+        {
+            int mid = (int)(((uint)min + (uint)max) / 2);
+            int c = CompareNames(key, names[mid]);
+            if (c < 0)
+            {
+                max = mid - 1;
+            }
+            else if (c > 0)
+            {
+                min = mid + 1;
+            }
+            else
+            {
+                glyph = gids[mid];
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The names in sorted order, and their glyphs (gids_sorted_by_name).
+    private byte[][]? _sortedNames;
+    private ushort[]? _sortedGids;
+
+    /// <summary><c>hb_bytes_t::cmp</c> as <c>a.cmp (b)</c> is used for sorting: by length, then <c>memcmp</c>.</summary>
+    private static int CompareNames(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) =>
+        a.Length != b.Length ? a.Length - b.Length : a.SequenceCompareTo(b);
+
+    private readonly struct NameOrder(byte[][] names) : HbSort.IComparer<ushort>
+    {
+        public int Compare(in ushort a, in ushort b) => CompareNames(names[a], names[b]);
+    }
+
+    private byte[][] SortNames(int count)
+    {
+        var byGlyph = new byte[count][];
+        for (int g = 0; g < count; g++)
+        {
+            byGlyph[g] = NameBytes((uint)g);
+        }
+        var gids = new ushort[count];
+        for (int i = 0; i < count; i++)
+        {
+            gids[i] = (ushort)i;
+        }
+        HbSort.Sort(gids.AsSpan(), new NameOrder(byGlyph));
+        var sorted = new byte[count][];
+        for (int i = 0; i < count; i++)
+        {
+            sorted[i] = byGlyph[gids[i]];
+        }
+        _sortedGids = gids;
+        return sorted;
+    }
+
+    /// <summary><c>find_glyph_name</c>: the name's bytes, empty when there is none.</summary>
+    private byte[] NameBytes(uint glyph)
+    {
+        if (_version == 0x00010000)
+        {
+            return glyph < StaticTables.MacGlyphNames.Length ? System.Text.Encoding.Latin1.GetBytes(StaticTables.MacGlyphNames[glyph]) : [];
+        }
+        if (glyph >= _numIndices)
+        {
+            return [];
+        }
+        ReadOnlySpan<byte> t = _face.Table(OtTags.Post);
+        int index = R.U16(t, 34 + ((int)glyph * 2));
+        if (index < StaticTables.MacGlyphNames.Length)
+        {
+            return System.Text.Encoding.Latin1.GetBytes(StaticTables.MacGlyphNames[index]);
+        }
+        index -= StaticTables.MacGlyphNames.Length;
+        if (index >= _indexToOffset.Length)
+        {
+            return [];
+        }
+        int at = _pool + _indexToOffset[index];
+        return t.Slice(at + 1, t[at]).ToArray();
     }
 }
 
@@ -577,9 +708,26 @@ internal sealed partial class CmapAccelerator
         return cache;
     }
 
+    /// <summary>
+    /// <c>cmap_accelerator_t</c>: a DMAP table (a cmap-format table that overrides the cmap) is consulted first,
+    /// for nominal and variation glyphs; null when the face has no usable DMAP.
+    /// </summary>
+    private readonly CmapAccelerator? _dmap;
+
     public CmapAccelerator(Face face, int fontPage)
+        : this(face, fontPage, OtTags.Cmap)
     {
-        _cmap = face.ReferenceTable(new Tag(OtTags.Cmap));
+        var dmap = new CmapAccelerator(face, fontPage, OtTags.Dmap);
+        if (!dmap._cmap.IsEmpty)
+        {
+            _dmap = dmap;
+        }
+    }
+
+    /// <summary><c>cmap::accelerator_t (face, table_tag)</c>.</summary>
+    private CmapAccelerator(Face face, int fontPage, uint tableTag)
+    {
+        _cmap = face.ReferenceTable(new Tag(tableTag));
         if (!Sanitize(_cmap.Span))
         {
             _cmap = ReadOnlyMemory<byte>.Empty;
@@ -777,6 +925,10 @@ internal sealed partial class CmapAccelerator
 
     public bool GetNominalGlyph(uint unicode, out uint glyph)
     {
+        if (_dmap is not null && _dmap.GetNominalGlyph(unicode, out glyph))
+        {
+            return true;
+        }
         uint v = _cache[unicode & 0xFF];
         // An empty entry (all ones) never matches: its tag 0xFFFF is above any 13-bit code point tag.
         if (((unicode >> 21) | ((v >> 16) ^ (unicode >> 8))) == 0)
@@ -846,7 +998,13 @@ internal sealed partial class CmapAccelerator
 
     public bool GetVariationGlyph(uint unicode, uint selector, out uint glyph)
     {
-        switch (GetGlyphVariant(unicode, selector, out glyph))
+        glyph = 0;
+        Variant result = _dmap is null ? Variant.NotFound : _dmap.GetGlyphVariant(unicode, selector, out glyph);
+        if (result == Variant.NotFound)
+        {
+            result = GetGlyphVariant(unicode, selector, out glyph);
+        }
+        switch (result)
         {
             case Variant.NotFound:
                 return false;

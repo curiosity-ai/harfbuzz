@@ -396,6 +396,105 @@ expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_ma
       (`Tables/CmapSubset.cs`), GDEF helpers (`Layout/GdefSubset.cs`), ItemVariationStore/DeltaSetIndexMap
       (`Var/VarStoreSubset.cs`)
 
+### Gaps closed on hb-gaps (supersedes the matching items above)
+
+- [x] Every differential suite runs against native **15.2** too: with `HB_ORACLE_LIB` set to a shared build of
+      `.references/harfbuzz`, HarfBuzzSharp itself and the tests' raw imports bind to it (`OracleNative.RegisterResolver`)
+      and every baseline is 0 (`Baselines.For`). Seeds 1–10: cmap, metrics, outlines, color (now also with synthetic
+      slant/bold: extents and paint traces, 15.2 only), variations, shaping (incl. the 382 system fonts), vertical
+      kerning and sanitize all match 15.2 with 0 mismatches. Fixed on the way:
+  - rule-set digests of (Chain)ContextFormat2 are tested right after the first glyph, before the second, as
+    HarfBuzz does (a skippable second glyph no longer takes the slow path, so other unsafe-to-concat ranges), and
+    the ligature/pair/rule-set digests exist only for the first 8 subtables of a lookup (HarfBuzz's external
+    caches); they are output, not only caches, so `ClassCachesDisabled` keeps them (Noto Sans Javanese fuzz case)
+  - paint/VARC extents use `hb_min`/`hb_max` (`a <= b ? a : b`) in union, intersect and add_point: NaN bounds from
+    overflowing transforms now give HarfBuzz's box (`colr-transform-no-inverse` glyph 7 without its clip box)
+  - VARC is sanitized (`VARC::sanitize`: coverage, MultiItemVariationStore with SparseVarRegionList and
+    MultiVarData, ConditionList, the axis-indices TupleList and glyph-record CFF2Indexes); a truncated VARC table
+    is dropped as in 15.2
+  - a sub-font (the unsynthetic font COLR paints through) paints through its parent, with the parent's slant
+    (`hb_font_paint_glyph_or_fail_default`): a color_glyph callback that paints the nested glyph gets HarfBuzz's
+    second slant
+- [x] DMAP (`cmap_accelerator_t`): a DMAP table, sanitized as a cmap, overrides the cmap for nominal glyphs and
+      is searched first for variation glyphs (a not-found variant falls back to the cmap's, a default one to the
+      combined nominal lookup); `SanitizerTests.DmapOverridesTheCmap` ports upstream `test_subset_DMAP`'s font
+      checks plus a truncated DMAP, both checked against 15.2. (No face-level collect_unicodes/mapping API here yet,
+      so their DMAP union is not ported.)
+- [x] Outlines bit-identical to 15.2's floats (GPU oracle's `drawbold` varc-6868 difference gone): gvar tuples that
+      apply to all points add straight onto the points when no tuple has private point numbers
+      (`decompile_deltas_add_to_points`), VARC leaves are drawn scaled and then through a transforming pen
+      (`x0 + xx * x + xy * y`), and `translate` adds `xx * x + xy * y` to `x0` in one step. Swept with
+      `scripts/drawbits.cc` vs `HbShape --debug-drawbits`: every VARC test font glyph, and the first 25 glyphs of every
+      gvar/CFF2 font in api/ and text-rendering-tests at two locations, bit for bit (`OutlinesAreBitIdenticalToHarfBuzz`)
+- [x] Sanitizers for HVAR, VVAR and MVAR (`HVARVVAR::sanitize`, `MVAR::sanitize`); post already behaved as its
+      sanitizer, and its glyph-from-name now sorts with a port of `hb_qsort_inline` (`HbSort`) and binary-searches as
+      HarfBuzz does, so a repeated name finds HarfBuzz's glyph; `TryGetGlyphName` ends a name at a NUL byte (strncpy).
+      The sanitize fuzz now also corrupts VARC, HVAR, VVAR, MVAR, avar, gvar, post, OS/2 and vhea, and its digest adds
+      glyph names and every glyph at a variation location (advances, extents, v-origins, outlines, font extents).
+      Against 15.2: seeds 1–7 all match (16 326 variants of 239 faces per seed). Against 15.0 the baseline is now 104
+      (the Validation table's 33 predates the larger digest). Fixed on the way, all exact 15.2 behavior:
+  - with variation coordinates, glyf extents come from the points only (no header fallback when gvar fails)
+  - `calculate_scalar` zeroes a tuple on a zero coordinate before it looks at an intermediate region; a shared tuple
+    is missing only when `(index + 1) * axisCount` exceeds the shared tuples (never with zero axes)
+  - a null GlyphVariationData data offset is HarfBuzz's Null object: shared point numbers fail there and tuple data is
+    out of range (15.2 compares a Null-pool pointer with the blob's end, so its result depends on where the allocator
+    put the font; the fuzz skips those glyphs' variation lines, `NullGvarDataOffset`)
+  - HVAR/VVAR and glyf-phantom variable advances clamp to unsigned and wrap through hb_position_t as in C++
+- Supersedes the Performance section's note that rule-set digests are tested after the second glyph: they are now
+  tested where HarfBuzz tests them (output, not only speed), and exist for the first 8 subtables only.
+- [ ] Not done on hb-gaps, with reasons:
+  - Shaping speed (the 1.2–1.55× gap) and the AAT per-subtable class caches: both are speed-only, and this container
+    (4 cores shared with four other agents, load ~3) gave ±10–30% run-to-run spread on alternating before/after runs
+    (`perf` is not usable on this kernel for instruction counts), so 1–5% changes could not be shown. A
+    ChainContextFormat3 lookahead/backtrack coverage cache (exact, mapping-cache blocks 1–2) was tried on
+    code-ligatures and reverted unmeasured. The digest changes above were checked for regressions in the same noise.
+  - Hinting `autohint_shaping` (skrifa's BestEffort shaper: GSUB-based style coverage and feature-shaped blue
+    strings, `outline/autohint/shape.rs`, ~700 lines plus read-fonts' script/lang-sys selection): possible as an
+    opt-in, but GPUI's swash pins skrifa without it, so it has no consumer, and it needs a second oracle build
+    with the feature; left for a session that needs it.
+
+## GPU text (hb-gpu)
+
+`src/HarfBuzz/Gpu/`, namespace `HarfBuzz.Gpu`: HarfBuzz's GPU text library (hb-gpu.h, since 14.0),
+which encodes glyphs into blobs of RGBA16I texels that its fragment shaders render directly, without a
+glyph atlas bitmap: `GpuDraw` (Slug coverage of an outline), `GpuPaint` (COLRv0/v1 and monochrome glyphs
+as an op stream with clip outlines and gradient blobs, premultiplied RGBA), `GpuShaders` (the GLSL, WGSL,
+MSL and HLSL sources, as the C API returns them), `GpuBlob` (recyclable encode output), `GpuBudget`.
+
+| C++ | C# |
+|---|---|
+| hb-gpu.h, hb-gpu.cc (`hb_gpu_shader_source`) | `Gpu/GpuShaders.cs` |
+| hb-gpu-draw.cc, hb-gpu-draw.hh | `Gpu/GpuDraw.cs` |
+| hb-gpu-cu2qu.hh (and glibc's `hypot`, which its tolerance tests depend on) | `Gpu/Cu2Qu.cs` |
+| hb-gpu-paint.cc, hb-gpu-paint.hh (with `hb_paint_reduce_linear_anchors`, `hb_paint_normalize_color_line`) | `Gpu/GpuPaint.cs` |
+| hb-gpu-{,vertex-,draw-fragment-,paint-fragment-}*.{glsl,wgsl,msl,hlsl} | `Gpu/GpuShaderSources.Generated.cs` (`scripts/gen-gpu-shaders.py`) |
+| `hb_blob_t::recycle_*` (hb-blob.hh) | `Gpu/GpuBlob.cs` |
+| `hb_qsort_inline` (hb-algs.hh; not stable, so band order needs it) | `Gpu/HbSort.cs` |
+
+- [x] Encoders ported line by line; COLR walks spend the paint session's budget (`Colr.PaintGlyph` uses
+      `GpuPaint`'s live budget, as for `hb_paint_extents`); steady-state encoding with recycled blobs
+      allocates nothing (`GpuAllocationTests`)
+- [x] `test/api/test-gpu.cc`: all 36 tests ported (`GpuDrawTests`, `GpuPaintTests`); reference counting,
+      user data and the `hb_draw_funcs_t` singleton have no C# counterpart (the encoders implement
+      `IGlyphOutlineSink` / `IPaintFuncs`), and `test_recycle_blob_immutable` (hb_blob_t sub-blobs) became
+      `BlobNotRecycledKeepsItsData`. The `hb_draw_*` state functions and `hb_draw_line`/`rectangle`/`circle`
+      the tests use are a test helper (`tests/HarfBuzz.Tests/Gpu/HbDrawState.cs`), not public API
+- [x] Byte-for-byte against native hb-gpu 15.2 (`scripts/gpu-oracle.cc`, built from `.references`):
+      `GpuOracleTests` encode the first 400 glyphs of 698 fonts (api, fuzzing color fonts, in-house,
+      text-rendering-tests) in 5 modes (draw at upem, at scale 128, synthetic bold; paint; paint with palette 1
+      and a custom color): 2 827/2 828 font modes equal. The one left, `drawbold` of `varc-6868.ttf`, is an
+      outline difference, not the encoder's: `Font.DrawGlyph` gives VARC glyph 1 a few float ulps off 15.2
+      and emboldening moves a point across a quarter-unit rounding boundary. `GpuScenarioTests` (310 direct
+      sequences: shapes, random cubic/quadratic contours, transformed clips, all gradients, groups, path and
+      rectangle clips) all equal
+- [x] The blobs render: `GpuShaderEvaluationTests` transcribe `_hb_gpu_slug_single` and the LAYER_SOLID path
+      of `hb_gpu_paint` to C# and compare with supersampled winding coverage (mean error < 0.03);
+      `GpuShaderCompileTests` compile the assembled GLSL (draw, paint; vertex, fragment) with glslangValidator
+      when installed
+- [ ] Not ported: `hb_gpu_draw_get_funcs`/`hb_gpu_paint_get_funcs` as objects (the encoders are the sinks),
+      user data, the hb-gpu demo (`util/hb-gpu-demo`, GLFW). WGSL/MSL/HLSL sources are embedded verbatim but
+      only GLSL is compiled in tests (no naga/tint/dxc here)
+
 ## C++ → C# map
 
 | C++ | C# |
@@ -439,3 +538,46 @@ expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_ma
 | hb-draw, hb-raster-draw | `Outline.cs`, `Raster/*.cs` |
 | util/hb-shape | `tools/HbShape`, `tests/HarfBuzz.Tests/ShapeSuite/HbShape.cs` |
 | (not HarfBuzz) pixel-space convenience shaper and font matching for GPUI | `Shaping/TextShaper.cs`, `FontFace.cs`, `Collection/` |
+
+## hb-raster and hb-vector (`Raster/HbRaster/`, `Vector/`)
+
+Ports of HarfBuzz 15.2's output libraries, with the public API of hb-raster.h and hb-vector.h.
+They are separate from `GlyphRasterizer`/`ColorGlyphRasterizer`, which match swash for GPUI and are
+unchanged (their golden tests pass). Neither library renders SVG-in-OpenType glyphs in 15.2 (raster
+paints BGRA/PNG images, vector SVG embeds PNG images), so neither does the port.
+
+| C++ | C# |
+|---|---|
+| hb-raster-image.cc, hb-raster.hh (PNG via libpng) | `Raster/HbRaster/RasterImage.cs`, `PngCodec.cs` (managed PNG codec emulating libpng's checks) |
+| hb-raster-draw.cc (24.8 edges, area/cover sweep, flattening, budgets) | `Raster/HbRaster/RasterDraw.cs` |
+| hb-raster-paint.cc (surfaces, clips, gradients, images, composite modes) | `Raster/HbRaster/RasterPaint.cs` |
+| hb-vector-buf.hh | `Vector/VectorBuffer.cs` |
+| hb-vector-path.cc/hh, hb-vector-internal.hh | `Vector/VectorPath.cs`, `VectorDraw.cs` (`VectorInternal`) |
+| hb-vector-draw.cc | `Vector/VectorDraw.cs` |
+| hb-vector-paint.cc/hh | `Vector/VectorPaint.cs` |
+| hb-vector-paint-svg.cc | `Vector/VectorPaint.Svg.cs` |
+| hb-vector-paint-pdf.cc, hb-vector-paint-pdf-image.hh, hb-zlib (System.IO.Compression) | `Vector/VectorPaint.Pdf.cs` |
+| hb-draw.cc state machine, hb_draw_line/rectangle/circle | `DrawState.cs` (`DrawStateMachine`, `DrawSession`, `DrawShapes`) |
+| hb-paint.cc color-line helpers shared by raster and vector | `PaintHelpers.cs`, `HbFloat.cs` (hb's `roundf` is `floor (x + .5)`) |
+
+Shared changes: CFF1/CFF2/VARC interpreters add their budget spend to the caller's budget instead of
+overwriting it (a sink that charges while drawing, as the raster flattener does, kept its charges
+lost); COLR uses a class paint funcs' own live budget (`IPaintBudget`) and `fill_glyph` (`IPaintFillGlyph`).
+
+Validation (all pass, `HbRaster`/`HbVector` test namespaces):
+- `RasterReferenceTests`: draw and paint of every glyph (≤400) of 37 fonts (`scripts/raster-oracle/fonts.txt`),
+  upright and sheared, against native 15.2 built from `.references` (`scripts/raster-oracle/rasterdump.c`):
+  extents, pixel hash and budget left are bit-exact.
+- `RasterApiTests` (test/api/test-raster.cc, 33 cases) and `RasterPaintInternalTests` (src/test-raster-paint.cc).
+- `VectorGoldenTests`: test/vector basic.tests and varc.tests (29 SVG/PDF documents) byte for byte, through a
+  port of util/vector-output.hh.
+- `VectorReferenceTests`: SVG and PDF draw and paint of every glyph (≤160) of the same 37 fonts against
+  native 15.2 (`scripts/vector-oracle/vectordump.c`): 9 232 documents, length, hash and budget.
+- Ports of every test/vector/test-vector-*.c program (`Vector*Tests`). src/test-vector.cc tests
+  `hb_vector_t`, the container, not hb-vector: nothing to port.
+
+Tolerances: PDF image streams that hb deflates (`compress2 (Z_BEST_SPEED)`, images of 256 bytes or
+more) are deflated with `ZLibStream` (zlib-ng), whose bytes differ: such documents (28 of the 9 232)
+are compared by their inflated streams, with `/Length` and the xref table left out. `RasterImage.SerializeToPngOrFail`
+writes the same pixels as libpng but not the same PNG bytes. `render` returns a new `byte[]`, so there is
+no `recycle_blob`.

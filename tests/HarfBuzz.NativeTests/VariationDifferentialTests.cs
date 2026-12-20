@@ -9,7 +9,7 @@ public sealed partial class DifferentialTests
     private const int VariationBaseline = 1;
 
     [Fact]
-    public void VariableGlyphs() => RunPerFont("variations", VariationBaseline, (font, managed, native, report) =>
+    public void VariableGlyphs() => RunPerFont("variations", Baselines.For(VariationBaseline), (font, managed, native, report) =>
     {
         Face face = managed.Face;
         if (!face.HasTable(Tag.Create("fvar")) || !face.HasTable(Tag.Create("gvar")) || !face.HasTable(Tag.Create("glyf")))

@@ -6,15 +6,15 @@ namespace HarfBuzz.Tests.Gpu;
 public sealed class GpuAllocationTests
 {
 #if DEBUG
-    private const bool IsDebug = true;
+    private static readonly bool s_isDebug = true;
 #else
-    private const bool IsDebug = false;
+    private static readonly bool s_isDebug = false;
 #endif
 
     [Fact]
     public void SteadyStateEncodesDoNotAllocate()
     {
-        Assert.SkipWhen(IsDebug, "Debug JIT allocates for ReadOnlySpan<T> static data");
+        Assert.SkipWhen(s_isDebug, "Debug JIT allocates for ReadOnlySpan<T> static data");
         Font roboto = GpuDrawTests.Roboto();
         var colr = new Font(Face.FromFile(GpuDrawTests.ApiFont("test_glyphs-glyf_colr_1.ttf")));
         uint[] glyphs = [GpuDrawTests.Glyph(roboto, 'a'), GpuDrawTests.Glyph(roboto, 'b'), GpuDrawTests.Glyph(roboto, 'c')];

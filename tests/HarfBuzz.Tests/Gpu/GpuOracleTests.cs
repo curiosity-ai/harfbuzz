@@ -154,7 +154,7 @@ public sealed class GpuOracleTests
             {
                 failed++;
                 var glyphs = new List<ulong>();
-                Run(face, e.Mode, e.Count, glyphs);
+                Run(face!, e.Mode, e.Count, glyphs);
                 failures.AppendLine($"{e.Mode};{e.Font};{e.Count};{got:x16} (expected {e.Hash:x16}); glyph hashes: " +
                     string.Join(',', glyphs.Select((h, i) => $"{i}:{h:x16}")));
             }

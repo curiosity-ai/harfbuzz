@@ -27,13 +27,13 @@ public sealed class Font
         _xScale = _yScale = face.Upem;
         // _hb_font_init_variations: the default (or the face index's named) instance, so a variable font
         // has one normalized coordinate per axis, as HarfBuzz's font->coords does.
-        if (new OT.Var.Fvar(face).AxisCount != 0)
+        if (face.Index >> 16 != 0)
+        {
+            SetVariationNamedInstance((face.Index >> 16) - 1);
+        }
+        else
         {
             SetVariations([]);
-            if (face.Index >> 16 != 0)
-            {
-                SetVariationNamedInstance((face.Index >> 16) - 1);
-            }
         }
         Changed();
     }
@@ -165,49 +165,131 @@ public sealed class Font
 
     public float SyntheticSlant => _slant;
 
-    /// <summary>Sets normalized coordinates directly (F2DOT14 units in an int).</summary>
-    public void SetVariationCoordsNormalized(ReadOnlySpan<int> coords)
+    /// <summary><c>HB_FONT_NO_VAR_NAMED_INSTANCE</c>.</summary>
+    public const uint NoVarNamedInstance = 0xFFFFFFFF;
+
+    private uint _instanceIndex = NoVarNamedInstance;
+
+    /// <summary><c>_hb_font_adopt_var_coords</c>.</summary>
+    private void AdoptVarCoords(int[] coords, float[] design)
     {
-        _coords = coords.ToArray();
-        _designCoords = [];
-        HasNonzeroCoords = coords.ContainsAnyExcept(0);
+        _coords = coords;
+        _designCoords = design;
+        HasNonzeroCoords = coords.AsSpan().ContainsAnyExcept(0);
         Changed();
     }
 
-    /// <summary>Sets axis values by tag (<c>hb_font_set_variations</c>); unspecified axes take their default.</summary>
-    public void SetVariations(ReadOnlySpan<Variation> variations)
+    /// <summary>The normalized (2.14) coordinates, one per fvar axis (<c>hb_font_get_var_coords_normalized</c>).</summary>
+    public ReadOnlySpan<int> VarCoordsNormalized => _coords;
+
+    /// <summary>The design coordinates (<c>hb_font_get_var_coords_design</c>); NaN after
+    /// <see cref="SetVariationCoordsNormalized"/>.</summary>
+    public ReadOnlySpan<float> VarCoordsDesign => _designCoords;
+
+    /// <summary><c>hb_font_set_var_coords_normalized</c>: sets 2.14 coordinates directly; missing axes are 0,
+    /// extra values are dropped.</summary>
+    public void SetVariationCoordsNormalized(ReadOnlySpan<int> coords)
     {
+        if (IsImmutable)
+        {
+            return;
+        }
+        int n = new OT.Var.Fvar(Face).AxisCount;
+        var copy = new int[n];
+        coords[..Math.Min(coords.Length, n)].CopyTo(copy);
+        var design = new float[n];
+        design.AsSpan().Fill(float.NaN);
+        AdoptVarCoords(copy, design);
+    }
+
+    /// <summary><c>hb_font_set_var_coords_design</c>: missing axes take their default.</summary>
+    public void SetVariationCoordsDesign(ReadOnlySpan<float> coords)
+    {
+        if (IsImmutable)
+        {
+            return;
+        }
         var fvar = new OT.Var.Fvar(Face);
         float[] design = fvar.DefaultDesignCoords();
-        for (int a = 0; a < design.Length; a++)
+        coords[..Math.Min(coords.Length, design.Length)].CopyTo(design);
+        AdoptVarCoords(fvar.Normalize(design), design);
+    }
+
+    /// <summary>Sets axis values by tag (<c>hb_font_set_variations</c>); the other axes take their value in
+    /// the named instance (<see cref="VarNamedInstance"/>), else their default.</summary>
+    public void SetVariations(ReadOnlySpan<Variation> variations)
+    {
+        if (IsImmutable)
         {
-            Tag tag = fvar.AxisTag(a);
-            foreach (Variation v in variations)
+            return;
+        }
+        var fvar = new OT.Var.Fvar(Face);
+        float[] design = fvar.DefaultDesignCoords();
+        if (_instanceIndex != NoVarNamedInstance && _instanceIndex <= int.MaxValue)
+        {
+            fvar.TryGetNamedInstance((int)_instanceIndex, design);
+        }
+        foreach (Variation v in variations)
+        {
+            for (int a = 0; a < design.Length; a++)
             {
-                if (v.Tag == tag)
+                if (fvar.AxisTag(a) == v.Tag)
                 {
                     design[a] = v.Value;
                 }
             }
         }
-        _designCoords = design;
-        _coords = fvar.Normalize(design);
-        HasNonzeroCoords = _coords.AsSpan().ContainsAnyExcept(0);
-        Changed();
+        AdoptVarCoords(fvar.Normalize(design), design);
     }
 
-    /// <summary>Selects a named instance from fvar.</summary>
-    public void SetVariationNamedInstance(int instance)
+    /// <summary><c>hb_font_set_variation</c>: sets one axis, keeping the others' current design values.</summary>
+    public void SetVariation(Tag tag, float value)
     {
-        var fvar = new OT.Var.Fvar(Face);
-        if (fvar.TryGetNamedInstance(instance, out float[] design))
+        if (IsImmutable)
         {
-            _designCoords = design;
-            _coords = fvar.Normalize(design);
-            HasNonzeroCoords = _coords.AsSpan().ContainsAnyExcept(0);
-            Changed();
+            return;
         }
+        var fvar = new OT.Var.Fvar(Face);
+        float[] design;
+        if (_designCoords.Length != 0 && _designCoords.Length == fvar.AxisCount)
+        {
+            design = (float[])_designCoords.Clone();
+        }
+        else
+        {
+            design = fvar.DefaultDesignCoords();
+            if (_instanceIndex != NoVarNamedInstance && _instanceIndex <= int.MaxValue)
+            {
+                fvar.TryGetNamedInstance((int)_instanceIndex, design);
+            }
+        }
+        for (int a = 0; a < design.Length; a++)
+        {
+            if (fvar.AxisTag(a) == tag)
+            {
+                design[a] = value;
+            }
+        }
+        AdoptVarCoords(fvar.Normalize(design), design);
     }
+
+    /// <summary><c>hb_font_set_var_named_instance</c>: selects a named instance from fvar (an index out of
+    /// range selects the default instance).</summary>
+    public void SetVariationNamedInstance(int instance) => SetVariationNamedInstance(unchecked((uint)instance));
+
+    /// <inheritdoc cref="SetVariationNamedInstance(int)"/>
+    public void SetVariationNamedInstance(uint instance)
+    {
+        if (IsImmutable || _instanceIndex == instance)
+        {
+            return;
+        }
+        _instanceIndex = instance;
+        SetVariations([]);
+    }
+
+    /// <summary><c>hb_font_get_var_named_instance</c> (<see cref="NoVarNamedInstance"/> if none was set).</summary>
+    public uint VarNamedInstance => _instanceIndex;
 
     private Font? _unsynthetic;
 

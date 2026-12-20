@@ -267,20 +267,70 @@ internal readonly ref struct Fvar
     public bool TryGetNamedInstance(int index, out float[] design)
     {
         design = DefaultDesignCoords();
-        if ((uint)index >= (uint)_instanceCount)
+        return TryGetNamedInstance(index, design);
+    }
+
+    /// <summary><c>get_instance_coords</c>: writes the instance's coordinates (as many as fit) over
+    /// <paramref name="design"/>.</summary>
+    public bool TryGetNamedInstance(int index, Span<float> design)
+    {
+        int rec = InstanceRecord(index);
+        if (rec < 0)
         {
             return false;
         }
-        int rec = _axes + (_axisCount * _axisSize) + (index * _instanceSize);
-        for (int a = 0; a < _axisCount; a++)
+        for (int a = 0, n = Math.Min(_axisCount, design.Length); a < n; a++)
         {
             design[a] = R.I32(_t, rec + 4 + (a * 4)) / 65536f;
         }
         return true;
     }
 
+    /// <summary>The offset of instance <paramref name="index"/>'s record (-1 if out of range).</summary>
+    private int InstanceRecord(int index) =>
+        (uint)index >= (uint)_instanceCount ? -1 : _axes + (_axisCount * _axisSize) + (index * _instanceSize);
+
+    public OtNameId AxisNameId(int a) => (OtNameId)R.U16(_t, _axes + (a * _axisSize) + 18);
+
+    public uint AxisFlags(int a) => R.U16(_t, _axes + (a * _axisSize) + 16);
+
+    public bool HasData => R.U32(_t, 0) != 0;
+
+    public OtNameId InstanceSubfamilyNameId(int index)
+    {
+        int rec = InstanceRecord(index);
+        return rec < 0 ? OtNameId.Invalid : (OtNameId)R.U16(_t, rec);
+    }
+
+    public OtNameId InstancePostscriptNameId(int index)
+    {
+        int rec = InstanceRecord(index);
+        if (rec < 0)
+        {
+            return OtNameId.Invalid;
+        }
+        return _instanceSize >= (_axisCount * 4) + 6 ? (OtNameId)R.U16(_t, rec + 4 + (_axisCount * 4)) : OtNameId.Invalid;
+    }
+
+    /// <summary><c>fvar::find_axis_info</c>'s index (-1 if none).</summary>
+    public int FindAxis(Tag tag)
+    {
+        for (int a = 0; a < _axisCount; a++)
+        {
+            if (AxisTag(a) == tag)
+            {
+                return a;
+            }
+        }
+        return -1;
+    }
+
     public float NormalizeAxisValue(int a, float v)
     {
+        if ((uint)a >= (uint)_axisCount)
+        {
+            return 0; // The Null axis record.
+        }
         Coordinates(a, out float min, out float def, out float max);
         v = Math.Clamp(v, min, max);
         if (v == def)

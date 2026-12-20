@@ -77,3 +77,12 @@ internal static partial class HbApi
     public static void HB_FACE_ADD_TABLE(Face face, string tag, byte[] data) => face.BuilderAddTable(Tag.Create(tag), data);
     public static void hb_face_set_upem(Face face, uint upem) => face.SetUpem((int)upem);
 }
+
+internal static partial class HbApi
+{
+    public static uint HB_TAG(char a, char b, char c, char d) => Tag.Create(a, b, c, d).Value;
+    public static float hb_style_get_value(Font font, StyleTag tag) => OtStyle.GetValue(font, tag);
+    public static void hb_font_set_ptem(Font font, float ptem) => font.Ptem = ptem;
+    public static void hb_font_set_var_named_instance(Font font, uint instance) => font.SetVariationNamedInstance(instance);
+    public static void hb_font_set_synthetic_slant(Font font, float slant) => font.SetSyntheticSlant(slant);
+}

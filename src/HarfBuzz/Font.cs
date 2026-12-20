@@ -991,18 +991,17 @@ public sealed class Font
         {
             return true;
         }
-        if (uint.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out glyph))
+        if (HbNumber.TryParseUInt(s, 10, out glyph))
         {
             return true;
         }
         if (s.Length > 3)
         {
-            if (s.StartsWith("gid") && uint.TryParse(s[3..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out glyph))
+            if (s.StartsWith("gid") && HbNumber.TryParseUInt(s[3..], 10, out glyph))
             {
                 return true;
             }
-            if (s.StartsWith("uni") && uint.TryParse(s[3..], System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out uint u)
-                && TryGetNominalGlyph(u, out glyph))
+            if (s.StartsWith("uni") && HbNumber.TryParseUInt(s[3..], 16, out uint u) && TryGetNominalGlyph(u, out glyph))
             {
                 return true;
             }

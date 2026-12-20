@@ -13,12 +13,8 @@ public sealed class GpuOracleTests
 {
     private static string TestRoot => Path.Combine(HintingOracleTests.RepositoryRoot, ".references", "harfbuzz", "test");
 
-    /// <summary>
-    /// Font modes whose outline (not encoding) differs from native: varc-6868's VARC glyph 1 comes out of
-    /// <c>Font.DrawGlyph</c> a few float ulps off native 15.2 (VARC transform arithmetic), which the quarter-unit
-    /// quantization hides except after synthetic emboldening moves a point across a rounding boundary.
-    /// </summary>
-    private static readonly HashSet<string> s_knownOutlineDifferences = ["drawbold;api/fonts/varc-6868.ttf"];
+    /// <summary>Font modes whose outline (not encoding) differs from native: none (VARC and gvar arithmetic follow 15.2's floats).</summary>
+    private static readonly HashSet<string> s_knownOutlineDifferences = [];
 
     private sealed record Expected(string Mode, string Font, int Count, ulong Hash);
 

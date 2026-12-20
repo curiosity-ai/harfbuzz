@@ -383,6 +383,12 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       combined nominal lookup); `SanitizerTests.DmapOverridesTheCmap` ports upstream `test_subset_DMAP`'s font
       checks plus a truncated DMAP, both checked against 15.2. (No face-level collect_unicodes/mapping API here yet,
       so their DMAP union is not ported.)
+- [x] Outlines bit-identical to 15.2's floats (GPU oracle's `drawbold` varc-6868 difference gone): gvar tuples that
+      apply to all points add straight onto the points when no tuple has private point numbers
+      (`decompile_deltas_add_to_points`), VARC leaves are drawn scaled and then through a transforming pen
+      (`x0 + xx * x + xy * y`), and `translate` adds `xx * x + xy * y` to `x0` in one step. Swept with
+      `scripts/drawbits.cc` vs `HbShape --debug-drawbits`: every VARC test font glyph, and the first 25 glyphs of every
+      gvar/CFF2 font in api/ and text-rendering-tests at two locations, bit for bit (`OutlinesAreBitIdenticalToHarfBuzz`)
 
 ## GPU text (hb-gpu)
 

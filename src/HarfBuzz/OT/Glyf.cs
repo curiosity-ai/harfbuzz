@@ -1027,6 +1027,7 @@ internal static class Gvar
         deltas[clearFrom..].Clear();
         bool haveOrig = false;
         bool flush = false;
+        bool privatePointsChecked = false, anyPrivatePoints = false;
 
         // do { ... } while (iterator.move_to_next ()): a header that does not fit ends the tuples.
         for (int k = 0; TupleHeaderFits(data, h, k, tuples, axisCount); k++)
@@ -1048,6 +1049,7 @@ internal static class Gvar
                 end = data.Slice(o + (axisCount * 2), axisCount * 2);
             }
             int tupleData = serialized;
+            int header = h;
             serialized += size;
             h += headerLength;
             // Evaluating a tuple's region walks the axes, whether or not the tuple applies.
@@ -1063,6 +1065,22 @@ internal static class Gvar
             if ((budget -= phantomOnly && count >= 4 ? 4 : count) < 0)
             {
                 return false;
+            }
+            if (!privatePointsChecked)
+            {
+                // Whether this or a later tuple has private point numbers (scanned once, from the first tuple
+                // that applies): without any, apply-to-all tuples add straight to the points.
+                for (int kk = k, hh = header; TupleHeaderFits(data, hh, kk, tuples, axisCount); kk++)
+                {
+                    int ix = R.U16(data, hh + 2);
+                    if ((ix & PrivatePointNumbers) != 0)
+                    {
+                        anyPrivatePoints = true;
+                        break;
+                    }
+                    hh += 4 + ((ix & EmbeddedPeakTuple) != 0 ? axisCount * 2 : 0) + ((ix & IntermediateRegion) != 0 ? axisCount * 4 : 0);
+                }
+                privatePointsChecked = true;
             }
             if (!R.Has(data, tupleData, size))
             {
@@ -1092,6 +1110,17 @@ internal static class Gvar
             if (!DecompileDeltas(d, ref p, xd, startDeltas) || !DecompileDeltas(d, ref p, yd, startDeltas))
             {
                 return false;
+            }
+            if (applyToAll && !anyPrivatePoints)
+            {
+                // decompile_deltas_add_to_points: each tuple's scaled deltas go straight onto the points (the float
+                // sums then round as HarfBuzz's do), with no inference and nothing to flush.
+                for (int i = startDeltas; i < count; i++)
+                {
+                    points[i].X += xd[i] * scalar;
+                    points[i].Y += yd[i] * scalar;
+                }
+                continue;
             }
 
             if (!applyToAll)

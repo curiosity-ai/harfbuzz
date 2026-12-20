@@ -280,20 +280,56 @@ internal static class Varc
             }
             Font font = c.Font;
             PaintTransform l = LeafTransform(font, transform);
-            // The leaf is drawn scaled by the font, then transformed (hb_transforming_pen).
-            OutlineTransform t = new OutlineTransform(l.XX, l.YX, l.XY, l.YY, l.X0, l.Y0).Compose(_transform);
+            // The leaf is drawn scaled by the font, then transformed point by point (hb_transforming_pen, skipped
+            // for an identity transform), in that order so the float results are HarfBuzz's.
+            if (l == PaintTransform.Identity)
+            {
+                return DrawOutline(c.Font, glyph, ref sink, coords, ref c.Budget);
+            }
+            var pen = new TransformingPen<TSink>(l, sink);
+            bool ret = DrawOutline(c.Font, glyph, ref pen, coords, ref c.Budget);
+            sink = pen.Inner;
+            return ret;
+        }
+
+        private readonly bool DrawOutline<TOut>(Font font, uint glyph, ref TOut sink, scoped ReadOnlySpan<int> coords, ref long budget)
+            where TOut : IGlyphOutlineSink
+        {
             // Every leaf charges the context's budget (the draw session's).
-            if (font.Ot.HasGlyf && Glyf.Draw(font, glyph, ref sink, t, coords, ref c.Budget))
+            if (font.Ot.HasGlyf && Glyf.Draw(font, glyph, ref sink, _transform, coords, ref budget))
             {
                 return true;
             }
-            if (font.Ot.Cff2.IsValid && font.Ot.Cff2.Draw(font, glyph, ref sink, t, coords, ref c.Budget))
+            if (font.Ot.Cff2.IsValid && font.Ot.Cff2.Draw(font, glyph, ref sink, _transform, coords, ref budget))
             {
                 return true;
             }
             // CFF has no variations.
-            return font.Ot.Cff1.Draw(glyph, ref sink, t, ref c.Budget);
+            return font.Ot.Cff1.Draw(glyph, ref sink, _transform, ref budget);
         }
+    }
+
+    /// <summary><c>hb_transforming_pen</c>: <c>transform_point</c> (<c>x0 + xx * x + xy * y</c>) on every point.</summary>
+    private struct TransformingPen<TSink>(PaintTransform t, TSink inner) : IGlyphOutlineSink
+        where TSink : IGlyphOutlineSink
+    {
+        public TSink Inner = inner;
+        private readonly PaintTransform _t = t;
+
+        private readonly float X(float x, float y) => _t.X0 + (_t.XX * x) + (_t.XY * y);
+
+        private readonly float Y(float x, float y) => _t.Y0 + (_t.YX * x) + (_t.YY * y);
+
+        public void MoveTo(float x, float y) => Inner.MoveTo(X(x, y), Y(x, y));
+
+        public void LineTo(float x, float y) => Inner.LineTo(X(x, y), Y(x, y));
+
+        public void QuadraticTo(float cx, float cy, float x, float y) => Inner.QuadraticTo(X(cx, cy), Y(cx, cy), X(x, y), Y(x, y));
+
+        public void CubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) =>
+            Inner.CubicTo(X(c1x, c1y), Y(c1x, c1y), X(c2x, c2y), Y(c2x, c2y), X(x, y), Y(x, y));
+
+        public void Close() => Inner.Close();
     }
 
     private struct ExtentsLeaf : ILeaf
@@ -871,7 +907,7 @@ internal static class Varc
 
     /// <summary><c>hb_transform_t::translate</c> (after).</summary>
     private static PaintTransform Translate(in PaintTransform t, float x, float y) =>
-        x == 0 && y == 0 ? t : t with { X0 = t.X0 + (t.XX * x) + (t.XY * y), Y0 = t.Y0 + (t.YX * x) + (t.YY * y) };
+        x == 0 && y == 0 ? t : t with { X0 = t.X0 + ((t.XX * x) + (t.XY * y)), Y0 = t.Y0 + ((t.YX * x) + (t.YY * y)) }; // x0 += xx * x + xy * y
 
     /// <summary><c>MultiItemVarStoreInstancer</c> as a condition delta source.</summary>
     private ref struct MultiStoreDeltas(ReadOnlySpan<byte> t, int store, ReadOnlySpan<int> coords, Span<float> cache, ref long budget) : IConditionDeltas

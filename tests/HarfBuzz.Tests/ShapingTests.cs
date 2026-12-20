@@ -229,4 +229,56 @@ public sealed class ShapingTests
         }
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
+
+    [Fact]
+    public void AlternatingShapePlansGiveTheirOwnOutputWithoutAllocating()
+    {
+        // The face remembers the last plan used; switching plans every call must still find each one's own plan.
+        var font = new Font(new Face(File.ReadAllBytes(TestFonts.PathOf("lilex/Lilex-Regular.ttf"))));
+        var buffer = new Buffer();
+        Feature[] noLiga = [Feature.Parse("-calt")];
+        uint[] Shape(ReadOnlySpan<Feature> features, string language)
+        {
+            buffer.ClearContents();
+            buffer.AddUtf16("let x => y != z;");
+            buffer.Language = Language.FromString(language);
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer, features);
+            return [.. buffer.GlyphInfos.ToArray().Select(g => g.Codepoint)];
+        }
+        uint[] withCalt = Shape(default, "en");
+        uint[] withoutCalt = Shape(noLiga, "en");
+        Assert.NotEqual(withCalt, withoutCalt);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(withCalt, Shape(default, "en"));
+            Assert.Equal(withoutCalt, Shape(noLiga, "en"));
+            Assert.Equal(withCalt, Shape(default, "de"));
+        }
+
+        var debuggable = (System.Diagnostics.DebuggableAttribute?)Attribute.GetCustomAttribute(
+            typeof(Shaper).Assembly, typeof(System.Diagnostics.DebuggableAttribute));
+        if (debuggable?.IsJITOptimizerDisabled == true)
+        {
+            return; // allocation-free shaping is only guaranteed for optimized builds
+        }
+        Language en = Language.FromString("en"), de = Language.FromString("de");
+        void ShapeIn(Language language)
+        {
+            buffer.ClearContents();
+            buffer.AddUtf16("let x => y != z;");
+            buffer.Language = language;
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer);
+        }
+        ShapeIn(en);
+        ShapeIn(de);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 3; i++)
+        {
+            ShapeIn(en);
+            ShapeIn(de);
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
 }

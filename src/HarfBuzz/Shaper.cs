@@ -14,6 +14,13 @@ public enum ShaperKind : byte
     Fallback,
 }
 
+/// <summary>A cached shape plan with its key.</summary>
+internal sealed class ShapePlanEntry(ShapePlanKey key, OT.Shape.ShapePlan plan)
+{
+    public readonly ShapePlanKey Key = key;
+    public readonly OT.Shape.ShapePlan Plan = plan;
+}
+
 internal readonly record struct ShapePlanKey(Direction Direction, Script Script, Language Language, PlanFeatures Features, uint Var0, uint Var1,
     ulong LookupConditions0 = 0, ulong LookupConditions1 = 0);
 
@@ -148,12 +155,18 @@ public static partial class Shaper
         ulong cond0 = face.Ot.Gsub.LookupConditionState(coords, face.Ot.Gdef);
         ulong cond1 = face.Ot.Gpos.LookupConditionState(coords, face.Ot.Gdef);
         var key = new ShapePlanKey(buffer.Direction, buffer.Script, buffer.Language, PlanFeatures.Probe(features), var0, var1, cond0, cond1);
-        if (!face.ShapePlans.TryGetValue(key, out OtShapePlan? plan))
+        ShapePlanEntry? entry = face.LastShapePlan;
+        if (entry is null || !entry.Key.Equals(key))
         {
-            plan = OtShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1], coords);
-            face.ShapePlans.TryAdd(key with { Features = key.Features.Copy() }, plan);
+            if (!face.ShapePlans.TryGetValue(key, out entry))
+            {
+                var plan = OtShapePlan.Create(face, buffer.SegmentProperties, features, [var0, var1], coords);
+                ShapePlanKey stored = key with { Features = key.Features.Copy() };
+                entry = face.ShapePlans.GetOrAdd(stored, new ShapePlanEntry(stored, plan));
+            }
+            face.LastShapePlan = entry;
         }
-        OtShape.Shape(plan, font, buffer, features);
+        OtShape.Shape(entry.Plan, font, buffer, features);
         return true;
     }
 

@@ -14,7 +14,10 @@ public sealed class Face
     private (uint Tag, int Offset, int Length)[] _tables;
     private OtFace? _ot;
     private OT.Aat.AatFace? _aat;
-    internal readonly System.Collections.Concurrent.ConcurrentDictionary<ShapePlanKey, OT.Shape.ShapePlan> ShapePlans = new();
+    internal readonly System.Collections.Concurrent.ConcurrentDictionary<ShapePlanKey, ShapePlanEntry> ShapePlans = new();
+
+    /// <summary>The plan the last shaping call used: most calls shape with the same one, found without hashing the key.</summary>
+    internal ShapePlanEntry? LastShapePlan;
 
     // hb_face_builder_t: the tables added so far and the order hb_face_builder_sort_tables set.
     private readonly Dictionary<uint, ReadOnlyMemory<byte>>? _builderTables;
@@ -49,6 +52,7 @@ public sealed class Face
         _ot = null;
         _aat = null;
         ShapePlans.Clear();
+        LastShapePlan = null;
         ReadOnlySpan<byte> d = data.Span;
         int dir = GetFace(d, Index & 0xFFFF, out int baseOffset);
         if (dir < 0 || !R.Has(d, dir, 12))

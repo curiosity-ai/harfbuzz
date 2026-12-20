@@ -406,7 +406,7 @@ internal static class OtLayout
         var props = new SegmentProperties(Direction.LeftToRight, Script.Latin, Language.Default);
         ShapePlan plan = face.ShapePlans.GetOrAdd(
             new ShapePlanKey(props.Direction, props.Script, props.Language, PlanFeatures.None, GsubGpos.NoVariationsIndex, GsubGpos.NoVariationsIndex),
-            _ => ShapePlan.Create(face, props, default, [GsubGpos.NoVariationsIndex, GsubGpos.NoVariationsIndex]));
+            k => new ShapePlanEntry(k, ShapePlan.Create(face, props, default, [GsubGpos.NoVariationsIndex, GsubGpos.NoVariationsIndex]))).Plan;
         uint kernTag = OtTags.T("kern");
         GsubGpos gpos = face.Ot.Gpos;
         bool any = false;

@@ -144,12 +144,36 @@ public readonly partial record struct Script(uint Tag)
     {
         get
         {
-            if (Array.BinarySearch(s_rtlScripts, Tag) >= 0)
+            if (Contains(s_rtlScripts, Tag))
             {
                 return Direction.RightToLeft;
             }
-            return Array.BinarySearch(s_bidiScripts, Tag) >= 0 ? Direction.Invalid : Direction.LeftToRight;
+            return Contains(s_bidiScripts, Tag) ? Direction.Invalid : Direction.LeftToRight;
         }
+    }
+
+    // A plain binary search: Array.BinarySearch goes through the generic comparer helpers (once per shaping call).
+    private static bool Contains(uint[] sorted, uint tag)
+    {
+        int lo = 0, hi = sorted.Length - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            uint v = sorted[mid];
+            if (v == tag)
+            {
+                return true;
+            }
+            if (v < tag)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        return false;
     }
 
     private static uint[] SortedTags(params ReadOnlySpan<string> tags)

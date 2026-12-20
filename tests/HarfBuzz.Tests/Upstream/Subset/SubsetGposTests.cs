@@ -106,7 +106,7 @@ public sealed class SubsetGposTests
       }
     }
 
-    [Fact(Skip = "LayoutSanitize always sanitizes GPOS lazily (no non-lazy mode for subsetting yet)")]
+    [Fact]
         public void test_subset_gpos_full_sanitization(){
       Face source = hb_test_open_font_file ("fonts/device-only-pairpos1.ttf");
       Face face = hb_face_builder_create ();
@@ -120,14 +120,14 @@ public sealed class SubsetGposTests
       hb_blob_destroy (truncated);
       hb_blob_destroy (gpos);
 
-      g_assert_true (hb_face_reference_table (face, HB_TAG ('G','P','O','S')).Data.Length > 0);
+      g_assert_true (OtLayoutInfo.HasPositioning (face));
       SubsetInput input = hb_subset_input_create_or_fail ();
       hb_set_invert (hb_subset_input_glyph_set (input));
       for (uint i = 0; i < 2; i++)
       {
         Face subset = hb_subset_or_fail (face, input);
         g_assert_null (subset);
-        g_assert_true (hb_face_reference_table (face, HB_TAG ('G','P','O','S')).Data.Length > 0);
+        g_assert_true (OtLayoutInfo.HasPositioning (face));
       }
 
       hb_subset_input_destroy (input);

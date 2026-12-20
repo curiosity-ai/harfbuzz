@@ -434,16 +434,16 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       `PassthroughUnrecognized`), as here
 - [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim
       (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
-      hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, colr (4 of
-      test-subset-colr.c; the rest is parked unported): 0 failing,
-      7 skipped with reasons (2 need CFF2 partial instancing / the CFF1 downgrade, 4 beyond-64k tables, 1 non-lazy GPOS sanitize)
+      hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2, avar2, varc, colr
+      (4 of test-subset-colr.c; the rest is parked unported): 0 failing, 0 skipped
 - [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
       instancer); `hb_subset_depend_from_face_or_fail`
 - [x] Beyond-64k tables: HHEA/VHEA with their 32-bit numberOfLongMetrics (HMTX/VMTX subset), GLYF/LOCA/MAXP and
       cmap 15 (on the merged beyond-64k reading); the 4 beyond-64k API tests pass. `Face.ReferenceBlob` now sorts
       the table directory by tag and sets head.checkSumAdjustment (as `serialize_single`), and the subsetter
       assembles its output through `Face.CreateBuilder` (its private face builder is gone)
-- [ ] Non-lazy GPOS sanitize before subsetting
+- [x] Non-lazy GPOS sanitize before subsetting (`LayoutSanitize.SanitizeGsubGpos(..., lazySomeGpos: false)`: value
+      Device tables, CursivePos and AnchorMatrix anchors); a GSUB/GPOS source table that fails fails the subset
 - [ ] Private readers to unify later with the public table APIs: CFF1 accelerator
       (`Subset/Cff/Cff1Subset.cs`), STAT/fvar/CPAL name id collection (`SubsetPlanLayout.cs`), cmap
       (`Tables/CmapSubset.cs`), GDEF helpers (`Layout/GdefSubset.cs`), ItemVariationStore/DeltaSetIndexMap

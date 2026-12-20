@@ -808,7 +808,8 @@ internal static class LayoutSubset
     public static bool GsubGposSubset(SubsetContext c, bool gsub, Func<int, int, bool> subtableSubset)
     {
         ReadOnlySpan<byte> t = c.Source.Span;
-        if (!LayoutSanitize.SanitizeGsubGpos(t, gsub)) return false;
+        // plan->source_table<> sanitizes fully (lazy_some_gpos unset); a source table that fails fails the subset.
+        if (!LayoutSanitize.SanitizeGsubGpos(t, gsub, lazySomeGpos: false)) return c.Serializer.Err(SerializeError.Other);
         if (R.U16(t, 0) != 1) return false;
         byte[] arr = c.SourceArray;
         Serializer s = c.Serializer;

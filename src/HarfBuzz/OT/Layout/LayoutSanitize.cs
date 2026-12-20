@@ -16,13 +16,19 @@ internal static partial class LayoutSanitize
     private const int GsubExtension = 7, GposExtension = 9;
 
     /// <summary><c>GSUB::sanitize</c> / <c>GPOS::sanitize</c> (<c>GSUBGPOS::sanitize&lt;TLookup&gt;</c>).</summary>
-    public static bool SanitizeGsubGpos(ReadOnlySpan<byte> table, bool gsub)
+    public static bool SanitizeGsubGpos(ReadOnlySpan<byte> table, bool gsub) => SanitizeGsubGpos(table, gsub, lazySomeGpos: true);
+
+    /// <summary>
+    /// <see cref="SanitizeGsubGpos(ReadOnlySpan{byte}, bool)"/>; with <paramref name="lazySomeGpos"/> false (as the
+    /// subsetter sanitizes, <c>lazy_some_gpos</c> unset) GPOS value devices and anchors are checked too.
+    /// </summary>
+    public static bool SanitizeGsubGpos(ReadOnlySpan<byte> table, bool gsub, bool lazySomeGpos)
     {
         if (table.IsEmpty)
         {
             return true;
         }
-        var c = new Sanitizer(table) { LazySomeGpos = true };
+        var c = new Sanitizer(table) { LazySomeGpos = lazySomeGpos };
         if (!c.CheckStruct(0, 4) || c.U16(0) != 1)
         {
             return false;
@@ -746,8 +752,10 @@ internal static partial class LayoutSanitize
                 long vf = p + 2 + l;
                 return format switch
                 {
-                    1 => c.CheckStruct(p, 4 + l) && Cov(ref c, p + 2, p, l) && c.CheckRange(vf + 2, ValueLen(c.U16(vf)) * 2L),
-                    2 => c.CheckStruct(p, 4 + l + w) && Cov(ref c, p + 2, p, l) && SanitizeValues(ref c, vf + 2 + w, CountN(ref c, vf + 2, w), ValueLen(c.U16(vf)) * 2),
+                    1 => c.CheckStruct(p, 4 + l) && Cov(ref c, p + 2, p, l) && c.CheckRange(vf + 2, ValueLen(c.U16(vf)) * 2L)
+                        && (c.LazySomeGpos || ValueDevices(ref c, p, vf + 2, 1, 0, c.U16(vf))),
+                    2 => c.CheckStruct(p, 4 + l + w) && Cov(ref c, p + 2, p, l) && SanitizeValues(ref c, vf + 2 + w, CountN(ref c, vf + 2, w), ValueLen(c.U16(vf)) * 2)
+                        && (c.LazySomeGpos || ValueDevices(ref c, p, vf + 2 + w, CountN(ref c, vf + 2, w), ValueLen(c.U16(vf)) * 2, c.U16(vf))),
                     _ => true,
                 };
             }
@@ -782,6 +790,17 @@ internal static partial class LayoutSanitize
                             {
                                 return false;
                             }
+                            if (o != 0 && !c.LazySomeGpos)
+                            {
+                                long set = p + o;
+                                uint records = CountN(ref c, set, w);
+                                uint vf1 = c.U16(vf), vf2 = c.U16(vf + 2);
+                                if (!ValueDevices(ref c, set, set + w + w, records, stride, vf1)
+                                    || !ValueDevices(ref c, set, set + w + w + (2 * ValueLen(vf1)), records, stride, vf2))
+                                {
+                                    return false;
+                                }
+                            }
                         }
                         return true;
                     }
@@ -794,14 +813,38 @@ internal static partial class LayoutSanitize
                         }
                         int stride = 2 * (ValueLen(c.U16(vf)) + ValueLen(c.U16(vf + 2)));
                         long count = (long)c.U16(counts) * c.U16(counts + 2);
-                        return c.CheckRange(counts + 4, count, stride) && (stride != 0 || c.CheckOps(count));
+                        if (!(c.CheckRange(counts + 4, count, stride) && (stride != 0 || c.CheckOps(count))))
+                        {
+                            return false;
+                        }
+                        uint f1 = c.U16(vf), f2 = c.U16(vf + 2);
+                        return c.LazySomeGpos || (ValueDevices(ref c, p, counts + 4, count, stride, f1)
+                            && ValueDevices(ref c, p, counts + 4 + (2 * ValueLen(f1)), count, stride, f2));
                     }
                     default:
                         return true;
                 }
             }
             case 3: // CursivePos (anchors lazy): Types::ArrayOf of (entry, exit) offsets
-                return format != 1 || (Cov(ref c, p + 2, p, l) && ArrayN(ref c, p + 2 + l, w, 2 * w));
+                if (format != 1 || !(Cov(ref c, p + 2, p, l) && ArrayN(ref c, p + 2 + l, w, 2 * w)))
+                {
+                    return format != 1;
+                }
+                if (!c.LazySomeGpos)
+                {
+                    // EntryExitRecord::sanitize: both anchors.
+                    long records = p + 2 + l;
+                    uint n = CountN(ref c, records, w);
+                    for (uint i = 0; i < n; i++)
+                    {
+                        long rec = records + w + (i * 2L * w);
+                        if (!OffsetToAnchor(ref c, rec, p, w) || !OffsetToAnchor(ref c, rec + w, p, w))
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
             case 4 or 6: // MarkBasePos (Types::HBUINT rows), MarkMarkPos (16-bit rows)
                 return format != 1 || (c.CheckStruct(p, 4 + (4 * l)) && Cov(ref c, p + 2, p, l) && Cov(ref c, p + 2 + l, p, l)
                     && OffsetN(ref c, p + 4 + (2 * l), p, l, w == 2
@@ -899,7 +942,51 @@ internal static partial class LayoutSanitize
             return true;
         }
         long m = @base + o;
-        return c.CheckStruct(m, rowsSize) && c.CheckArray(m + rowsSize, (long)CountN(ref c, m, rowsSize) * cols, w);
+        long count = (long)CountN(ref c, m, rowsSize) * cols;
+        if (!(c.CheckStruct(m, rowsSize) && c.CheckArray(m + rowsSize, count, w)))
+        {
+            return false;
+        }
+        if (!c.LazySomeGpos)
+        {
+            for (long i = 0; i < count; i++)
+            {
+                if (!OffsetToAnchor(ref c, m + rowsSize + (i * w), m, w))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// <c>ValueFormat::sanitize_values_stride_unsafe</c>: the Device tables of <paramref name="count"/> values of
+    /// <paramref name="format"/> at <paramref name="values"/>, <paramref name="stride"/> bytes apart.
+    /// </summary>
+    private static bool ValueDevices(ref Sanitizer c, long @base, long values, long count, int stride, uint format)
+    {
+        if ((format & 0xF0) == 0)
+        {
+            return true;
+        }
+        for (long i = 0; i < count; i++)
+        {
+            long v = values + (i * stride);
+            for (int bit = 4; bit < 8; bit++)
+            {
+                if ((format & (1u << bit)) == 0)
+                {
+                    continue;
+                }
+                long field = v + (2 * System.Numerics.BitOperations.PopCount(format & ((1u << bit) - 1)));
+                if (!OffsetToDevice(ref c, field, @base))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /// <summary>An offset of <paramref name="size"/> bytes to an Anchor (<c>OffsetTo&lt;Anchor&gt;::sanitize</c>).</summary>

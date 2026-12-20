@@ -58,7 +58,7 @@ internal sealed class VectorPaintGroup : VectorBuffer
 /// The vector color-glyph painter of hb-vector (<c>hb_vector_paint_t</c>): paint funcs (pass it to
 /// <see cref="Font.PaintGlyph{TPaint}"/>, or use <see cref="PaintGlyph"/>) that write an SVG or PDF document.
 /// </summary>
-public sealed partial class VectorPaint : IPaintFuncs, IPaintFillGlyph, IPaintBudget, IVectorBudgetOwner
+public sealed partial class VectorPaint : IPaintFuncs, IPaintBudget, IVectorBudgetOwner
 {
     private readonly VectorFormat _format;
     private PaintTransform _transform = PaintTransform.Identity;

@@ -147,4 +147,38 @@ public sealed partial class DifferentialTests
             }
         }
     });
+
+    // fill_glyph and push_group_for (hb_paint_funcs 14.2/14.3): native paint funcs that set them against a managed
+    // struct recorder that implements them, so the trace shows where COLR calls each (COLRv0 layers and solid
+    // PaintGlyph fills; the two groups of PaintComposite) rather than their default decomposition.
+    [Fact]
+    public void ColorFontsFullPaintFuncs() => RunPerFont("color full paint funcs", Baselines.For(ColorBaseline), (font, managed, native, report) =>
+    {
+        if (!IsColorFont(managed.Face))
+        {
+            return;
+        }
+        int glyphs = Math.Min(managed.Face.GlyphCount, 400);
+        foreach (uint palette in new uint[] { 0, 1 })
+        {
+            for (uint g = 0; g < glyphs; g++)
+            {
+                const uint Foreground = 0x112233FF;
+                List<string> expected = native.Paint(g, palette, Foreground, full: true);
+                var trace = new PaintTrace();
+                var recorder = new ManagedFullPaintRecorder(trace);
+                managed.Font.PaintGlyph(g, ref recorder, palette, new Color(Foreground));
+                if (!trace.Lines.SequenceEqual(expected))
+                {
+                    int at = 0;
+                    while (at < expected.Count && at < trace.Lines.Count && expected[at] == trace.Lines[at])
+                    {
+                        at++;
+                    }
+                    report($"glyph {g} palette {palette}: paint differs at call {at}: native '{expected.ElementAtOrDefault(at)}', managed '{trace.Lines.ElementAtOrDefault(at)}'");
+                    return;
+                }
+            }
+        }
+    });
 }

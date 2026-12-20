@@ -78,31 +78,34 @@ and its v-origin cache makes some results depend on earlier calls.
 
 ### Performance (`benchmarks/HarfBuzz.Benchmarks`, µs per shape call, 4-core container)
 
-| Workload | chars | managed before | managed | native 15.0 | ratio |
-|---|---|---|---|---|---|
-| latin-paragraph (Plex) | 116 | 7.82 | 7.65 | 5.78 | 1.3 |
-| latin-word | 5 | 0.46 | 0.47 | 0.38 | 1.2 |
-| code-ligatures (Lilex) | 88 | 28.2 | 27.7 | 19.6 | 1.4 |
-| cff-latin (Inter) | 44 | 2.95 | 2.92 | 2.24 | 1.3 |
-| arabic (Noto Naskh) | 60 | 5.03 | 4.95 | 3.80 | 1.3 |
-| devanagari (Noto Sans) | 61 | 14.1 | 12.8 | 9.4 | 1.4 |
-| thai (Noto Sans) | 45 | 4.83 | 4.66 | 3.72 | 1.25 |
-| nastaliq (Noto Nastaliq Urdu) | 65 | 77.8–82.7 | 51.1 | 32.9 | 1.55 |
+| Workload | chars | before | after | change | native 15.0 | 15.2 clang -O2 | ratio 15.0 / 15.2 |
+|---|---|---|---|---|---|---|---|
+| latin-paragraph (Plex) | 116 | 8.06 | 6.36 | −21% | 6.82 | 6.32 | 1.07 / 1.16 |
+| latin-word | 5 | 0.572 | 0.446 | −22% | 0.45 | 0.38 | 0.93 / 1.08 |
+| code-ligatures (Lilex) | 88 | 32.2 | 27.4 | −13% | 21.7 | 23.9 | 1.31 / 1.16 |
+| cff-latin (Inter) | 44 | 3.49 | 3.18 | −8% | 2.43 | 2.31 | 1.26 / 1.39 |
+| arabic (Noto Naskh) | 60 | 5.27 | 4.87 | −8% | 4.50 | 4.32 | 1.11 / 1.15 |
+| devanagari (Noto Sans) | 61 | 12.7 | 12.0 | −7% | 10.1 | 11.0 | 1.22 / 1.12 |
+| thai (Noto Sans) | 45 | 4.85 | 4.47 | −8% | 4.41 | 3.87 | 1.01 / 1.11 |
+| nastaliq (Noto Nastaliq Urdu) | 65 | 53.8 | 49.9 | −7% | 38.8 | 39.8 | 1.32 / 1.29 |
+| roboto-var (Roboto-Variable, wght=700) | 116 | 17.8 | 7.26 | −59% | 5.79 | 5.39 | 1.19 / 1.35 |
+| aat-tamil (in-house morx font) | 48 | 11.9 | 9.59 | −20% | 7.43 | 7.02 | 1.29 / 1.34 |
 
-"Before" is 0.1.0-preview.10 measured in the same window (earlier rows of this table, from slower runs of
-preview.6 → preview.9, are in git history); managed numbers are the median of 5 fresh processes alternating
-before/after builds (`HB_BENCH_MANAGED_ONLY=1` skips native, `HB_BENCH_REPO` runs a copied build; code-ligatures
-from 8 processes of that workload alone, as another process loaded the machine), the harness warms up for 1 s so
-tiered PGO settles. A workload's number also depends on which workloads ran before it in the process (shared code
-gets their PGO profile): devanagari alone runs ~1 µs faster. Differences under ~2% are the spread between builds.
-Native's own profile has the same shape as ours (apply_forward ~25%, coverage searches, pair/chain-rule
-application), so what is left is constant factors spread over the apply loop, skipping iterator and subtable code
-rather than a missing algorithm: code-ligatures is ChainContextFormat3 matching (every first coverage hits, the
-time is in the input/lookahead/backtrack coverage searches and the rule plumbing), latin-paragraph is GPOS pair
-kerning (`ApplyPos` with PairPos inlined, ~40%) and the forward scan.
+Method (this session had the machine to itself). Before/after: both builds load into one process in separate
+`AssemblyLoadContext`s and run interleaved ~20 ms rounds after 3.2 s of warm-up (so host-level drift hits both
+equally); a workload's number is the median over 7 such processes (alternating which build loads first) of the
+median per-round time, the change the median of the per-process ratios (spread ±1–2%, code-ligatures ±4% from
+per-process PGO decisions). Separate fresh processes alternating builds were too noisy here: the same build drifts
+±15% between half-second windows in one process (the host, not the JIT). "Before" is 8bfc813 (preview.11).
+Native: the benchmark's own HarfBuzzSharp 15.0 column (ratio from the same process as the managed number) and a
+clang -O2 build of `.references/harfbuzz` 15.2 (`harfbuzz.cc`, a C driver doing the same calls with UTF-8 input),
+run right after it; medians of 5 rounds. gcc -O2 15.2 is ~10–15% slower than both (code-ligatures 27.3 µs), so
+the native column depends on the compiler as much as the remaining gap does. `perf` works for profiling with
+`DOTNET_PerfMapEnabled=1` (perf maps and jitdump; `perf inject --jit` then annotates JIT code).
 
-AAT shaping on the upstream test fonts (TestMORXTwo, TestMORXTwentynine, TestAATMort, TRAK) runs at
-1.1–2.5× native in steady state (µs per call after tiered JIT warm-up).
+Profiles of native 15.2 and of the port now have the same shape and close shares (apply_forward 20–33%,
+pair/chain-rule application, PairPosFormat2 ~22% of cff-latin in both); what is left is codegen (register
+pressure in the inlined apply loop, data-dependent font-table loads) rather than a missing cache or algorithm.
 
 What made shaping fast, in order of effect (all exact: no shaping output changes):
 - per-subtable mapping caches (`MappingCache`, `hb_cache_t<16,8,8>`): first-glyph coverage of every
@@ -131,15 +134,35 @@ What made shaping fast, in order of effect (all exact: no shaping output changes
   cached per plan by (consonant, virama) glyph pair with the operations they charged, used when the buffer
   still has those operations, so max-ops behavior is unchanged (devanagari −10%; `ContextCacheTests`)
 
-Tried without gain: hoisting the lookup digest/mask/props into locals in `ApplyForward` (2–5% slower
-across processes, reverted); passing the lookup and subtable index to `ApplySubst`/`ApplyPos` for the context
-caches, or keeping the lookup in a field (a reference store per subtable: write barrier), 2–3% slower on every
-workload — the per-subtable context data lives in the subtable's cache array instead.
+This session (all exact; measured as above, change on the workloads it moved):
+- variable fonts: `Font.VarCache` per font and coordinate array — hb-ot-font's advance caches (`hb_cache_t<24,16>`,
+  horizontal and vertical) and region scalar caches (`hb_scalar_cache_t`) for HVAR/VVAR and for the GDEF store
+  that GPOS device/variation deltas use (HarfBuzz keeps that one per apply context; the scalars are the same).
+  Entries are single words set to their only possible value, so threads share them without locks; a new
+  coordinate array (every `SetVariations`) gets a new cache (roboto-var −59%; `VariableFontTests` pins 15.2 output
+  across coordinate changes and checks steady-state allocation)
+- AAT: per-subtable class caches (`hb_aat_class_cache_t`, a `MappingCache` block on each morx/kerx subtable
+  accelerator) in `StateTable.GetClass` (aat-tamil −20%; `AatTests.ClassCachesGiveTheSameOutputWarm`)
+- subtables whose first-coverage cache already holds "not covered" for the glyph are skipped before dispatch
+  (every subtable's apply starts with that coverage and returns false; latin −11–14%, cff-latin −7%, others −2–3%)
+- each subtable's type and format resolved to a `SubtableKind` when its lookup loads, one switch per apply
+  (`apply_to<Format>`; −2–5% except cff-latin)
+- skipping iterator `Next`/`Prev` match the first glyph inline with the skipped run out of line (`next_slow`;
+  −1–5%), and the match dispatch is inlined (−1–2% on the context-heavy workloads)
+- the lookup scan in `ApplyForward` is `SetDigest.FindFirst`, a small loop that keeps the digest in registers
+  (code-ligatures −6.5%); the subtable accelerators are one array of structs (`LookupInfo.Accels`, latin −2.5%)
+- the face remembers its last shape plan (`Face.LastShapePlan`, no key hashing; latin-word −6%) and
+  `Script.HorizontalDirection` uses a plain binary search
 
-Remaining ideas: the hb-ot-font advance cache for variable fonts (`GetGlyphHAdvances` takes the per-glyph path
-with variations or synthetic bold); mapping caches for ChainContextFormat3's first lookahead/backtrack coverage
-(code-ligatures spends ~5% in uncached coverage searches); splitting `PairPos` out of `ApplyPos` so the dispatch
-keeps a small prologue.
+Tried without gain (reverted): a per-map array of lookup digests for `ApplyStages`; an empty digest for null subtables instead of an offset
+test; hoisting the cmap out of the normalizer's loop; an out-of-line candidate-subtable scan (2–6% slower);
+splitting `GetClass` into inline syllable hits and an out-of-line slow path. Earlier: hoisting the lookup
+digest/mask/props into locals in `ApplyForward`; passing the lookup and subtable index to `ApplySubst`/`ApplyPos`
+for the context caches (a reference store per subtable: write barrier).
+
+Remaining ideas (each a few % at most): mapping caches for ChainContextFormat3's lookahead/backtrack coverages
+(HarfBuzz does not cache them; code-ligatures spends ~5% in those searches); cff-latin's 62-subtable chain lookup
+walks every subtable digest per candidate glyph, as HarfBuzz does, with more spills.
 
 Glyph rasterization (`GlyphRasterizer`, IBM Plex Sans 'g' at 32 px, bounds + mask): 9.1 → 6.6 µs in
 0.1.0-preview.4/5, with bit-identical masks (`RasterizerGoldenTests`): flattened segments reach
@@ -354,7 +377,8 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 - [x] `AatTests.SteadyStateAatShapingDoesNotAllocate` saw 88 bytes: the one-time on-stack-replacement
       transition on the second call of a Tier-0 looping method (gone with `DOTNET_TC_QuickJitForLoops=0`);
       the test now warms up three rounds before measuring
-- [ ] Shaping speed: the remaining 1.2–1.5× to native (see Performance for what is left)
+- [x] Shaping speed: 7–22% faster on every workload, 59% on a variable font, 20% on AAT; now 0.93–1.32× native
+      15.0 and 1.08–1.39× a clang -O2 15.2 build. What is left is codegen, not caches (see Performance)
 - [ ] `[module: SkipLocalsInit]` is on: every `stackalloc` must be fully written before it
       is read (a missing `Clear()` in the map builder made required features flaky)
 - [ ] Subsetting (hb-subset) — out of scope unless needed
@@ -516,7 +540,7 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
 - Supersedes the Performance section's note that rule-set digests are tested after the second glyph: they are now
   tested where HarfBuzz tests them (output, not only speed), and exist for the first 8 subtables only.
 - [ ] Not done on hb-gaps, with reasons:
-  - Shaping speed (the 1.2–1.55× gap) and the AAT per-subtable class caches: both are speed-only, and this container
+  - (Done since on hb-speed, see Performance.) Shaping speed (the 1.2–1.55× gap) and the AAT per-subtable class caches: both are speed-only, and this container
     (4 cores shared with four other agents, load ~3) gave ±10–30% run-to-run spread on alternating before/after runs
     (`perf` is not usable on this kernel for instruction counts), so 1–5% changes could not be shown. A
     ChainContextFormat3 lookahead/backtrack coverage cache (exact, mapping-cache blocks 1–2) was tried on

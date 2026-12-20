@@ -20,6 +20,12 @@ Workload[] workloads =
     new("devanagari", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "हिन्दी भाषा में संयुक्ताक्षर जैसे क्ष त्र ज्ञ और श्र बनते हैं"),
     new("thai", "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf", "ภาษาไทยเป็นภาษาที่มีวรรณยุกต์และสระที่ซับซ้อน"),
     // 52 ChainContextFormat2 subtables: the class caches' workload.
+    // A variable instance: advances and GPOS deltas through the variation caches.
+    new("roboto-var", Path.Combine(repo, ".references", "harfbuzz", "test", "subset", "data", "fonts", "Roboto-Variable.ttf"),
+        "The quick brown fox jumps over the lazy dog. Typography matters: kerning, ligatures (fi, fl) and marks like é, ñ, ü.", "wght=700"),
+    // AAT (morx) state machines.
+    new("aat-tamil", Path.Combine(repo, ".references", "harfbuzz", "test", "shape", "data", "in-house", "fonts", "e6185e88b04432fbf373594d5971686bb7dd698d.ttf"),
+        "கணினி தமிழ் மொழி வணக்கம் உலகம் க்ஷ ஸ்ரீ கொ கோ கௌ"),
     new("nastaliq", "/usr/share/fonts/truetype/noto/NotoNastaliqUrdu-Regular.ttf", "اردو زبان کی خوبصورتی اس کے رسم الخط میں ہے، جو نستعلیق کہلاتا ہے"),
 ];
 
@@ -35,6 +41,10 @@ foreach (Workload w in workloads)
     byte[] data = File.ReadAllBytes(w.FontPath);
     var face = new HarfBuzz.Face(data);
     var font = new HarfBuzz.Font(face);
+    if (w.Variation is not null && HarfBuzz.Variation.TryParse(w.Variation, out HarfBuzz.Variation variation))
+    {
+        font.SetVariations([variation]);
+    }
     var buffer = new HarfBuzz.Buffer();
     void Managed()
     {
@@ -47,6 +57,11 @@ foreach (Workload w in workloads)
     using var blob = Hbs.Blob.FromFile(w.FontPath);
     using var nface = new Hbs.Face(blob, 0);
     using var nfont = new Hbs.Font(nface);
+    if (w.Variation is not null)
+    {
+        string[] kv = w.Variation.Split('=');
+        nfont.SetVariations([new Hbs.Variation { Tag = Hbs.Tag.Parse(kv[0]), Value = float.Parse(kv[1], CultureInfo.InvariantCulture) }]);
+    }
     using var nbuffer = new Hbs.Buffer();
     Hbs.Feature[] none = [];
     void Native()
@@ -105,4 +120,4 @@ static string FindRepo()
     throw new InvalidOperationException("Run from inside the repository.");
 }
 
-internal sealed record Workload(string Name, string FontPath, string Text);
+internal sealed record Workload(string Name, string FontPath, string Text, string? Variation = null);

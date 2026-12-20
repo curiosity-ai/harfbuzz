@@ -36,7 +36,7 @@ public sealed partial class DifferentialTests
     public void NativeLibraryLoads() => Assert.False(string.IsNullOrEmpty(NativeFont.Version));
 
     [Fact]
-    public void Cmap() => RunPerFont("cmap", CmapBaseline, (font, managed, native, report) =>
+    public void Cmap() => RunPerFont("cmap", Baselines.For(CmapBaseline), (font, managed, native, report) =>
     {
         foreach (uint u in CodepointsToProbe())
         {
@@ -51,7 +51,7 @@ public sealed partial class DifferentialTests
     });
 
     [Fact]
-    public void GlyphMetrics() => RunPerFont("metrics", MetricsBaseline, (font, managed, native, report) =>
+    public void GlyphMetrics() => RunPerFont("metrics", Baselines.For(MetricsBaseline), (font, managed, native, report) =>
     {
         if (managed.Font.TryGetHExtents(out FontExtents me) != native.TryGetHExtents(out FontExtents ne) || me != ne)
         {
@@ -90,7 +90,7 @@ public sealed partial class DifferentialTests
     });
 
     [Fact]
-    public void Outlines() => RunPerFont("outlines", OutlineBaseline, (font, managed, native, report) =>
+    public void Outlines() => RunPerFont("outlines", Baselines.For(OutlineBaseline), (font, managed, native, report) =>
     {
         bool cff = managed.Face.HasTable(Tag.Create("CFF ")) || managed.Face.HasTable(Tag.Create("CFF2"));
         if (!managed.Face.HasTable(Tag.Create("glyf")) && !cff)
@@ -117,7 +117,7 @@ public sealed partial class DifferentialTests
     });
 
     [Fact]
-    public void ShapingFuzz() => RunPerFont("shaping", ShapingBaseline, (font, managed, native, report) =>
+    public void ShapingFuzz() => RunPerFont("shaping", Baselines.For(ShapingBaseline), (font, managed, native, report) =>
     {
         uint[] alphabet = CodepointsToProbe().Where(u => native.TryGetNominalGlyph(u, out _)).ToArray();
         if (alphabet.Length == 0)

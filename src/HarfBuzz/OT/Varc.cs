@@ -54,6 +54,93 @@ internal static class Varc
         _ => ComponentFlags.HaveTCenterY,
     };
 
+    /// <summary>
+    /// <c>VARC::sanitize</c>: version 1.x, then the coverage, the MultiItemVariationStore, the condition list, the
+    /// axis-indices TupleList and the glyph records' CFF2Index (the records themselves are decoded with checks).
+    /// </summary>
+    public static bool Sanitize(ReadOnlySpan<byte> t)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t);
+        return c.CheckStruct(0, 4) && c.U16(0) == 1
+            && LayoutSanitize.Offset32(ref c, 4, 0, static (ref Sanitizer c, long p) => LayoutSanitize.Coverage(ref c, p))
+            && LayoutSanitize.Offset32(ref c, 8, 0, static (ref Sanitizer c, long p) => SanitizeMultiItemVariationStore(ref c, p))
+            && LayoutSanitize.Offset32(ref c, 12, 0, static (ref Sanitizer c, long p) => SanitizeConditionList(ref c, p))
+            && LayoutSanitize.Offset32(ref c, 16, 0, static (ref Sanitizer c, long p) => SanitizeCff2Index(ref c, p))
+            && LayoutSanitize.Offset32(ref c, 20, 0, static (ref Sanitizer c, long p) => SanitizeCff2Index(ref c, p));
+    }
+
+    /// <summary><c>MultiItemVariationStore::sanitize</c>: format 1, the SparseVarRegionList and every MultiVarData.</summary>
+    private static bool SanitizeMultiItemVariationStore(ref Sanitizer c, long p) =>
+        c.CheckStruct(p, 8) && c.U16(p) == 1
+        && LayoutSanitize.Offset32(ref c, p + 2, p, static (ref Sanitizer c, long list) =>
+            // SparseVarRegionList: Array32Of<Offset32To<SparseVariationRegion>>.
+            Offset32Array32(ref c, list, list, static (ref Sanitizer c, long region) =>
+                // SparseVariationRegion: Array16Of<Offset32To<SparseVarRegionAxis>> (8-byte axis records).
+                LayoutSanitize.Offset32Array16(ref c, region, region, static (ref Sanitizer c, long axis) => c.CheckStruct(axis, 8))))
+        && LayoutSanitize.Offset32Array16(ref c, p + 6, p, static (ref Sanitizer c, long data) =>
+            // MultiVarData: format 1, regionIndices, then the Offset32To<TupleList> of its delta sets.
+            c.CheckStruct(data, 1) && c.U8(data) == 1
+            && LayoutSanitize.Array16(ref c, data + 1, 2)
+            && LayoutSanitize.Offset32(ref c, data + 3 + (c.U16(data + 1) * 2L), data, static (ref Sanitizer c, long d) => SanitizeCff2Index(ref c, d)));
+
+    /// <summary><c>ConditionList::sanitize</c>: <c>Array32OfOffset32To&lt;Condition&gt;</c>.</summary>
+    private static bool SanitizeConditionList(ref Sanitizer c, long p) =>
+        Offset32Array32(ref c, p, p, static (ref Sanitizer c, long cd) => LayoutSanitize.Condition(ref c, cd));
+
+    private static bool Offset32Array32(ref Sanitizer c, long p, long @base, LayoutSanitize.Check check)
+    {
+        if (!LayoutSanitize.Array32(ref c, p, 4))
+        {
+            return false;
+        }
+        uint count = c.U32(p);
+        for (uint i = 0; i < count; i++)
+        {
+            if (!LayoutSanitize.Offset32(ref c, p + 4 + (i * 4L), @base, check))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary><c>CFFIndex&lt;HBUINT32&gt;::sanitize</c> (CFF2Index, TupleList).</summary>
+    private static bool SanitizeCff2Index(ref Sanitizer c, long p)
+    {
+        if (!c.CheckStruct(p, 4))
+        {
+            return false;
+        }
+        uint count = c.U32(p);
+        if (count == 0)
+        {
+            return true;
+        }
+        if (count == uint.MaxValue || !c.CheckStruct(p + 4, 1))
+        {
+            return false;
+        }
+        int offSize = c.U8(p + 4);
+        if (offSize is < 1 or > 4 || !c.CheckArray(p + 5, count + 1L, offSize))
+        {
+            return false;
+        }
+        long last = p + 5 + ((long)offSize * count);
+        uint lastOffset = offSize switch
+        {
+            1 => c.U8(last),
+            2 => c.U16(last),
+            3 => c.U24(last),
+            _ => c.U32(last),
+        };
+        // data_base () is one byte before the data: offsets are 1-based.
+        return c.CheckRange(p + 4 + ((long)offSize * (count + 1L)), lastOffset);
+    }
+
     /// <summary><c>VARC::has_data</c> of the sanitized table: version 1.</summary>
     private static bool HasData(ReadOnlySpan<byte> t) => t.Length >= 24 && R.U16(t, 0) == 1;
 
@@ -95,7 +182,7 @@ internal static class Varc
     public static bool Draw<TSink>(Font font, uint glyph, ref TSink sink, in OutlineTransform transform, ref long budget)
         where TSink : IGlyphOutlineSink
     {
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.T("VARC"));
+        ReadOnlySpan<byte> t = font.Ot.Varc;
         if (!HasData(t))
         {
             return false;
@@ -128,7 +215,7 @@ internal static class Varc
     public static bool TryGetExtents(Font font, uint glyph, out GlyphExtents extents)
     {
         extents = default;
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.T("VARC"));
+        ReadOnlySpan<byte> t = font.Ot.Varc;
         if (!HasData(t))
         {
             return false;

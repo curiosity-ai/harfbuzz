@@ -40,6 +40,21 @@ if (args.Length >= 3 && args[0] == "--debug-glyph")
     Console.WriteLine($"extents {ok} {ge} vorigin {vx},{vy} h {gfont.GetHExtentsWithFallback()} hadv {gfont.GetGlyphHAdvance(gid)} vadv {gfont.GetGlyphVAdvance(gid)}");
     return 0;
 }
+if (args.Length >= 5 && args[0] == "--debug-extents")
+{
+    // --debug-extents FONT SLANT XBOLD YBOLD [INPLACE]: every glyph's extents with synthetic slant/bold.
+    var xface = new HarfBuzz.Face(File.ReadAllBytes(args[1]));
+    var xfont = new HarfBuzz.Font(xface);
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    xfont.SetSyntheticSlant(float.Parse(args[2], inv));
+    xfont.SetSyntheticBold(float.Parse(args[3], inv), float.Parse(args[4], inv), args.Length > 5 && args[5] == "1");
+    for (uint g = 0; g < xface.GlyphCount; g++)
+    {
+        bool ok = xfont.TryGetGlyphExtents(g, out HarfBuzz.GlyphExtents xe);
+        Console.WriteLine($"{g} {(ok ? 1 : 0)} {xe.XBearing} {xe.YBearing} {xe.Width} {xe.Height}");
+    }
+    return 0;
+}
 if (args.Length < 1)
 {
     Console.Error.WriteLine("usage: HbShape FONT --unicodes=LIST [options] | --suite in-house|aots|text-rendering-tests|all [filter] [-q]");

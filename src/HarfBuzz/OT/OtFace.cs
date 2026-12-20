@@ -12,7 +12,7 @@ internal static class OtTags
         Vmtx = T("vmtx"), Vhea = T("vhea"), Os2 = T("OS/2"), Post = T("post"), Glyf = T("glyf"), Loca = T("loca"),
         Cff = T("CFF "), Cff2 = T("CFF2"), Vorg = T("VORG"), Gdef = T("GDEF"), Gsub = T("GSUB"), Gpos = T("GPOS"),
         Kern = T("kern"), Morx = T("morx"), Mort = T("mort"), Kerx = T("kerx"), Trak = T("trak"), Ankr = T("ankr"),
-        Fvar = T("fvar"), Avar = T("avar"), Gvar = T("gvar"), Hvar = T("HVAR"), Vvar = T("VVAR"), Mvar = T("MVAR"),
+        Fvar = T("fvar"), Avar = T("avar"), Gvar = T("gvar"), Hvar = T("HVAR"), Vvar = T("VVAR"), Mvar = T("MVAR"), Varc = T("VARC"),
         Name = T("name"), Sbix = T("sbix"), Cbdt = T("CBDT"), Cblc = T("CBLC"), Colr = T("COLR"), Cpal = T("CPAL"),
         Base = T("BASE"), Math = T("MATH"), Feat = T("feat"), Ltag = T("ltag");
 }
@@ -115,7 +115,20 @@ internal sealed class OtFace
     private int _avarState;
     private int _svgState;
 
-    private int _colrState, _cpalState, _sbixState, _gvarState;
+    private int _colrState, _cpalState, _sbixState, _gvarState, _varcState;
+
+    /// <summary>The VARC table as <c>VARC::accelerator_t</c> holds it: empty when the sanitizer rejects it.</summary>
+    public ReadOnlySpan<byte> Varc
+    {
+        get
+        {
+            if (_varcState == 0)
+            {
+                _varcState = OT.Varc.Sanitize(Face.Table(OtTags.Varc)) ? 1 : 2;
+            }
+            return _varcState == 1 ? Face.Table(OtTags.Varc) : default;
+        }
+    }
 
     /// <summary>The gvar table as <c>gvar::accelerator_t</c> holds it: empty when <c>gvar::sanitize_shallow</c> rejects it.</summary>
     public ReadOnlySpan<byte> Gvar

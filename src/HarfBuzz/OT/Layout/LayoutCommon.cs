@@ -1157,13 +1157,18 @@ internal sealed class GsubGpos
             if (i < MaxCachedSubtables)
             {
                 info.SubtableCaches[i] = CreateSubtableCache(t, subs[i], types[i]);
-                if (subs[i] != 0 && R.U16(t, subs[i]) == 1 && (IsGsub ? types[i] == 4 : types[i] == 2))
+                // The ligature/pair set and rule set digests are HarfBuzz's external caches, which only the first
+                // ExternalCacheSubtables subtables get; a digest miss can mark other unsafe-to-concat ranges than the
+                // full match, so they are part of the output and stop where HarfBuzz's do.
+                bool external = i < ExternalCacheSubtables;
+                if (external && subs[i] != 0 && R.U16(t, subs[i]) == 1 && (IsGsub ? types[i] == 4 : types[i] == 2))
                 {
                     info.SetDigests[i] = IsGsub ? CreateLigatureSetDigests(t, subs[i]) : CreatePairSetDigests(t, subs[i]);
                 }
                 if (classes)
                 {
-                    info.SubtableCaches[i] = ContextCache.Create(chain ? ContextCache.ChainBlocks : ContextCache.ContextBlocks, CreateRuleSetDigests(t, subs[i], chain));
+                    info.SubtableCaches[i] = ContextCache.Create(chain ? ContextCache.ChainBlocks : ContextCache.ContextBlocks,
+                        external ? CreateRuleSetDigests(t, subs[i], chain) : []);
                 }
             }
             if (classes)
@@ -1560,6 +1565,9 @@ internal sealed class GsubGpos
     // HarfBuzz caches the first 8 subtables of a lookup; long chains of contextual subtables (code-ligature
     // fonts have lookups of 30–50) are common enough to cache more. Each cache is 512 bytes per block.
     internal const int MaxCachedSubtables = 32;
+
+    /// <summary>The subtables of a lookup that get HarfBuzz's external caches (<c>hb_accelerate_subtables_context_t</c>: <c>i &lt; 8</c>).</summary>
+    internal const int ExternalCacheSubtables = 8;
 
     /// <summary><c>external_cache_create</c>: mapping caches for the subtables that HarfBuzz caches.</summary>
     private ushort[]? CreateSubtableCache(ReadOnlySpan<byte> t, int sub, int type)

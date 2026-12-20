@@ -68,7 +68,7 @@ public sealed class SanitizerDifferentialTests
         System.IO.Directory.CreateDirectory(dir);
         File.WriteAllLines(Path.Combine(dir, "native-sanitize.txt"), [summary, "", .. failures]);
         TestContext.Current.SendDiagnosticMessage(summary);
-        Assert.True(failures.Count <= SanitizeBaseline, summary + "\n" + string.Join('\n', failures.Take(20)));
+        Assert.True(failures.Count <= Baselines.For(SanitizeBaseline), summary + "\n" + string.Join('\n', failures.Take(20)));
     }
 
     /// <summary>Triage aid: <c>HB_SANITIZE_FILE=font[#index]</c> writes both digests to <c>TestResults/sanitize-{native,managed}.txt</c>.</summary>

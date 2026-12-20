@@ -284,6 +284,53 @@ public sealed class SanitizerTests
         Assert.Equal(valid ? 1 : 0, new OT.Var.Fvar(face).InstanceCount);
     }
 
+    // ---- VARC ----
+
+    /// <summary>Sets the length of table <paramref name="tag"/> in a single-face sfnt directory.</summary>
+    private static byte[] WithTableLength(byte[] font, string tag, Func<int, int> length)
+    {
+        byte[] d = (byte[])font.Clone();
+        int n = BinaryPrimitives.ReadUInt16BigEndian(d.AsSpan(4));
+        for (int i = 0; i < n; i++)
+        {
+            int r = 12 + (i * 16);
+            if (BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(r)) == Tag.Create(tag).Value)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(d.AsSpan(r + 12), (uint)length((int)BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(r + 12))));
+            }
+        }
+        return d;
+    }
+
+    /// <summary>
+    /// <c>VARC::sanitize</c>: a VARC table one byte short of its glyph records' CFF2Index is dropped, so the
+    /// composite glyph has neither VARC extents nor an outline (HarfBuzz 15.2: extents 50,803,837,-885 and
+    /// 0,0,0,0), and a cut one falls back to glyf.
+    /// </summary>
+    [Fact]
+    public void TruncatedVarcIsDropped()
+    {
+        byte[] data = File.ReadAllBytes(ApiFont("varc-ac00-ac01.ttf"));
+        var font = new Font(new Face(data));
+        Assert.True(font.TryGetGlyphExtents(1, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(50, 803, 837, -885), e);
+        var cut = new Font(new Face(WithTableLength(data, "VARC", l => l - 1)));
+        Assert.True(cut.TryGetGlyphExtents(1, out e));
+        Assert.Equal(default, e);
+        var counter = new ContourCounter();
+        cut.DrawGlyph(1, ref counter);
+        Assert.Equal(0, counter.Contours);
+        // Only the header: the offsets point past the end.
+        Assert.True(new Font(new Face(WithTableLength(data, "VARC", _ => 24))).TryGetGlyphExtents(1, out e));
+        Assert.Equal(default, e);
+
+        // A file cut inside VARC (the corruption fuzz's variant): the table is dropped, and the glyph's own glyf
+        // outline gives the extents (HarfBuzz 15.2: 90,698,750,-733).
+        byte[] longer = File.ReadAllBytes(ApiFont("varc-coverage-longer.ttf"));
+        Assert.True(new Font(new Face(longer[..1081])).TryGetGlyphExtents(10, out e));
+        Assert.Equal(new GlyphExtents(90, 698, 750, -733), e);
+    }
+
     // ---- CPAL, sbix ----
 
     [Fact]

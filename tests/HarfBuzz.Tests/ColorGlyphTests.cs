@@ -281,4 +281,114 @@ public class ColorGlyphTests
         Assert.True(font.TryPaintGlyph(1, ref recorder, 0, HarfBuzz.Color.Black));
         Assert.Contains(recorder.Calls, c => c.StartsWith("image svg  0x0", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Paint extents through transforms that overflow to infinity: the NaN bounds of the middle layer meet
+    /// <c>hb_min</c>/<c>hb_max</c> (<c>a &lt;= b ? a : b</c>), so the union keeps the last layer's box, as HarfBuzz
+    /// 15.2 does. The clip list is broken (its record's start glyph past its end) so the paint is measured.
+    /// </summary>
+    [Fact]
+    public void NaNPaintExtentsUnionLikeHbMin()
+    {
+        byte[] data = File.ReadAllBytes(ApiFont("colr-transform-no-inverse.ttf"));
+        int tables = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(4));
+        for (int i = 0; i < tables; i++)
+        {
+            int record = 12 + (i * 16);
+            if (data.AsSpan(record, 4).SequenceEqual("COLR"u8))
+            {
+                data[(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(record + 8)) + 1241] = 236;
+            }
+        }
+        var font = new Font(new Face(data));
+        Assert.True(font.TryGetGlyphExtents(7, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(750, 1000, 250, -1000), e);
+    }
+
+    /// <summary>
+    /// A synthetic font paints COLR through a sub-font without synthetic settings, and painting that sub-font
+    /// (here from the color_glyph callback of a nested PaintColrGlyph) goes to the parent font, whose slant
+    /// applies again (<c>hb_font_paint_glyph_or_fail_default</c>). Expected trace from HarfBuzz 15.2.
+    /// </summary>
+    [Fact]
+    public void PaintingTheSubFontAppliesTheParentSlant()
+    {
+        var font = new Font(new Face(File.ReadAllBytes(ApiFont("test_glyphs-glyf_colr_1.ttf"))));
+        font.SetSyntheticSlant(0.25f);
+        var recorder = new NestingRecorder();
+        font.PaintGlyph(166, ref recorder, 0, default);
+        Assert.Equal(
+            "T(1.000 0.000 0.250 1.000 0.0 0.0) T(1.000 0.000 0.000 1.000 0.0 0.0) rect(100.0 100.0 900.0 900.0) T(1.000 0.000 0.000 1.000 0.0 0.0) " +
+            "cg95{ T(1.000 0.000 0.000 1.000 0.0 0.0) T(1.000 0.000 0.250 1.000 0.0 0.0) T(1.000 0.000 0.000 1.000 0.0 0.0) rect(0.0 0.0 1000.0 1000.0) " +
+            "T(1.000 0.000 0.000 1.000 0.0 0.0) clip2 T(1.000 0.000 0.000 1.000 0.0 0.0) P pc P pc P P P }1 P pc P P ",
+            recorder.Text.ToString());
+        // A PaintColrGlyph cycle: the nested paint starts a fresh decycler, the inner glyphs are refused.
+        recorder = new NestingRecorder();
+        font.PaintGlyph(178, ref recorder, 0, default);
+        Assert.Equal(
+            "T(1.000 0.000 0.250 1.000 0.0 0.0) T(1.000 0.000 0.000 1.000 0.0 0.0) rect(0.0 0.0 1000.0 1000.0) T(1.000 0.000 0.000 1.000 0.0 0.0) " +
+            "cg179{ T(1.000 0.000 0.000 1.000 0.0 0.0) T(1.000 0.000 0.250 1.000 0.0 0.0) T(1.000 0.000 0.000 1.000 0.0 0.0) rect(0.0 0.0 1000.0 1000.0) " +
+            "T(1.000 0.000 0.000 1.000 0.0 0.0) cg178:no P rect(0.0 0.0 1000.0 1000.0) T(1.000 0.000 0.000 1.000 0.0 0.0) cg179:no P rect(0.0 0.0 1000.0 1000.0) " +
+            "pc pc pc P P P }1 P pc P P ",
+            recorder.Text.ToString());
+    }
+
+    /// <summary>Records transforms and clips; color_glyph paints the glyph through the font it is handed, once.</summary>
+    private sealed class NestingRecorder : IPaintFuncs
+    {
+        public readonly System.Text.StringBuilder Text = new();
+        private int _depth;
+
+        private static string F3(float v) => v.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+
+        private static string F1(float v) => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+
+        public void PushTransform(float xx, float yx, float xy, float yy, float dx, float dy) =>
+            Text.Append($"T({F3(xx)} {F3(yx)} {F3(xy)} {F3(yy)} {F1(dx)} {F1(dy)}) ");
+
+        public void PopTransform() => Text.Append("P ");
+
+        public bool ColorGlyph(uint glyph, Font font)
+        {
+            if (_depth >= 1)
+            {
+                Text.Append($"cg{glyph}:no ");
+                return false;
+            }
+            Text.Append($"cg{glyph}{{ ");
+            _depth++;
+            NestingRecorder self = this;
+            bool ret = font.TryPaintGlyph(glyph, ref self, 0, default);
+            _depth--;
+            Text.Append($"}}{(ret ? 1 : 0)} ");
+            return ret;
+        }
+
+        public void PushClipGlyph(uint glyph, Font font) => Text.Append($"clip{glyph} ");
+
+        public void PushClipRectangle(float xMin, float yMin, float xMax, float yMax) =>
+            Text.Append($"rect({F1(xMin)} {F1(yMin)} {F1(xMax)} {F1(yMax)}) ");
+
+        public void PopClip() => Text.Append("pc ");
+
+        public void Color(bool isForeground, HarfBuzz.Color color) { }
+
+        public bool Image(ReadOnlySpan<byte> data, uint width, uint height, Tag format, float slant, GlyphExtents? extents) => false;
+
+        public void LinearGradient(ColorLine colorLine, float x0, float y0, float x1, float y1, float x2, float y2) { }
+
+        public void RadialGradient(ColorLine colorLine, float x0, float y0, float r0, float x1, float y1, float r1) { }
+
+        public void SweepGradient(ColorLine colorLine, float x0, float y0, float startAngle, float endAngle) { }
+
+        public void PushGroup() { }
+
+        public void PopGroup(CompositeMode mode) { }
+
+        public bool CustomPaletteColor(uint colorIndex, out HarfBuzz.Color color)
+        {
+            color = default;
+            return false;
+        }
+    }
 }

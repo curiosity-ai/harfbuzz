@@ -359,6 +359,26 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       is read (a missing `Clear()` in the map builder made required features flaky)
 - [ ] Subsetting (hb-subset) — out of scope unless needed
 
+### Gaps closed on hb-gaps (supersedes the matching items above)
+
+- [x] Every differential suite runs against native **15.2** too: with `HB_ORACLE_LIB` set to a shared build of
+      `.references/harfbuzz`, HarfBuzzSharp itself and the tests' raw imports bind to it (`OracleNative.RegisterResolver`)
+      and every baseline is 0 (`Baselines.For`). Seeds 1–10: cmap, metrics, outlines, color (now also with synthetic
+      slant/bold: extents and paint traces, 15.2 only), variations, shaping (incl. the 382 system fonts), vertical
+      kerning and sanitize all match 15.2 with 0 mismatches. Fixed on the way:
+  - rule-set digests of (Chain)ContextFormat2 are tested right after the first glyph, before the second, as
+    HarfBuzz does (a skippable second glyph no longer takes the slow path, so other unsafe-to-concat ranges), and
+    the ligature/pair/rule-set digests exist only for the first 8 subtables of a lookup (HarfBuzz's external
+    caches); they are output, not only caches, so `ClassCachesDisabled` keeps them (Noto Sans Javanese fuzz case)
+  - paint/VARC extents use `hb_min`/`hb_max` (`a <= b ? a : b`) in union, intersect and add_point: NaN bounds from
+    overflowing transforms now give HarfBuzz's box (`colr-transform-no-inverse` glyph 7 without its clip box)
+  - VARC is sanitized (`VARC::sanitize`: coverage, MultiItemVariationStore with SparseVarRegionList and
+    MultiVarData, ConditionList, the axis-indices TupleList and glyph-record CFF2Indexes); a truncated VARC table
+    is dropped as in 15.2
+  - a sub-font (the unsynthetic font COLR paints through) paints through its parent, with the parent's slant
+    (`hb_font_paint_glyph_or_fail_default`): a color_glyph callback that paints the nested glyph gets HarfBuzz's
+    second slant
+
 ## C++ → C# map
 
 | C++ | C# |

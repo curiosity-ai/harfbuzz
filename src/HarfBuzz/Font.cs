@@ -150,8 +150,12 @@ public sealed class Font
         }
     }
 
+    /// <summary>The font a sub-font was made from (<c>hb_font_t::parent</c>), for the default paint funcs.</summary>
+    private readonly Font? _parent;
+
     private Font(Font parent)
     {
+        _parent = parent;
         Face = parent.Face;
         _xScale = parent._xScale;
         _yScale = parent._yScale;
@@ -583,6 +587,15 @@ public sealed class Font
     public bool TryPaintGlyph<TPaint>(uint glyph, ref TPaint funcs, uint palette, Color foreground)
         where TPaint : IPaintFuncs
     {
+        if (_parent is { } parent)
+        {
+            // hb_font_paint_glyph_or_fail_default: a sub-font paints through its parent, scaled to its own scale,
+            // with the parent's synthetic settings.
+            funcs.PushTransform(parent._xScale != 0 ? _xScale / (float)parent._xScale : 0f, 0f, 0f, parent._yScale != 0 ? _yScale / (float)parent._yScale : 0f, 0f, 0f);
+            bool forwarded = parent.TryPaintGlyph(glyph, ref funcs, palette, foreground);
+            funcs.PopTransform();
+            return forwarded;
+        }
         // Synthetic slant.
         if (SlantXY != 0)
         {

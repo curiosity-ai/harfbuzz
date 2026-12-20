@@ -11,17 +11,28 @@ internal static unsafe partial class OracleNative
 {
     private const string Lib = "hb-oracle";
 
+    /// <summary>The library named by HB_ORACLE_LIB, or null for HarfBuzzSharp's own.</summary>
+    public static string? OracleLibrary => Environment.GetEnvironmentVariable("HB_ORACLE_LIB") is { Length: > 0 } oracle ? oracle : null;
+
+    // With HB_ORACLE_LIB set, HarfBuzzSharp itself and the "libHarfBuzzSharp" imports of this assembly bind to the
+    // oracle too, so every differential suite compares with that build (for example 15.2 from .references).
     [ModuleInitializer]
-    internal static void RegisterResolver() =>
+    internal static void RegisterResolver()
+    {
         NativeLibrary.SetDllImportResolver(typeof(OracleNative).Assembly, static (name, assembly, path) =>
         {
-            if (name != Lib)
+            if (name != Lib && !(name == "libHarfBuzzSharp" && OracleLibrary is not null))
             {
                 return 0;
             }
-            string? oracle = Environment.GetEnvironmentVariable("HB_ORACLE_LIB");
-            return string.IsNullOrEmpty(oracle) ? NativeLibrary.Load("libHarfBuzzSharp", assembly, path) : NativeLibrary.Load(oracle);
+            return OracleLibrary is { } oracle ? NativeLibrary.Load(oracle) : NativeLibrary.Load("libHarfBuzzSharp", assembly, path);
         });
+        if (OracleLibrary is not null)
+        {
+            NativeLibrary.SetDllImportResolver(typeof(HarfBuzzSharp.Blob).Assembly, static (name, _, _) =>
+                name.Contains("HarfBuzzSharp", StringComparison.Ordinal) && OracleLibrary is { } oracle ? NativeLibrary.Load(oracle) : 0);
+        }
+    }
 
     public static string Version => Marshal.PtrToStringUTF8(hb_version_string()) ?? "?";
 
@@ -509,4 +520,15 @@ internal static unsafe partial class OracleNative
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void PopGroup(nint funcs, nint data, uint mode, nint user) => T(data).PopGroup(mode);
+}
+
+/// <summary>
+/// The number of mismatching fonts (or cases) a differential suite tolerates: the 15.0 → 15.2 changes against
+/// HarfBuzzSharp's native 15.0, and none against 15.2 (the version the port follows, <c>HB_ORACLE_LIB</c>).
+/// </summary>
+internal static class Baselines
+{
+    public static bool OracleIsSpecVersion => OracleNative.Version.StartsWith("15.2.", StringComparison.Ordinal);
+
+    public static int For(int native150) => OracleIsSpecVersion ? 0 : native150;
 }

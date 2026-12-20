@@ -238,11 +238,32 @@ internal static class BaseSubset
         return ret;
     }
 
+    /// <summary>The instancing branch of <c>BASE::subset_varstore</c>: the instanced store, then the remapped varidx map.</summary>
+    private static bool InstantiateVarStore(SubsetContext c, byte[] t, int vs, int vo)
+    {
+        Serializer s = c.Serializer;
+        ItemVariations itemVars = new();
+        if (!itemVars.Instantiate(t, vs, c.Plan, true, true, c.Plan.BaseVarstoreInnerMaps)) return false;
+        s.Push();
+        if (!itemVars.Serialize(s, c.Plan.AxisTags))
+        {
+            s.PopDiscard();
+            return false;
+        }
+        s.AddLink(vo, 4, s.PopPack());
+        // The plan's map is old varidx -> (varidx, delta); the instanced store renumbers the varidxes.
+        foreach (uint key in c.Plan.BaseVariationIdxMap.Keys.ToArray())
+        {
+            (uint varIdx, int delta) = c.Plan.BaseVariationIdxMap[key];
+            c.Plan.BaseVariationIdxMap[key] = (itemVars.VaridxMap.TryGetValue(varIdx, out uint n) ? n : NoVariationsIndex, delta);
+        }
+        return true;
+    }
+
     public static bool Subset(SubsetContext c)
     {
         byte[] t = c.SourceArray;
         if (t.Length < 8 || R.U16(t, 0) != 1) return false;
-        if (c.Plan.HasNormalizedCoords && VarStore(t) != 0) return false; // TODO(instancer): BASE instancing.
         Ctx x = new(c, t);
         Serializer s = c.Serializer;
         int outp = s.AllocateSize(8);
@@ -255,7 +276,12 @@ internal static class BaseSubset
             int vo = s.AllocateSize(4);
             if (vo < 0) return false;
             int vs = VarStore(t);
-            if (vs != 0)
+            if (c.Plan.HasNormalizedCoords)
+            {
+                if (!c.Plan.AllAxesPinned) ret |= InstantiateVarStore(c, t, vs, vo);
+                else ret = true;
+            }
+            else if (vs != 0)
             {
                 s.Push();
                 bool ok = VarStoreSubset.Serialize(s, t, vs, c.Plan.BaseVarstoreInnerMaps, Avar2Culling.CollectDeadRegions(c.Plan, t, vs)) && !s.InError;

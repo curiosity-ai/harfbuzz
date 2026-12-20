@@ -417,11 +417,13 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       upstream); `SubsetVarcTests` ports test-subset-varc.c (13/13); the upstream VARC test fonts subset
       byte-identically with native 15.2. FDSelect sanitizing uses the face glyph count (VARC fonts whose CharStrings
       INDEX is shorter than the face)
-- [ ] Instancer still missing: BASE instancing, layout condition values
+- [x] BASE instancing (`BASE::subset_varstore`: instanced store, remapped `base_variation_idx_map`); the
+      NotoSansCJK-VF / NotoSerifHK BASE instances are byte-identical with native 15.2
+- [ ] Instancer still missing: layout condition values
       (`instantiate_condition_values`, condition formats 2-5 in ConditionSet subset), FeatureVariations 1.1 lookup
       variation records (`_collect_instanced_lookup_variations`)
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map, instancing) and CPAL
-- [x] MATH (closure, variation indices), BASE (variation indices; instancing not ported)
+- [x] MATH (closure, variation indices), BASE (variation indices, instancing)
 - [x] SVG and kern: HarfBuzz 15.2 does not subset them (they are dropped, or passed through with
       `PassthroughUnrecognized`), as here
 - [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim

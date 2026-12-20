@@ -284,6 +284,139 @@ public sealed class SanitizerTests
         Assert.Equal(valid ? 1 : 0, new OT.Var.Fvar(face).InstanceCount);
     }
 
+    // ---- gvar ----
+
+    /// <summary>
+    /// <c>TupleVariationHeader::calculate_scalar</c> zeroes a tuple on a zero coordinate before it looks at an
+    /// intermediate region, even an invalid one (whose axis is otherwise skipped). Found by the corruption fuzz:
+    /// varc-ac01-conditional with a corrupted gvar offset makes a VARC leaf read such tuples, whose data runs past
+    /// the glyph; HarfBuzz 15.2 never applies them and draws the glyph (extents -17,746,847,-840).
+    /// </summary>
+    [Fact]
+    public void ZeroCoordinateZeroesIntermediateTuples()
+    {
+        byte[] data = File.ReadAllBytes(ApiFont("varc-ac01-conditional.ttf"));
+        int n = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(4));
+        for (int i = 0; i < n; i++)
+        {
+            int r = 12 + (i * 16);
+            if (BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(r)) == Tag.Create("gvar").Value)
+            {
+                int off = (int)BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(r + 8));
+                BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(off + 14), 65532);
+                BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(off + 26), 255);
+            }
+        }
+        var font = new Font(new Face(data));
+        Assert.True(font.TryGetGlyphExtents(1, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(-17, 746, 847, -840), e);
+    }
+
+    // ---- DMAP ----
+
+    // test-subset-cmap.c test_subset_DMAP: a cmap and a DMAP that overrides it.
+    private static readonly byte[] DmapCmap =
+    [
+        0, 0, 0, 2,
+        0, 3, 0, 10, 0, 0, 0, 20,
+        0, 0, 0, 5, 0, 0, 0, 48,
+        0, 12, 0, 0, 0, 0, 0, 28,
+        0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, (byte)'A', 0, 0, 0, (byte)'B', 0, 0, 0, 1,
+        0, 14, 0, 0, 0, 40, 0, 0, 0, 1,
+        0, 0xFE, 0x0F, 0, 0, 0, 0, 0, 0, 0, 21,
+        0, 0, 0, 3,
+        0, 0, (byte)'A', 0, 3,
+        0, 0, (byte)'B', 0, 3,
+        0, 0, (byte)'C', 0, 3,
+    ];
+
+    private static readonly byte[] DmapTable =
+    [
+        0, 0, 0, 2,
+        0, 3, 0, 10, 0, 0, 0, 20,
+        0, 0, 0, 5, 0, 0, 0, 60,
+        0, 12, 0, 0, 0, 0, 0, 40,
+        0, 0, 0, 0, 0, 0, 0, 2,
+        0, 0, 0, (byte)'A', 0, 0, 0, (byte)'A', 0, 0, 0, 4,
+        0, 0, 0, (byte)'C', 0, 0, 0, (byte)'C', 0, 0, 0, 5,
+        0, 14, 0, 0, 0, 38, 0, 0, 0, 1,
+        0, 0xFE, 0x0F, 0, 0, 0, 21, 0, 0, 0, 29,
+        0, 0, 0, 1, 0, 0, (byte)'B', 0,
+        0, 0, 0, 1, 0, 0, (byte)'A', 0, 6,
+    ];
+
+    /// <summary>
+    /// <c>cmap_accelerator_t</c>: DMAP mappings win over the cmap for nominal and variation glyphs; a DMAP that
+    /// fails the cmap sanitizer is ignored (upstream test_subset_DMAP; the cut table checked against 15.2).
+    /// </summary>
+    [Fact]
+    public void DmapOverridesTheCmap()
+    {
+        byte[] maxp = [0, 0, 0x50, 0, 0, 7];
+        var font = new Font(Open(Sfnt(("DMAP", DmapTable), ("cmap", DmapCmap), ("maxp", maxp)), "dmap"));
+        Assert.Equal((true, 4u), (font.TryGetNominalGlyph('A', out uint g), g));
+        Assert.Equal((true, 2u), (font.TryGetNominalGlyph('B', out g), g));
+        Assert.Equal((true, 5u), (font.TryGetNominalGlyph('C', out g), g));
+        Assert.Equal((true, 6u), (font.TryGetVariationGlyph('A', 0xFE0F, out g), g));
+        Assert.Equal((true, 2u), (font.TryGetVariationGlyph('B', 0xFE0F, out g), g));
+        Assert.Equal((true, 3u), (font.TryGetVariationGlyph('C', 0xFE0F, out g), g));
+
+        var cut = new Font(Open(Sfnt(("DMAP", DmapTable[..^1]), ("cmap", DmapCmap), ("maxp", maxp)), "dmap-cut"));
+        Assert.Equal((true, 1u), (cut.TryGetNominalGlyph('A', out g), g));
+        Assert.False(cut.TryGetNominalGlyph('C', out _));
+        Assert.Equal((true, 3u), (cut.TryGetVariationGlyph('A', 0xFE0F, out g), g));
+        Assert.Equal((true, 3u), (cut.TryGetVariationGlyph('C', 0xFE0F, out g), g));
+        Assert.False(font.TryGetNominalGlyph('D', out _));
+    }
+
+    // ---- VARC ----
+
+    /// <summary>Sets the length of table <paramref name="tag"/> in a single-face sfnt directory.</summary>
+    private static byte[] WithTableLength(byte[] font, string tag, Func<int, int> length)
+    {
+        byte[] d = (byte[])font.Clone();
+        int n = BinaryPrimitives.ReadUInt16BigEndian(d.AsSpan(4));
+        for (int i = 0; i < n; i++)
+        {
+            int r = 12 + (i * 16);
+            if (BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(r)) == Tag.Create(tag).Value)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(d.AsSpan(r + 12), (uint)length((int)BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(r + 12))));
+            }
+        }
+        return d;
+    }
+
+    /// <summary>
+    /// <c>VARC::sanitize</c>: a VARC table one byte short of its glyph records' CFF2Index is dropped, so the
+    /// composite glyph has neither VARC extents nor an outline (HarfBuzz 15.2: extents 50,803,837,-885 and
+    /// 0,0,0,0), and a cut one falls back to glyf.
+    /// </summary>
+    [Fact]
+    public void TruncatedVarcIsDropped()
+    {
+        byte[] data = File.ReadAllBytes(ApiFont("varc-ac00-ac01.ttf"));
+        var font = new Font(new Face(data));
+        Assert.True(font.TryGetGlyphExtents(1, out GlyphExtents e));
+        Assert.Equal(new GlyphExtents(50, 803, 837, -885), e);
+        var cut = new Font(new Face(WithTableLength(data, "VARC", l => l - 1)));
+        Assert.True(cut.TryGetGlyphExtents(1, out e));
+        Assert.Equal(default, e);
+        var counter = new ContourCounter();
+        cut.DrawGlyph(1, ref counter);
+        Assert.Equal(0, counter.Contours);
+        // Only the header: the offsets point past the end.
+        Assert.True(new Font(new Face(WithTableLength(data, "VARC", _ => 24))).TryGetGlyphExtents(1, out e));
+        Assert.Equal(default, e);
+
+        // A file cut inside VARC (the corruption fuzz's variant): the table is dropped, and the glyph's own glyf
+        // outline gives the extents (HarfBuzz 15.2: 90,698,750,-733).
+        byte[] longer = File.ReadAllBytes(ApiFont("varc-coverage-longer.ttf"));
+        Assert.True(new Font(new Face(longer[..1081])).TryGetGlyphExtents(10, out e));
+        Assert.Equal(new GlyphExtents(90, 698, 750, -733), e);
+    }
+
     // ---- CPAL, sbix ----
 
     [Fact]

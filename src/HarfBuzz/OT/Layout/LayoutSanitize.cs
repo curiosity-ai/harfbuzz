@@ -87,7 +87,7 @@ internal static partial class LayoutSanitize
             && (version < 0x00010003 || Offset32(ref c, 14, 0, static (ref Sanitizer c, long p) => ItemVariationStore(ref c, p)));
     }
 
-    private delegate bool Check(ref Sanitizer c, long p);
+    internal delegate bool Check(ref Sanitizer c, long p);
 
     // ---- hb-open-type primitives ----
 
@@ -112,7 +112,7 @@ internal static partial class LayoutSanitize
         return o == 0 || check(ref c, @base + o);
     }
 
-    private static bool Offset32(ref Sanitizer c, long field, long @base, Check check)
+    internal static bool Offset32(ref Sanitizer c, long field, long @base, Check check)
     {
         if (!c.CheckStruct(field, 4))
         {
@@ -123,13 +123,13 @@ internal static partial class LayoutSanitize
     }
 
     /// <summary><c>Array16Of&lt;T&gt;::sanitize_shallow</c>.</summary>
-    private static bool Array16(ref Sanitizer c, long p, int itemSize) =>
+    internal static bool Array16(ref Sanitizer c, long p, int itemSize) =>
         c.CheckStruct(p, 2) && c.CheckRange(p + 2, (long)c.U16(p) * itemSize);
 
     private static bool Array24(ref Sanitizer c, long p, int itemSize) =>
         c.CheckStruct(p, 3) && c.CheckRange(p + 3, (long)c.U24(p) * itemSize);
 
-    private static bool Array32(ref Sanitizer c, long p, int itemSize) =>
+    internal static bool Array32(ref Sanitizer c, long p, int itemSize) =>
         c.CheckStruct(p, 4) && c.CheckArray(p + 4, c.U32(p), itemSize);
 
     /// <summary><c>Array16OfOffset16To&lt;T&gt;::sanitize (c, base)</c>.</summary>
@@ -151,7 +151,7 @@ internal static partial class LayoutSanitize
     }
 
     /// <summary><c>Array16Of&lt;Offset32To&lt;T&gt;&gt;::sanitize (c, base)</c>.</summary>
-    private static bool Offset32Array16(ref Sanitizer c, long p, long @base, Check check)
+    internal static bool Offset32Array16(ref Sanitizer c, long p, long @base, Check check)
     {
         if (!Array16(ref c, p, 4))
         {
@@ -849,7 +849,7 @@ internal static partial class LayoutSanitize
     private static bool ConditionSet(ref Sanitizer c, long p) =>
         Offset32Array16(ref c, p, p, static (ref Sanitizer c, long cd) => Condition(ref c, cd));
 
-    private static bool Condition(ref Sanitizer c, long p)
+    internal static bool Condition(ref Sanitizer c, long p)
     {
         if (c.RecursionDepth >= MaxNestingLevel)
         {

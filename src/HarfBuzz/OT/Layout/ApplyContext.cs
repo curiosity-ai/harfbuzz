@@ -1237,6 +1237,7 @@ internal sealed partial class ApplyContext
         skippy.SetMatchFunc(MatchKind.Always, 0);
         int unsafeTo = -1, unsafeTo2 = 0;
         bool hasFirst = false, hasSecond = false;
+        long firstValue = -1;
         // The first two glyphs, in place: matching them caches their classes, as HarfBuzz's pointers do. The
         // buffer is not reallocated before a rule applies, after which the loop returns.
         ref GlyphInfo first = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
@@ -1251,6 +1252,14 @@ internal sealed partial class ApplyContext
             first = ref Buffer.Info[skippy.Idx];
             hasFirst = true;
             unsafeTo1 = skippy.Idx + 1;
+            // No rule's first input class after the current glyph matches; tested before the second glyph is looked
+            // at, as HarfBuzz does (a skippable second glyph would take the slow path, with other unsafe ranges).
+            firstValue = kind != MatchKind.None ? MatchValue(kind, matchData, ref first) : -1;
+            if (MissesRuleSetDigest(digest, firstValue))
+            {
+                Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo1);
+                return false;
+            }
         }
         else
         {
@@ -1286,18 +1295,9 @@ internal sealed partial class ApplyContext
             hasSecond = true;
             unsafeTo2 = skippy.Idx + 1;
         }
-        // The rules compare the glyphs' ids or classes, which are looked up once here (match_glyph/match_class per
-        // rule in HarfBuzz; the same answers).
-        long firstValue = hasFirst && kind != MatchKind.None ? MatchValue(kind, matchData, ref first) : -1;
+        // The rules compare the glyphs' ids or classes, which are looked up once (match_glyph/match_class per rule
+        // in HarfBuzz; the same answers).
         long secondValue = -1;
-        // No rule's first input class after the current glyph matches: what the loop below concludes. HarfBuzz
-        // tests the digest before looking at the second glyph, so a skippable second glyph no longer takes the
-        // slow path, whose unsafe-to-concat ranges can differ; testing it here keeps the output unchanged.
-        if (MissesRuleSetDigest(digest, firstValue))
-        {
-            Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo1);
-            return false;
-        }
         for (int i = 0; i < numRules; i++)
         {
             int o = R.U16(t, ruleSet + 2 + (i * 2));
@@ -1428,7 +1428,7 @@ internal sealed partial class ApplyContext
                 uint klass = GetClass(kind, classDef, ref Buffer.Cur());
                 int count = R.U16(t, sub + 6);
                 int rs = klass < count ? Off16(sub, 8 + ((int)klass * 2)) : 0;
-                ulong digest = _classCaches ? ContextCache.RuleSetDigest(cache, ContextCache.ContextBlocks, klass) : ulong.MaxValue;
+                ulong digest = ContextCache.RuleSetDigest(cache, ContextCache.ContextBlocks, klass); // part of the output, not only a cache
                 return RuleSetApply(rs, kind, classDef, digest);
             }
             case 3:
@@ -1483,6 +1483,7 @@ internal sealed partial class ApplyContext
         skippy.SetMatchFunc(MatchKind.Always, 0);
         int unsafeTo = -1, unsafeTo2 = 0;
         bool hasSecond = false;
+        long firstInput = -1;
         ref GlyphInfo first = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
         ref GlyphInfo second = ref System.Runtime.CompilerServices.Unsafe.NullRef<GlyphInfo>();
         bool matched = skippy.Next(out int unsafeTo1);
@@ -1494,6 +1495,13 @@ internal sealed partial class ApplyContext
             }
             first = ref Buffer.Info[skippy.Idx];
             unsafeTo1 = skippy.Idx + 1;
+            // Tested before the second glyph, as HarfBuzz does (see RuleSetApply).
+            firstInput = m.Input == MatchKind.None ? -1 : MatchValue(m.Input, m.InputData, ref first);
+            if (MissesRuleSetDigest(digest, firstInput))
+            {
+                Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo1);
+                return false;
+            }
         }
         else
         {
@@ -1530,13 +1538,7 @@ internal sealed partial class ApplyContext
             unsafeTo2 = skippy.Idx + 1;
         }
         // Glyph ids or classes of the first two glyphs as input and as lookahead, each looked up once when first needed.
-        long firstInput = m.Input == MatchKind.None ? -1 : MatchValue(m.Input, m.InputData, ref first);
         long firstLookahead = -1, secondInput = -1, secondLookahead = -1;
-        if (MissesRuleSetDigest(digest, firstInput))
-        {
-            Buffer.UnsafeToConcat(Buffer.Idx, unsafeTo1);
-            return false;
-        }
         for (int i = 0; i < numRules; i++)
         {
             int r = Off16(ruleSet, 2 + (i * 2));
@@ -1671,7 +1673,7 @@ internal sealed partial class ApplyContext
                 uint klass = GetClass(inputKind, inputClassDef, ref Buffer.Cur());
                 int count = R.U16(t, sub + 10);
                 int rs = klass < count ? Off16(sub, 12 + ((int)klass * 2)) : 0;
-                ulong digest = _classCaches ? ContextCache.RuleSetDigest(cache, ContextCache.ChainBlocks, klass) : ulong.MaxValue;
+                ulong digest = ContextCache.RuleSetDigest(cache, ContextCache.ChainBlocks, klass); // part of the output, not only a cache
                 return ChainRuleSetApply(rs, new ChainMatch(backtrackKind, backtrackClassDef, inputKind, inputClassDef, lookaheadKind, lookaheadClassDef), digest);
             }
             case 3:

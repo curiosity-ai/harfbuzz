@@ -13,7 +13,7 @@ public sealed partial class DifferentialTests
     private static bool IsColorFont(Face face) => ColorTables.Any(face.HasTable);
 
     [Fact]
-    public void ColorFonts() => RunPerFont("color", ColorBaseline, (font, managed, native, report) =>
+    public void ColorFonts() => RunPerFont("color", Baselines.For(ColorBaseline), (font, managed, native, report) =>
     {
         Face face = managed.Face;
         if (!IsColorFont(face))
@@ -62,6 +62,42 @@ public sealed partial class DifferentialTests
             native.SetNamedInstance(0xFFFF);
             managed.Font.SetVariationCoordsNormalized([]);
         }
+        // Synthetic slant and bold (paint transforms, nested PaintColrGlyph, glyph extents through the paint), against
+        // 15.2 only: 15.0 emboldens empty extents and differs on 38 more fonts.
+        ReadOnlySpan<(float, float, float, bool)> synthetic = Baselines.OracleIsSpecVersion ? [(0.25f, 0.03f, 0.02f, false), (-0.2f, 0.04f, 0f, true)] : [];
+        foreach ((float slant, float xb, float yb, bool inPlace) in synthetic)
+        {
+            native.SetSynthetic(slant, xb, yb, inPlace);
+            managed.Font.SetSyntheticSlant(slant);
+            managed.Font.SetSyntheticBold(xb, yb, inPlace);
+            for (uint g = 0; g < glyphs; g++)
+            {
+                native.TryGetExtents(g, out GlyphExtents ne);
+                managed.Font.TryGetGlyphExtents(g, out GlyphExtents me);
+                if (ne != me)
+                {
+                    report($"glyph {g} synthetic {slant}/{xb}/{yb}/{inPlace}: extents native {ne}, managed {me}");
+                    return;
+                }
+                List<string> expected = native.Paint(g, 0, 0x000000FF);
+                var trace = new PaintTrace();
+                var recorder = new ManagedPaintRecorder(trace);
+                managed.Font.PaintGlyph(g, ref recorder, 0, Color.Black);
+                if (!trace.Lines.SequenceEqual(expected))
+                {
+                    int at = 0;
+                    while (at < expected.Count && at < trace.Lines.Count && expected[at] == trace.Lines[at])
+                    {
+                        at++;
+                    }
+                    report($"glyph {g} synthetic {slant}/{xb}/{yb}/{inPlace}: paint differs at call {at}: native '{expected.ElementAtOrDefault(at)}', managed '{trace.Lines.ElementAtOrDefault(at)}'");
+                    return;
+                }
+            }
+        }
+        native.SetSynthetic(0, 0, 0, false);
+        managed.Font.SetSyntheticSlant(0);
+        managed.Font.SetSyntheticBold(0, 0, false);
         var layers = new ColorLayer[256];
         foreach (uint ppem in new uint[] { 0, 20, 109 })
         {

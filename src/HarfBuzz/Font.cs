@@ -310,8 +310,12 @@ public sealed class Font
         }
     }
 
+    /// <summary>The font a sub-font was made from (<c>hb_font_t::parent</c>), for the default paint funcs.</summary>
+    private readonly Font? _parent;
+
     private Font(Font parent)
     {
+        _parent = parent;
         Face = parent.Face;
         _xScale = parent._xScale;
         _yScale = parent._yScale;
@@ -794,6 +798,15 @@ public sealed class Font
     public bool TryPaintGlyph<TPaint>(uint glyph, ref TPaint funcs, uint palette, Color foreground)
         where TPaint : IPaintFuncs
     {
+        if (_parent is { } parent)
+        {
+            // hb_font_paint_glyph_or_fail_default: a sub-font paints through its parent, scaled to its own scale,
+            // with the parent's synthetic settings.
+            funcs.PushTransform(parent._xScale != 0 ? _xScale / (float)parent._xScale : 0f, 0f, 0f, parent._yScale != 0 ? _yScale / (float)parent._yScale : 0f, 0f, 0f);
+            bool forwarded = parent.TryPaintGlyph(glyph, ref funcs, palette, foreground);
+            funcs.PopTransform();
+            return forwarded;
+        }
         // Synthetic slant.
         if (SlantXY != 0)
         {
@@ -880,11 +893,15 @@ public sealed class Font
         }
         if (Ot.HasGlyf)
         {
-            if (HasNonzeroCoords && OT.Glyf.TryGetExtentsWithVariations(this, glyph, out e))
+            // glyf::get_extents_at: with coordinates, the points decide (no header fallback when they fail).
+            if (HasNonzeroCoords)
             {
-                return true;
+                if (OT.Glyf.TryGetExtentsWithVariations(this, glyph, out e))
+                {
+                    return true;
+                }
             }
-            if (Ot.TryGetGlyfExtents(glyph, out int xb, out int yb, out int w, out int h))
+            else if (Ot.TryGetGlyfExtents(glyph, out int xb, out int yb, out int w, out int h))
             {
                 e = new GlyphExtents(xb, yb, w, h);
                 ScaleGlyphExtents(ref e);
@@ -947,7 +964,17 @@ public sealed class Font
             return _funcs.GetGlyphName(this, glyph, out name);
         }
         name = Ot.GetGlyphName(glyph) ?? "";
-        return name.Length > 0;
+        if (name.Length == 0)
+        {
+            return false;
+        }
+        // hb_font_get_glyph_name copies the name as a C string (strncpy): it ends at a NUL byte in the font's name.
+        int nul = name.IndexOf('\0');
+        if (nul >= 0)
+        {
+            name = name[..nul];
+        }
+        return true;
     }
 
     /// <summary><c>hb_font_get_glyph_name</c> into a buffer: writes as much of the name as fits in

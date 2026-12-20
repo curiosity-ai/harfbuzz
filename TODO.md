@@ -359,6 +359,63 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       is read (a missing `Clear()` in the map builder made required features flaky)
 - [ ] Subsetting (hb-subset) — out of scope unless needed
 
+### Gaps closed on hb-gaps (supersedes the matching items above)
+
+- [x] Every differential suite runs against native **15.2** too: with `HB_ORACLE_LIB` set to a shared build of
+      `.references/harfbuzz`, HarfBuzzSharp itself and the tests' raw imports bind to it (`OracleNative.RegisterResolver`)
+      and every baseline is 0 (`Baselines.For`). Seeds 1–10: cmap, metrics, outlines, color (now also with synthetic
+      slant/bold: extents and paint traces, 15.2 only), variations, shaping (incl. the 382 system fonts), vertical
+      kerning and sanitize all match 15.2 with 0 mismatches. Fixed on the way:
+  - rule-set digests of (Chain)ContextFormat2 are tested right after the first glyph, before the second, as
+    HarfBuzz does (a skippable second glyph no longer takes the slow path, so other unsafe-to-concat ranges), and
+    the ligature/pair/rule-set digests exist only for the first 8 subtables of a lookup (HarfBuzz's external
+    caches); they are output, not only caches, so `ClassCachesDisabled` keeps them (Noto Sans Javanese fuzz case)
+  - paint/VARC extents use `hb_min`/`hb_max` (`a <= b ? a : b`) in union, intersect and add_point: NaN bounds from
+    overflowing transforms now give HarfBuzz's box (`colr-transform-no-inverse` glyph 7 without its clip box)
+  - VARC is sanitized (`VARC::sanitize`: coverage, MultiItemVariationStore with SparseVarRegionList and
+    MultiVarData, ConditionList, the axis-indices TupleList and glyph-record CFF2Indexes); a truncated VARC table
+    is dropped as in 15.2
+  - a sub-font (the unsynthetic font COLR paints through) paints through its parent, with the parent's slant
+    (`hb_font_paint_glyph_or_fail_default`): a color_glyph callback that paints the nested glyph gets HarfBuzz's
+    second slant
+- [x] DMAP (`cmap_accelerator_t`): a DMAP table, sanitized as a cmap, overrides the cmap for nominal glyphs and
+      is searched first for variation glyphs (a not-found variant falls back to the cmap's, a default one to the
+      combined nominal lookup); `SanitizerTests.DmapOverridesTheCmap` ports upstream `test_subset_DMAP`'s font
+      checks plus a truncated DMAP, both checked against 15.2. (No face-level collect_unicodes/mapping API here yet,
+      so their DMAP union is not ported.)
+- [x] Outlines bit-identical to 15.2's floats (GPU oracle's `drawbold` varc-6868 difference gone): gvar tuples that
+      apply to all points add straight onto the points when no tuple has private point numbers
+      (`decompile_deltas_add_to_points`), VARC leaves are drawn scaled and then through a transforming pen
+      (`x0 + xx * x + xy * y`), and `translate` adds `xx * x + xy * y` to `x0` in one step. Swept with
+      `scripts/drawbits.cc` vs `HbShape --debug-drawbits`: every VARC test font glyph, and the first 25 glyphs of every
+      gvar/CFF2 font in api/ and text-rendering-tests at two locations, bit for bit (`OutlinesAreBitIdenticalToHarfBuzz`)
+- [x] Sanitizers for HVAR, VVAR and MVAR (`HVARVVAR::sanitize`, `MVAR::sanitize`); post already behaved as its
+      sanitizer, and its glyph-from-name now sorts with a port of `hb_qsort_inline` (`HbSort`) and binary-searches as
+      HarfBuzz does, so a repeated name finds HarfBuzz's glyph; `TryGetGlyphName` ends a name at a NUL byte (strncpy).
+      The sanitize fuzz now also corrupts VARC, HVAR, VVAR, MVAR, avar, gvar, post, OS/2 and vhea, and its digest adds
+      glyph names and every glyph at a variation location (advances, extents, v-origins, outlines, font extents).
+      Against 15.2: seeds 1–7 all match (16 326 variants of 239 faces per seed). Against 15.0 the baseline is now 104
+      (the Validation table's 33 predates the larger digest). Fixed on the way, all exact 15.2 behavior:
+  - with variation coordinates, glyf extents come from the points only (no header fallback when gvar fails)
+  - `calculate_scalar` zeroes a tuple on a zero coordinate before it looks at an intermediate region; a shared tuple
+    is missing only when `(index + 1) * axisCount` exceeds the shared tuples (never with zero axes)
+  - a null GlyphVariationData data offset is HarfBuzz's Null object: shared point numbers fail there and tuple data is
+    out of range (15.2 compares a Null-pool pointer with the blob's end, so its result depends on where the allocator
+    put the font; the fuzz skips those glyphs' variation lines, `NullGvarDataOffset`)
+  - HVAR/VVAR and glyf-phantom variable advances clamp to unsigned and wrap through hb_position_t as in C++
+- Supersedes the Performance section's note that rule-set digests are tested after the second glyph: they are now
+  tested where HarfBuzz tests them (output, not only speed), and exist for the first 8 subtables only.
+- [ ] Not done on hb-gaps, with reasons:
+  - Shaping speed (the 1.2–1.55× gap) and the AAT per-subtable class caches: both are speed-only, and this container
+    (4 cores shared with four other agents, load ~3) gave ±10–30% run-to-run spread on alternating before/after runs
+    (`perf` is not usable on this kernel for instruction counts), so 1–5% changes could not be shown. A
+    ChainContextFormat3 lookahead/backtrack coverage cache (exact, mapping-cache blocks 1–2) was tried on
+    code-ligatures and reverted unmeasured. The digest changes above were checked for regressions in the same noise.
+  - Hinting `autohint_shaping` (skrifa's BestEffort shaper: GSUB-based style coverage and feature-shaped blue
+    strings, `outline/autohint/shape.rs`, ~700 lines plus read-fonts' script/lang-sys selection): possible as an
+    opt-in, but GPUI's swash pins skrifa without it, so it has no consumer, and it needs a second oracle build
+    with the feature; left for a session that needs it.
+
 ## GPU text (hb-gpu)
 
 `src/HarfBuzz/Gpu/`, namespace `HarfBuzz.Gpu`: HarfBuzz's GPU text library (hb-gpu.h, since 14.0),

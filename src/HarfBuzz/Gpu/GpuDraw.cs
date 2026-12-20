@@ -354,7 +354,7 @@ public sealed class GpuDraw : IGlyphOutlineSink
             ClampToPosition(minY - maxY));
     }
 
-    private readonly struct DescendingBy(CurveInfo[] infos, bool y) : IHbComparer<uint>
+    private readonly struct DescendingBy(CurveInfo[] infos, bool y) : HarfBuzz.HbSort.IComparer<uint>
     {
         public int Compare(in uint a, in uint b)
         {
@@ -363,7 +363,7 @@ public sealed class GpuDraw : IGlyphOutlineSink
         }
     }
 
-    private readonly struct AscendingBy(CurveInfo[] infos, bool y) : IHbComparer<uint>
+    private readonly struct AscendingBy(CurveInfo[] infos, bool y) : HarfBuzz.HbSort.IComparer<uint>
     {
         public int Compare(in uint a, in uint b)
         {
@@ -561,14 +561,14 @@ public sealed class GpuDraw : IGlyphOutlineSink
         for (int b = 0; b < numHBands; b++)
         {
             int off = (int)hbandOffsets[b], count = (int)hbandCounts[b];
-            HbSort.QSortInline(hCurves.AsSpan(off, count), new DescendingBy(infos, false));
-            HbSort.QSortInline(hCurvesAsc.AsSpan(off, count), new AscendingBy(infos, false));
+            HarfBuzz.HbSort.Sort(hCurves.AsSpan(off, count), new DescendingBy(infos, false));
+            HarfBuzz.HbSort.Sort(hCurvesAsc.AsSpan(off, count), new AscendingBy(infos, false));
         }
         for (int b = 0; b < numVBands; b++)
         {
             int off = (int)vbandOffsets[b], count = (int)vbandCounts[b];
-            HbSort.QSortInline(vCurves.AsSpan(off, count), new DescendingBy(infos, true));
-            HbSort.QSortInline(vCurvesAsc.AsSpan(off, count), new AscendingBy(infos, true));
+            HarfBuzz.HbSort.Sort(vCurves.AsSpan(off, count), new DescendingBy(infos, true));
+            HarfBuzz.HbSort.Sort(vCurvesAsc.AsSpan(off, count), new AscendingBy(infos, true));
         }
 
         // Sizes.

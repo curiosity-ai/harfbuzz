@@ -1,5 +1,7 @@
 // Port of hb-ot-var-fvar-table.hh, hb-ot-var-avar-table.hh, hb-ot-var-hvar-table.hh,
 // hb-ot-var-mvar-table.hh and the ItemVariationStore / DeltaSetIndexMap of hb-ot-layout-common.hh.
+using HarfBuzz.OT.Layout;
+
 namespace HarfBuzz.OT.Var;
 
 /// <summary>ItemVariationStore (and VarRegionList) reads over a table span.</summary>
@@ -530,10 +532,30 @@ internal static class Avar
 /// <summary>HVAR/VVAR advance and VORG deltas.</summary>
 internal static class Hvar
 {
+    /// <summary>
+    /// <c>HVARVVAR::sanitize</c> (and <c>VVAR::sanitize</c>): version 1.x, the variation store and the advance,
+    /// side-bearing (and vertical-origin) delta-set index maps.
+    /// </summary>
+    public static bool Sanitize(ReadOnlySpan<byte> t, bool vertical)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t);
+        return c.CheckStruct(0, 4) && c.U16(0) == 1
+            && LayoutSanitize.Offset32(ref c, 4, 0, static (ref Sanitizer c, long p) => LayoutSanitize.ItemVariationStore(ref c, p))
+            && IndexMap(ref c, 8) && IndexMap(ref c, 12) && IndexMap(ref c, 16)
+            && (!vertical || IndexMap(ref c, 20));
+
+        static bool IndexMap(ref Sanitizer c, long field) =>
+            LayoutSanitize.Offset32(ref c, field, 0, static (ref Sanitizer c, long p) => DeltaSetIndexMap.Sanitize(ref c, p));
+    }
+
     public static int AdvanceWithVariations(Font font, uint glyph, int advance, bool vertical)
     {
         Face face = font.Face;
-        ReadOnlySpan<byte> t = face.Table(vertical ? OtTags.Vvar : OtTags.Hvar);
+        ReadOnlySpan<byte> t = vertical ? face.Ot.Vvar : face.Ot.Hvar;
         if (R.U16(t, 0) == 1)
         {
             int advMap = (int)R.U32(t, 8);
@@ -543,7 +565,10 @@ internal static class Hvar
             }
             uint varIdx = DeltaSetIndexMap.Map(t, advMap, glyph);
             float delta = ItemVariationStore.GetDelta(t, (int)R.U32(t, 4), varIdx, font.Coords);
-            return (int)Math.Clamp(advance + HbMath.RoundF(delta), 0, int.MaxValue);
+            // hb_clamp_to<unsigned> (advance + roundf (delta)): a float sum clamped to unsigned, which the caller
+            // then reads as an hb_position_t (wrapping past INT32_MAX).
+            float sum = advance + HbMath.RoundF(delta);
+            return unchecked((int)(uint)Math.Clamp((double)sum, 0, uint.MaxValue));
         }
         if (!face.Ot.Gvar.IsEmpty && font.Ot.HasGlyf)
         {
@@ -554,7 +579,7 @@ internal static class Hvar
 
     public static float VorgDelta(Font font, uint glyph)
     {
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Vvar);
+        ReadOnlySpan<byte> t = font.Face.Ot.Vvar;
         if (R.U16(t, 0) != 1 || t.Length < 24)
         {
             return 0;
@@ -572,13 +597,35 @@ internal static class Hvar
 /// <summary>MVAR metric deltas.</summary>
 internal static class Mvar
 {
+    /// <summary>
+    /// <c>MVAR::sanitize</c>: version 1.x, the 12-byte header, value records of at least 8 bytes, the variation
+    /// store and every value record in range.
+    /// </summary>
+    public static bool Sanitize(ReadOnlySpan<byte> t)
+    {
+        if (t.IsEmpty)
+        {
+            return true;
+        }
+        var c = new Sanitizer(t);
+        return c.CheckStruct(0, 4) && c.U16(0) == 1 && c.CheckStruct(0, 12) && c.U16(6) >= 8
+            && Offset16(ref c, 10)
+            && c.CheckRange(12, c.U16(8), c.U16(6));
+
+        static bool Offset16(ref Sanitizer c, long field)
+        {
+            uint o = c.U16(field);
+            return o == 0 || LayoutSanitize.ItemVariationStore(ref c, o);
+        }
+    }
+
     public static float GetVar(Font font, uint tag)
     {
         if (!font.HasNonzeroCoords)
         {
             return 0;
         }
-        ReadOnlySpan<byte> t = font.Face.Table(OtTags.Mvar);
+        ReadOnlySpan<byte> t = font.Face.Ot.Mvar;
         if (R.U16(t, 0) != 1)
         {
             return 0;

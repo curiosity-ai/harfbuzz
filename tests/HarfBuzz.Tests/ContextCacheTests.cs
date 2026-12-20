@@ -48,6 +48,41 @@ public sealed class ContextCacheTests
         Assert.Equal("1=0#0@0,0+500,0 3=1#0@0,0+500,0 4=2#1@0,0+500,0 ", ShapeToString(font, buffer, "xaa", BufferFlags.Default, disableCaches: true));
     }
 
+    /// <summary>
+    /// HarfBuzz tests a rule set's first-class digest right after the first glyph, before it looks at the second, so a
+    /// skippable second glyph (here a default ignorable) does not send the match down the slow path, and the miss marks
+    /// the first two glyphs unsafe to concat. The digests live in HarfBuzz's external caches, which only the first 8
+    /// subtables of a lookup get; they are part of the output, so disabling the class caches keeps them. Expected
+    /// output from HarfBuzz 15.2 (installed font, skipped when missing).
+    /// </summary>
+    [Fact]
+    public void RuleSetDigestIsTestedBeforeTheSecondGlyph()
+    {
+        const string path = "/usr/share/fonts/truetype/noto/NotoSansJavanese-Bold.ttf";
+        Assert.SkipUnless(File.Exists(path), $"{path} is not available");
+        var font = new Font(new Face(File.ReadAllBytes(path)));
+        var buffer = new Buffer();
+        foreach (bool disableCaches in (ReadOnlySpan<bool>)[false, true])
+        {
+            buffer.ClearContents();
+            buffer.Flags = BufferFlags.ProduceUnsafeToConcat;
+            buffer.ClusterLevel = ClusterLevel.Graphemes;
+            buffer.AddUtf32([0xA9AD, 0x25CC, 0x25CC, 0x00AD]);
+            buffer.GuessSegmentProperties();
+            buffer.Language = Language.FromString("en");
+            ApplyContext.ClassCachesDisabled = disableCaches;
+            try
+            {
+                Shaper.Shape(font, buffer);
+            }
+            finally
+            {
+                ApplyContext.ClassCachesDisabled = false;
+            }
+            Assert.Equal("56=0#2 8=1#2 8=2#2 3=3#0", string.Join(' ', buffer.GlyphInfos.ToArray().Select(i => $"{i.Codepoint}={i.Cluster}#{(uint)i.Flags}")));
+        }
+    }
+
     /// <summary>The caches are built with the lookups: steady-state shaping through them does not allocate.</summary>
     [Fact]
     public void CachedContextShapingDoesNotAllocate()

@@ -86,7 +86,26 @@ internal static class SubsetPlanLayout
         LayoutClosure.CollectFeatures(g, retainAllScripts ? default : scripts.ToArray(), retainAllScripts, default, true,
             retainAllFeatures ? default : features.ToArray(), retainAllFeatures, featureIndices);
 
-        // TODO(instancer): collect_feature_substitutes_with_variations and instanced lookup variations.
+        if (plan.UserAxesLocation.Count != 0)
+        {
+            byte[] gdef = plan.Source.ReferenceTable(new Tag(OtTags.Gdef)).ToArray();
+            int gdefStore = GdefSubset.Sanitize(gdef) && gdef.Length >= 4 ? GdefSubset.VarStore(gdef) : 0;
+            FeatureSubstitutesContext fc = new()
+            {
+                AxesIndexTagMap = plan.AxesOldIndexTagMap,
+                AxesLocation = plan.AxesLocation,
+                RecordCondIdxMap = g.IsGsub ? plan.GsubFeatureRecordCondIdxMap : plan.GposFeatureRecordCondIdxMap,
+                FeatureSubstitutesMap = featureSubstitutesMap,
+                CatchAllRecordFeatureIdxes = catchAllRecordFeatureIdxes,
+                FeatureIndices = featureIndices,
+                Gdef = gdef,
+                VarStore = gdefStore,
+                Coords = plan.NormalizedCoords,
+                AllAxesPinned = plan.AllAxesPinned,
+            };
+            FeatureVariationsCollect.Collect(fc, g.Table.ToArray(), g.FeatureVariations);
+        }
+        // TODO(instancer): _collect_instanced_lookup_variations (FeatureVariations 1.1 lookup variation records).
 
         ReadOnlySpan<byte> t = g.Table;
         foreach (uint featureIndex in featureIndices)

@@ -57,7 +57,7 @@ public static class DirectionExtensions
 }
 
 /// <summary>An ISO 15924 script (<c>hb_script_t</c>): the tag with its first letter upper case, e.g. 'Arab'.</summary>
-public readonly record struct Script(uint Tag)
+public readonly partial record struct Script(uint Tag)
 {
     public static Script Invalid => default;
     public static readonly Script Common = FromIso("Zyyy");

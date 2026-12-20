@@ -103,3 +103,34 @@ internal static partial class HbApi
     public static uint hb_ot_fetch_bits(Face face, OtBitsTag tag) => OtFetch.GetBits(face, tag);
     public static int hb_ot_fetch_number(Face face, OtNumberTag tag) => OtFetch.GetNumber(face, tag);
 }
+
+internal static partial class HbApi
+{
+    public const uint HB_OT_TAG_DEFAULT_SCRIPT = 0x44464C54;
+    public const uint HB_OT_TAG_DEFAULT_LANGUAGE = 0x64666C74;
+    public static uint HB_TAG_CHAR4(string s) => Tag.Create(s).Value;
+    public static uint hb_tag_from_string(string? s, int len) => Tag.FromString(len < 0 ? s : s.AsSpan(0, len)).Value;
+    public static Script hb_script_from_string(string? s, int len) => Script.Parse(len < 0 ? s : s.AsSpan(0, len));
+    public static Language hb_language_from_string(string? s, int len) => Language.FromString(len < 0 ? s : s.AsSpan(0, len));
+    public static string? hb_language_to_string(Language l) => l.Value;
+    public static Script hb_ot_tag_to_script(uint tag) => OtLayoutInfo.TagToScript(new Tag(tag));
+    public static Language hb_ot_tag_to_language(uint tag) => OtLayoutInfo.TagToLanguage(new Tag(tag));
+    public static void hb_ot_tags_from_script_and_language(Script script, Language language, ref uint scriptCount, uint[] scriptTags, object? languageCount, object? languageTags)
+    {
+        Tag[] t = new Tag[scriptCount];
+        OtLayoutInfo.TagsFromScriptAndLanguage(script, language, t, out int n, [], out _);
+        for (int i = 0; i < n; i++)
+        {
+            scriptTags[i] = t[i].Value;
+        }
+        scriptCount = (uint)n;
+    }
+    public static void g_assert_cmphex(Script a, string op, Script b) => Cmp(a.Tag, op, b.Tag);
+}
+
+internal static partial class HbApi
+{
+    public static readonly Language HB_LANGUAGE_INVALID = Language.Invalid;
+    public const uint HB_OT_MAX_TAGS_PER_SCRIPT = (uint)OtLayoutInfo.MaxTagsPerScript;
+    public const uint HB_OT_MAX_TAGS_PER_LANGUAGE = (uint)OtLayoutInfo.MaxTagsPerLanguage;
+}

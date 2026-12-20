@@ -68,6 +68,7 @@ enums = [
     ("HB_OT_METRICS_TAG_", "MetricsTag"),
     ("HB_OT_LAYOUT_BASELINE_TAG_", "LayoutBaselineTag"),
     ("HB_OT_BITS_TAG_", "OtBitsTag"),
+    ("HB_SCRIPT_", "Script"),
     ("HB_OT_NUMBER_TAG_", "OtNumberTag"),
 ]
 for prefix, cs in enums:

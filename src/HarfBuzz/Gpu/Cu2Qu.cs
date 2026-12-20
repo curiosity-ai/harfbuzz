@@ -64,39 +64,66 @@ internal static class Cu2Qu
         return 3.0 / 16.0 * m * Hypot(a.X - z.X, a.Y - z.Y) <= tolerance;
     }
 
-    /// <summary>C's <c>hypot</c> (glibc: correctly rounded, no intermediate overflow).</summary>
+    /// <summary>
+    /// C's <c>hypot</c> as glibc computes it (sysdeps/ieee754/dbl-64/e_hypot.c, without FMA): within an
+    /// ulp but not correctly rounded, so cu2qu's tolerance tests decide like HarfBuzz's.
+    /// </summary>
+    private static readonly double s_scale = Math.ScaleB(1.0, -600);
+    private static readonly double s_largeVal = Math.ScaleB(1.0, 511);
+    private static readonly double s_tinyVal = Math.ScaleB(1.0, -511);
+    private static readonly double s_eps = Math.ScaleB(1.0, -54);
+
     internal static double Hypot(double x, double y)
     {
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+        {
+            return double.IsInfinity(x) || double.IsInfinity(y) ? double.PositiveInfinity : x + y;
+        }
         x = Math.Abs(x);
         y = Math.Abs(y);
-        if (double.IsInfinity(x) || double.IsInfinity(y))
+        double ax = x < y ? y : x;
+        double ay = x < y ? x : y;
+        if (ax > s_largeVal)
         {
-            return double.PositiveInfinity;
+            if (ay <= ax * s_eps)
+            {
+                return ax + ay;
+            }
+            return HypotKernel(ax * s_scale, ay * s_scale) / s_scale;
         }
-        if (double.IsNaN(x) || double.IsNaN(y))
+        if (ay < s_tinyVal)
         {
-            return double.NaN;
+            if (ax >= ay / s_eps)
+            {
+                return ax + ay;
+            }
+            return HypotKernel(ax / s_scale, ay / s_scale) * s_scale;
         }
-        if (x < y)
+        if (ay <= ax * s_eps)
         {
-            (x, y) = (y, x);
+            return ax + ay;
         }
-        if (x == 0)
+        return HypotKernel(ax, ay);
+    }
+
+    private static double HypotKernel(double ax, double ay)
+    {
+        double t1, t2;
+        double h = Math.Sqrt((ax * ax) + (ay * ay));
+        if (h <= 2.0 * ay)
         {
-            return 0;
+            double delta = h - ay;
+            t1 = ax * ((2.0 * delta) - ax);
+            t2 = (delta - (2.0 * (ax - ay))) * delta;
         }
-        // Scale to avoid overflow and underflow, then a fused correction for exactness.
-        int e = Math.ILogB(x);
-        double sx = Math.ScaleB(x, -e), sy = Math.ScaleB(y, -e);
-        double h = Math.Sqrt((sx * sx) + (sy * sy));
-        // One Newton/FMA correction step: h' = h - (h² - (sx² + sy²)) / (2h).
-        double hh = h * h;
-        double err = Math.FusedMultiplyAdd(h, h, -hh);
-        double s2 = sx * sx, s2e = Math.FusedMultiplyAdd(sx, sx, -s2);
-        double t2 = sy * sy, t2e = Math.FusedMultiplyAdd(sy, sy, -t2);
-        double diff = (hh - s2 - t2) + (err - s2e - t2e);
-        h -= diff / (2 * h);
-        return Math.ScaleB(h, e);
+        else
+        {
+            double delta = h - ax;
+            t1 = 2.0 * delta * (ax - (2.0 * ay));
+            t2 = (((4.0 * delta) - ay) * ay) + (delta * delta);
+        }
+        h -= (t1 + t2) / (2.0 * h);
+        return h;
     }
 
     /// <summary>A cubic in the power basis, to cut pieces out of (<c>hb_gpu_cu2qu_cubic_t</c>).</summary>

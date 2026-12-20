@@ -138,6 +138,23 @@ public sealed class RasterPaint : IPaintFuncs, IPaintFillGlyph, IPaintBudget
         set => _storageLimit = value;
     }
 
+    // For tests (src/test-raster-paint.cc reads these internals).
+    internal ulong StorageBytes => _storageBytes;
+
+    internal long PixelRemaining
+    {
+        get => _pixelRemaining;
+        set => _pixelRemaining = value;
+    }
+
+    internal List<RasterImage> SurfaceStack => _surfaceStack;
+
+    internal List<RasterImage> SurfaceCache => _surfaceCache;
+
+    internal List<RasterClip> ClipStack => _clipStack;
+
+    internal List<RasterClip> ClipCache => _clipCache;
+
     private RasterExtents SurfaceExtents => _surfaceStack.Count != 0 ? _surfaceStack[0]._extents : _fixedExtents;
 
     private long DefaultPixelBudget

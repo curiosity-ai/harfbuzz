@@ -567,9 +567,9 @@ public static partial class OtLayoutInfo
     {
         ChooseLayoutTags(script, language, default, 0, false, out uint scriptTag, out _);
         ReadOnlySpan<byte> j = BaseJstfTables.Get(face).Jstf.Span;
-        int e = BaseTable.JstfExtenders(j, scriptTag);
+        int e = BaseTable.JstfExtenders(j, scriptTag, out int w);
         ReadOnlyMemory<byte> mem = BaseJstfTables.Get(face).Jstf;
         int total = e == 0 ? 0 : R.U16(j, e);
-        return Page(total, start, glyphs, out count, i => (uint)R.U16(mem.Span, e + 2 + (i * 2)));
+        return Page(total, start, glyphs, out count, i => w == 3 ? R.U24(mem.Span, e + 2 + (i * 3)) : R.U16(mem.Span, e + 2 + (i * 2)));
     }
 }

@@ -44,15 +44,18 @@ internal static partial class SubsetClosures
         Cff.Cff1Accelerator cff = new(table.ToArray(), (uint)plan.Source.GlyphCount);
         if (!cff.IsValid) return false;
         bool hasSeac = false;
+        ref long budget = ref plan.CffBudget(Cff.Cff1CsOpset.GetSubsetBudget(table.Length));
         foreach (uint gid in glyphs)
         {
-            if (cff.GetSeacComponents(gid, out uint baseGlyph, out uint accent))
+            if (cff.GetSeacComponents(gid, out uint baseGlyph, out uint accent, ref budget))
             {
                 output.Add(baseGlyph);
                 output.Add(accent);
                 hasSeac = true;
             }
         }
+        // Exhaustion saturates the interpreter budget at exactly 0, not below.
+        plan.CheckSuccess(budget > 0);
         return hasSeac;
     }
 }

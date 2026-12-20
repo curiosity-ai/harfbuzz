@@ -274,23 +274,48 @@ internal abstract class Cff1CsOpset(CsEnv env)
 {
     public readonly CsEnv Env = env;
 
-    /// <summary><c>cs_interpreter_t::interpret</c>.</summary>
+    /// <summary><c>cs_interpreter_t::interpret</c> without a work budget.</summary>
     public bool Interpret()
     {
-        Env.EndChar = false;
-        int maxOps = CsEnv.MaxOps;
-        while (true)
-        {
-            ProcessOp(Env.FetchOp());
-            if (Env.InError || --maxOps == 0)
-            {
-                Env.SetError();
-                return false;
-            }
-            if (Env.EndChar) break;
-        }
-        return true;
+        long unlimited = CsEnv.MaxOps;
+        return Interpret(ref unlimited);
     }
+
+    /// <summary>
+    /// <c>cs_interpreter_t::interpret</c>: the operator count is capped by the remaining
+    /// <paramref name="budget"/>, which is charged with the operators run.
+    /// </summary>
+    public bool Interpret(ref long budget)
+    {
+        Env.EndChar = false;
+        int maxOps = (int)Math.Clamp(budget, 0, CsEnv.MaxOps);
+        int startOps = maxOps;
+        bool ret = true;
+        if (maxOps != 0)
+        {
+            while (true)
+            {
+                ProcessOp(Env.FetchOp());
+                if (Env.InError || --maxOps == 0)
+                {
+                    Env.SetError();
+                    ret = false;
+                    break;
+                }
+                if (Env.EndChar) break;
+            }
+        }
+        else
+        {
+            Env.SetError();
+            ret = false;
+        }
+        budget -= startOps - maxOps;
+        return ret;
+    }
+
+    /// <summary><c>CFF::get_subset_budget</c>: the charstring work budget of one subset of a table.</summary>
+    public static long GetSubsetBudget(int tableLength) => Math.Max(1L << 25, 96L * tableLength);
 
     /// <summary><c>cff1_cs_opset_t::process_op</c>.</summary>
     public virtual void ProcessOp(uint op)

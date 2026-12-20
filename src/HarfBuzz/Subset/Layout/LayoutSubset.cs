@@ -322,7 +322,11 @@ internal static class LayoutSubset
         if (arr < 0) return false;
         foreach ((uint g, uint k) in it)
         {
-            int idx = (int)(g - glyphMin);
+            // An unsorted input (custom glyph mapping) can fall outside the array; HarfBuzz's
+            // out-of-range writes go to the Crap pool, so they are dropped.
+            uint idx0 = g - glyphMin;
+            if (idx0 >= glyphCount) continue;
+            int idx = (int)idx0;
             if (big) c.PutU24(arr + (idx * 3), k); else c.PutU16(arr + (idx * 2), k);
         }
         _ = pos;

@@ -486,7 +486,7 @@ internal sealed class Cff1Accelerator
     public uint GetFd(uint glyph) => FdSelect.IsNull ? 0 : FdSelect.GetFd(T, glyph);
 
     /// <summary><c>get_seac_components</c>.</summary>
-    public bool GetSeacComponents(uint glyph, out uint baseGlyph, out uint accent)
+    public bool GetSeacComponents(uint glyph, out uint baseGlyph, out uint accent, ref long budget)
     {
         baseGlyph = accent = 0;
         if (!IsValid || glyph >= NumGlyphs || IsCid) return false;
@@ -494,7 +494,7 @@ internal sealed class Cff1Accelerator
         (int s, int l) = CharStrings[T, glyph];
         CsEnv env = new(T, s, l, GlobalSubrs, PrivateDicts[fd].LocalSubrs);
         SeacOpset op = new(env, this);
-        if (!op.Interpret()) return false;
+        if (!op.Interpret(ref budget)) return false;
         if (op.Base != 0 && op.Accent != 0)
         {
             baseGlyph = op.Base;
@@ -926,6 +926,7 @@ internal sealed class Cff1Subset
     {
         uint count = _plan.NumOutputGlyphs;
         byte[][] flat = new byte[count][];
+        ref long budget = ref _plan.CffBudget(Cff1CsOpset.GetSubsetBudget(_t.Length));
         StrBuff buff = new();
         for (uint i = 0; i < count; i++)
         {
@@ -940,7 +941,7 @@ internal sealed class Cff1Subset
             CsEnv env = new(_t, s, l, _acc.GlobalSubrs, _acc.PrivateDicts[fd].LocalSubrs);
             buff.Reset();
             Cff1FlattenOpset op = new(env, buff, _dropHints);
-            if (!op.Interpret()) return false;
+            if (!op.Interpret(ref budget)) return false;
             if (i == 0 && (_plan.Flags & SubsetFlags.NotdefOutline) == 0) op.DropGlyphOutline();
             flat[i] = buff.ToArray();
         }
@@ -954,6 +955,13 @@ internal sealed class Cff1Subset
     private bool SubsetSubrs()
     {
         List<(uint New, uint Old)> list = _plan.NewToOldGidList;
+        // Font DICTs can share one Subrs INDEX, so the table does not bound the sum of the subroutine
+        // counts; over HarfBuzz's limit (sizeof (parsed_cs_str_t) = 40 per subroutine, at most 256
+        // bytes per table byte) the subset fails.
+        ulong numSubrs = _acc.GlobalSubrs.IsNull ? 0u : (ulong)_acc.GlobalSubrs.Count;
+        for (int i = 0; i < _acc.FdCount; i++)
+            numSubrs += _acc.PrivateDicts[i].LocalSubrs.IsNull ? 0u : (ulong)_acc.PrivateDicts[i].LocalSubrs.Count;
+        if (numSubrs * 40 > (ulong)_t.Length * 256) return false;
         SubrSubsetter ss = new(_plan, _t, (int)_acc.FdCount);
         ss.ParsedCharstrings = new ParsedCsStr[list.Count];
         ss.ParsedGlobalSubrs = NewParsed(_acc.GlobalSubrs);
@@ -962,6 +970,7 @@ internal sealed class Cff1Subset
 
         bool noHinting = (_plan.Flags & SubsetFlags.NoHinting) != 0;
         List<(int, ParsedCsOp)> pendingVsindex = [];
+        ref long budget = ref _plan.CffBudget(Cff1CsOpset.GetSubsetBudget(_t.Length));
         for (int i = 0; i < list.Count; i++)
         {
             uint oldGlyph = list[i].Old;
@@ -972,7 +981,7 @@ internal sealed class Cff1Subset
             ParsedCsStr cs = ss.ParsedCharstrings[i] = new ParsedCsStr();
             SubrSubsetParam param = new(cs, ss.ParsedGlobalSubrs, ss.ParsedLocalSubrs[fd], ss.GlobalClosure, ss.LocalClosures[fd], noHinting);
             Cff1SubrSubsetOpset op = new(env, param);
-            if (!op.Interpret()) return false;
+            if (!op.Interpret(ref budget)) return false;
             op.CompleteParsedStr(cs);
             if (noHinting) ss.DropHintsForGlyph(cs, param, pendingVsindex, i);
         }

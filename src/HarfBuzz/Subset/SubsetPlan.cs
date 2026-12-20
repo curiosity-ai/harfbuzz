@@ -38,6 +38,20 @@ public sealed partial class SubsetPlan
     internal bool AllAxesPinned;
     internal bool PinnedAtDefault = true;
     internal bool HasSeac;
+
+    private long _cffBudget;
+    private bool _cffBudgetSet;
+
+    /// <summary><c>cff_budget</c>: the charstring work budget shared by every CFF pass of this plan.</summary>
+    internal ref long CffBudget(long initial)
+    {
+        if (!_cffBudgetSet)
+        {
+            _cffBudget = initial;
+            _cffBudgetSet = true;
+        }
+        return ref _cffBudget;
+    }
     internal bool GsubInsertCatchAllFeatureVariationRec;
     internal bool GposInsertCatchAllFeatureVariationRec;
     internal bool HasGdefVarstore;

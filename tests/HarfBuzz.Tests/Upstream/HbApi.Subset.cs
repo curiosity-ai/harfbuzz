@@ -253,6 +253,13 @@ internal static partial class HbApi
         return found;
     }
 
+    public static bool hb_font_get_glyph_name(Font font, uint glyph, ref string name, int size)
+    {
+        bool found = font.TryGetGlyphName(glyph, out string n);
+        name = found && n.Length >= size ? n[..(size - 1)] : n;
+        return found;
+    }
+
     public static void hb_font_set_variations(Font font, Variation[] variations, uint count) => font.SetVariations(variations.AsSpan(0, (int)count));
 
     // ---- hb-subset.
@@ -278,6 +285,18 @@ internal static partial class HbApi
         if (length >= 0) utf8 = utf8.AsSpan(0, Math.Min(length, utf8.Length)).ToArray();
         return input.OverrideNameTable((ushort)nameId, (ushort)platformId, (ushort)encodingId, (ushort)languageId, utf8);
     }
+
+    /// <summary>The input's custom glyph mapping, written through <c>hb_map_*</c>.</summary>
+    internal sealed class InputGlyphMap(Dictionary<uint, uint> map)
+    {
+        public Dictionary<uint, uint> Map { get; } = map;
+    }
+
+    public static InputGlyphMap hb_subset_input_old_to_new_glyph_mapping(SubsetInput input) => new(input.GlyphMap);
+    public static void hb_map_set(InputGlyphMap m, uint k, uint v) => m.Map[k] = v;
+    public static uint hb_map_get(InputGlyphMap m, uint k) => m.Map.TryGetValue(k, out uint v) ? v : Map.Invalid;
+    public static bool hb_map_has(InputGlyphMap m, uint k) => m.Map.ContainsKey(k);
+    public static void hb_map_clear(InputGlyphMap m) => m.Map.Clear();
 
     public static Face? hb_subset_or_fail(Face source, SubsetInput input) => Subsetter.SubsetFace(Resolve(source), input);
     public static Face hb_subset_preprocess(Face source) => Subsetter.Preprocess(Resolve(source));

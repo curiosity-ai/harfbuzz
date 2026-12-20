@@ -133,6 +133,8 @@ public sealed class BufferSerializeDifferentialTests
     [Fact]
     public unsafe void DeserializeAndSerializeMatchNative()
     {
+        // These APIs changed after 15.0 (metrics fallbacks, STAT, glyph-name escaping...); compare with 15.2 only.
+        Assert.SkipUnless(OracleNative.Version.StartsWith("15.2", StringComparison.Ordinal), $"needs HB_ORACLE_LIB = HarfBuzz 15.2 (have {OracleNative.Version})");
         var failures = new List<string>();
         int count = 0;
         foreach (string input in Inputs())

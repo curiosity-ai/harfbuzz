@@ -4,10 +4,40 @@ namespace HarfBuzz.OT;
 
 internal sealed partial class CmapAccelerator
 {
+    // 15.2's cmap_accelerator_t: the base cmap, then the DMAP override (whose mappings win).
+
+    /// <summary><c>collect_unicodes</c>.</summary>
+    public void CollectUnicodes(Set output, uint numGlyphs)
+    {
+        CollectUnicodesCore(output, numGlyphs);
+        _dmap?.CollectUnicodesCore(output, numGlyphs);
+    }
+
+    /// <summary><c>collect_mapping</c>.</summary>
+    public void CollectMapping(Set unicodes, Map mapping, uint numGlyphs)
+    {
+        CollectMappingCore(unicodes, mapping, numGlyphs);
+        _dmap?.CollectMappingCore(unicodes, mapping, numGlyphs);
+    }
+
+    /// <summary><c>collect_variation_selectors</c>.</summary>
+    public void CollectVariationSelectors(Set output)
+    {
+        CollectVariationSelectorsCore(output);
+        _dmap?.CollectVariationSelectorsCore(output);
+    }
+
+    /// <summary><c>collect_variation_unicodes</c>.</summary>
+    public void CollectVariationUnicodes(uint selector, Set output)
+    {
+        CollectVariationUnicodesCore(selector, output);
+        _dmap?.CollectVariationUnicodesCore(selector, output);
+    }
+
     private const uint UnicodeMax = 0x10FFFF;
 
     /// <summary><c>cmap::accelerator_t::collect_unicodes</c>: the code points of the chosen subtable.</summary>
-    public void CollectUnicodes(Set output, uint numGlyphs)
+    private void CollectUnicodesCore(Set output, uint numGlyphs)
     {
         if (_subtable < 0)
         {
@@ -108,7 +138,7 @@ internal sealed partial class CmapAccelerator
     }
 
     /// <summary><c>cmap::accelerator_t::collect_mapping</c>: code point → glyph of the chosen subtable.</summary>
-    public void CollectMapping(Set unicodes, Map mapping, uint numGlyphs)
+    private void CollectMappingCore(Set unicodes, Map mapping, uint numGlyphs)
     {
         if (_subtable < 0)
         {
@@ -274,7 +304,7 @@ internal sealed partial class CmapAccelerator
     }
 
     /// <summary><c>CmapSubtableFormat14_15::collect_variation_selectors</c>.</summary>
-    public void CollectVariationSelectors(Set output)
+    private void CollectVariationSelectorsCore(Set output)
     {
         if (_uvs < 0)
         {
@@ -289,7 +319,7 @@ internal sealed partial class CmapAccelerator
     }
 
     /// <summary><c>collect_variation_unicodes</c>: the default and non-default code points of one selector.</summary>
-    public void CollectVariationUnicodes(uint selector, Set output)
+    private void CollectVariationUnicodesCore(uint selector, Set output)
     {
         if (_uvs < 0)
         {

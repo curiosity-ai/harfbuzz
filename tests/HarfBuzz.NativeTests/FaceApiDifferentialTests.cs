@@ -10,6 +10,16 @@ namespace HarfBuzz.NativeTests;
 internal static unsafe partial class OracleNative
 {
     [StructLayout(LayoutKind.Sequential)]
+    public struct MathPart
+    {
+        public uint Glyph;
+        public int Start;
+        public int End;
+        public int Full;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct NameEntry
     {
         public uint NameId;
@@ -54,7 +64,7 @@ internal static unsafe partial class OracleNative
     public static partial int hb_ot_math_get_min_connector_overlap(nint font, int direction);
 
     [LibraryImport(Lib)]
-    public static partial uint hb_ot_math_get_glyph_assembly(nint font, uint glyph, int direction, uint start, uint* count, (uint, int, int, int, uint)* parts, int* italics);
+    public static partial uint hb_ot_math_get_glyph_assembly(nint font, uint glyph, int direction, uint start, uint* count, MathPart* parts, int* italics);
 
     [LibraryImport(Lib)]
     public static partial uint hb_ot_meta_get_entry_tags(nint face, uint start, uint* count, uint* entries);
@@ -79,12 +89,6 @@ internal static unsafe partial class OracleNative
 
     [LibraryImport(Lib)]
     public static partial float hb_style_get_value(nint font, uint tag);
-
-    [LibraryImport(Lib)]
-    public static partial int hb_font_get_glyph_name(nint font, uint glyph, byte* name, uint size);
-
-    [LibraryImport(Lib)]
-    public static partial int hb_font_get_glyph_from_name(nint font, byte* name, int len, uint* glyph);
 
     [LibraryImport(Lib)]
     public static partial uint hb_ot_layout_get_glyph_class(nint face, uint glyph);
@@ -129,6 +133,8 @@ public sealed class FaceApiDifferentialTests
     [Fact]
     public void FaceQueriesMatchNative()
     {
+        // These APIs changed after 15.0 (metrics fallbacks, STAT, glyph-name escaping...); compare with 15.2 only.
+        Assert.SkipUnless(OracleNative.Version.StartsWith("15.2", StringComparison.Ordinal), $"needs HB_ORACLE_LIB = HarfBuzz 15.2 (have {OracleNative.Version})");
         var failures = new List<string>();
         int faces = 0;
         foreach (CorpusFont font in FontCorpus.All.Where(f => f.Group != "system"))
@@ -157,10 +163,8 @@ public sealed class FaceApiDifferentialTests
         System.IO.Directory.CreateDirectory(dir);
         File.WriteAllLines(Path.Combine(dir, "native-face-api.txt"), [summary, "", .. failures]);
         TestContext.Current.SendDiagnosticMessage(summary);
-        Assert.True(failures.Count <= Baseline, summary + "\n" + string.Join('\n', failures.Take(20)));
+        Assert.True(failures.Count == 0, summary + "\n" + string.Join('\n', failures.Take(20)));
     }
-
-    private static int Baseline => 0;
 
     private static string FirstDifference(string a, string b)
     {
@@ -331,13 +335,16 @@ public sealed class FaceApiDifferentialTests
             {
                 uint count;
                 var names = OracleNative.hb_ot_name_list_names(face, &count);
-                ushort* text = stackalloc ushort[1024];
+                ushort[] textBuf = new ushort[65536];
                 for (uint i = 0; i < count; i++)
                 {
-                    uint size = 1024;
-                    OracleNative.hb_ot_name_get_utf16(face, names[i].NameId, names[i].Language, &size, text);
+                    uint size = 65536;
+                    fixed (ushort* text = textBuf)
+                    {
+                        OracleNative.hb_ot_name_get_utf16(face, names[i].NameId, names[i].Language, &size, text);
+                    }
                     sb.Append("name ").Append(names[i].NameId).Append(' ').Append(Marshal.PtrToStringUTF8(OracleNative.hb_language_to_string(names[i].Language)))
-                        .Append(' ').AppendLine(new string((char*)text, 0, (int)size));
+                        .Append(' ').AppendLine(new string(System.Runtime.InteropServices.MemoryMarshal.Cast<ushort, char>(textBuf.AsSpan(0, (int)size))));
                 }
                 uint glyphs = Math.Min(OracleNative.hb_face_get_glyph_count(face), MaxGlyphs);
                 bool math = OracleNative.hb_ot_math_has_data(face) != 0;
@@ -351,7 +358,7 @@ public sealed class FaceApiDifferentialTests
                     sb.Append(OracleNative.hb_ot_math_get_min_connector_overlap(font, 4)).Append(',').Append(OracleNative.hb_ot_math_get_min_connector_overlap(font, 6)).AppendLine();
                     var kern = stackalloc (int, int)[64];
                     var variants = stackalloc (uint, int)[64];
-                    var parts = stackalloc (uint, int, int, int, uint)[64];
+                    var parts = stackalloc OracleNative.MathPart[64];
                     for (uint g = 0; g < glyphs; g++)
                     {
                         sb.Append(g).Append(": ").Append(OracleNative.hb_ot_math_get_glyph_italics_correction(font, g)).Append(' ')
@@ -386,7 +393,7 @@ public sealed class FaceApiDifferentialTests
                             for (int i = 0; i < n; i++)
                             {
                                 var q = parts[i];
-                                sb.Append($"{q.Item1}/{q.Item2}/{q.Item3}/{q.Item4}/{q.Item5},");
+                                sb.Append($"{q.Glyph}/{q.Start}/{q.End}/{q.Full}/{q.Flags},");
                             }
                         }
                         sb.AppendLine();

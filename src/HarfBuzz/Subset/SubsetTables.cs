@@ -10,7 +10,7 @@ internal static class SubsetTables
     public static SubsetTableHandler? Stat = StatSubset.Subset;
 
     /// <summary>cvt with cvar deltas applied (set when ported).</summary>
-    public static Func<SubsetPlan, bool>? CvtWithCvar;
+    public static Func<SubsetPlan, bool>? CvtWithCvar = Var.CvarInstancer.AddCvtAndApplyDeltas;
 
     /// <summary>
     /// The handler for <paramref name="tag"/>; <paramref name="handled"/> is set when the table is

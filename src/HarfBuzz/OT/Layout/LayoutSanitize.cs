@@ -719,7 +719,14 @@ internal static partial class LayoutSanitize
         {
             return false;
         }
-        long sub = p + c.U32(p + 4);
+        uint offset = c.U32(p + 4);
+        if (offset == 0)
+        {
+            // A null extensionOffset is the Null subtable, whose format field lies outside the blob: may_dispatch
+            // fails for every lookup type with formats (an unknown type dispatches to nothing and passes).
+            return type is < 1 or > 8;
+        }
+        long sub = p + offset;
         return gsub ? SubstSubtable(ref c, sub, type) : PosSubtable(ref c, sub, type);
     }
 
@@ -894,6 +901,14 @@ internal static partial class LayoutSanitize
         long m = @base + o;
         return c.CheckStruct(m, rowsSize) && c.CheckArray(m + rowsSize, (long)CountN(ref c, m, rowsSize) * cols, w);
     }
+
+    /// <summary>An offset of <paramref name="size"/> bytes to an Anchor (<c>OffsetTo&lt;Anchor&gt;::sanitize</c>).</summary>
+    internal static bool OffsetToAnchor(ref Sanitizer c, long field, long @base, int size) =>
+        OffsetN(ref c, field, @base, size, static (ref Sanitizer c, long a) => Anchor(ref c, a));
+
+    /// <summary>An Offset16 to a Device (<c>Offset16To&lt;Device&gt;::sanitize</c>).</summary>
+    internal static bool OffsetToDevice(ref Sanitizer c, long field, long @base) =>
+        Offset16(ref c, field, @base, static (ref Sanitizer c, long d) => Device(ref c, d));
 
     private static bool Anchor(ref Sanitizer c, long p)
     {

@@ -1,6 +1,6 @@
-// Port of test/api/test-ot-layout.c. Not ported: test_ot_layout_gdef_unsupported_version (an mmap guard
-// page test of C reads past a table), and the beyond-64k cases (GDEF 1.4, ContextFormat4), which the port
-// does not read, as when HarfBuzz is built with HB_NO_BEYOND_64K.
+// Port of test/api/test-ot-layout.c (HarfBuzz builds with beyond-64k support unless HB_MINI, so the GDEF 1.4
+// and ContextFormat4 cases run). Not ported: test_ot_layout_gdef_unsupported_version (an mmap guard page test
+// of C reads past a table).
 using static HarfBuzz.Tests.Upstream.ApiFonts;
 
 namespace HarfBuzz.Tests.Upstream;
@@ -22,6 +22,76 @@ public sealed class OtLayoutTests
             r.AddRange(buf.Take(count).Select(t => t.Value));
         }
         return [.. r];
+    }
+
+    [Fact]
+    public void test_ot_layout_gdef_1_4_offset2()
+    {
+        byte[] gdef =
+        [
+            0x00, 0x01, 0x00, 0x04, // version 1.4
+            0x00, 0x26, // glyphClassDefOffset
+            0x00, 0x00, // attachListOffset
+            0x00, 0x00, // ligCaretListOffset
+            0x00, 0x00, // markAttachClassDefOffset
+            0x00, 0x00, // markGlyphSetsDefOffset
+            0x00, 0x00, 0x00, 0x00, // itemVarStoreOffset
+            0x00, 0x00, 0x00, 0x2E, // glyphClassDefOffset2
+            0x00, 0x00, 0x00, 0x00, // attachListOffset2
+            0x00, 0x00, 0x00, 0x00, // ligCaretListOffset2
+            0x00, 0x00, 0x00, 0x00, // markAttachClassDefOffset2
+            0x00, 0x00, 0x00, 0x00, // markGlyphSetsDefOffset2
+            0x00, 0x01, 0x00, 0x05, // legacy ClassDef format 1, glyph 5
+            0x00, 0x01, 0x00, 0x01, // one glyph in class 1
+            0x00, 0x01, 0x00, 0x05, // ClassDef2 format 1, glyph 5
+            0x00, 0x01, 0x00, 0x03, // one glyph in class 3
+        ];
+        Face face = HarfBuzz.Face.CreateBuilder();
+        Assert.True(face.BuilderAddTable(Tags.Gdef, gdef));
+        Assert.True(OtLayoutInfo.HasGlyphClasses(face));
+        Assert.Equal(GlyphClass.Mark, OtLayoutInfo.GetGlyphClass(face, 5));
+    }
+
+    [Fact]
+    public void test_ot_layout_lookups_substitute_closure_context_format4()
+    {
+        // Lookup 0 is a SequenceContextFormat4 (24-bit glyph ids) with the single rule "1 2", applying lookup 1 at
+        // position 1. Lookup 1 is a SingleSubst 2 -> 3. Closing over {1, 2} must add glyph 3.
+        byte[] gsub =
+        [
+            0x00, 0x01, 0x00, 0x00, // version 1.0
+            0x00, 0x0A, // scriptListOffset
+            0x00, 0x0C, // featureListOffset
+            0x00, 0x0E, // lookupListOffset
+            0x00, 0x00, // ScriptList: no scripts
+            0x00, 0x00, // FeatureList: no features
+            0x00, 0x02, 0x00, 0x06, 0x00, 0x2F, // LookupList: two lookups
+            0x00, 0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x08, // Lookup 0: type 5, one subtable
+            0x00, 0x04, // SequenceContextFormat4
+            0x00, 0x00, 0x00, 0x0C, // coverageOffset
+            0x00, 0x00, 0x01, // ruleSetCount
+            0x00, 0x00, 0x12, // ruleSetOffsets[0]
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x01, // Coverage format 1, glyph 1
+            0x00, 0x01, 0x00, 0x04, // RuleSet: one rule
+            0x00, 0x02, 0x00, 0x01, // Rule: inputCount 2, lookupCount 1
+            0x00, 0x00, 0x02, // input[1] = glyph 2
+            0x00, 0x01, 0x00, 0x01, // LookupRecord: sequenceIndex 1, lookup 1
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x08, // Lookup 1: type 1, one subtable
+            0x00, 0x01, 0x00, 0x06, 0x00, 0x01, // SingleSubstFormat1, delta +1
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x02, // Coverage format 1, glyph 2
+        ];
+        byte[] maxp = [0x00, 0x00, 0x50, 0x00, 0x00, 0x04]; // version 0.5, 4 glyphs
+        Face face = HarfBuzz.Face.CreateBuilder();
+        Assert.True(face.BuilderAddTable(Gsub, gsub));
+        Assert.True(face.BuilderAddTable(Tag.Create("maxp"), maxp));
+        var lookups = new Set();
+        lookups.Add(0);
+        var glyphs = new Set();
+        glyphs.Add(1);
+        glyphs.Add(2);
+        OtLayoutInfo.LookupsSubstituteClosure(face, lookups, glyphs);
+        Assert.True(glyphs.Has(3));
+        Assert.Equal(3u, glyphs.Population);
     }
 
     [Fact]

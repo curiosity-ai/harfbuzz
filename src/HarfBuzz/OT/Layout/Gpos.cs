@@ -28,11 +28,12 @@ internal sealed partial class ApplyContext
 
     private static int ValueLen(uint format) => System.Numerics.BitOperations.PopCount(format & 0xFF);
 
+    /// <summary><c>ValueFormat::get_device</c>: the device at a value's offset, checked by the apply context's sanitizer (Null when it fails).</summary>
     private int DeviceAt(int baseOffset, int at, ref bool worked)
     {
         int o = R.U16(T, at);
         worked |= o != 0;
-        return o == 0 ? 0 : baseOffset + o;
+        return o == 0 || !LazySanitize(at, baseOffset, 2, anchor: false) ? 0 : baseOffset + o;
     }
 
     private int XDelta(int device) => Device.GetXDelta(T, device, Font, Gdef.Table, Gdef.VarStore);
@@ -371,7 +372,7 @@ internal sealed partial class ApplyContext
             {
                 x = font.EmFScaleX(R.I16(t, anchor + 2));
                 y = font.EmFScaleY(R.I16(t, anchor + 4));
-                if (font.XPpem != 0 || font.HasNonzeroCoords)
+                if ((font.XPpem != 0 || font.HasNonzeroCoords) && LazySanitize(anchor + 6, anchor, 2, anchor: false))
                 {
                     int d = Off16(anchor, 6);
                     if (d != 0)
@@ -379,7 +380,7 @@ internal sealed partial class ApplyContext
                         x += Device.GetXDeltaF(t, d, font, Gdef.Table, Gdef.VarStore);
                     }
                 }
-                if (font.YPpem != 0 || font.HasNonzeroCoords)
+                if ((font.YPpem != 0 || font.HasNonzeroCoords) && LazySanitize(anchor + 8, anchor, 2, anchor: false))
                 {
                     int d = Off16(anchor, 8);
                     if (d != 0)
@@ -414,8 +415,10 @@ internal sealed partial class ApplyContext
         uint count = TT.U(t, sub + countAt);
         int records = countAt + TT.Size;
         int thisIndex = Coverage.Get(t, coverage, buffer.Cur().Codepoint, cache, 0);
+        int entryField = sub + records + (thisIndex * 2 * TT.Size);
         int entry = (uint)thisIndex < count ? LT.Off<TT>(t, sub, records + (thisIndex * 2 * TT.Size)) : 0;
-        if (entry == 0)
+        // The entry/exit anchors are checked by the apply context's sanitizer (lazy_some_gpos skipped them).
+        if (entry == 0 || !LazySanitize(entryField, sub, TT.Size, anchor: true))
         {
             return false;
         }
@@ -427,8 +430,9 @@ internal sealed partial class ApplyContext
             return false;
         }
         int prevIndex = Coverage.Get(t, coverage, buffer.Info[skippy.Idx].Codepoint, cache, 0);
+        int exitField = sub + records + (prevIndex * 2 * TT.Size) + TT.Size;
         int exit = (uint)prevIndex < count ? LT.Off<TT>(t, sub, records + (prevIndex * 2 * TT.Size) + TT.Size) : 0;
-        if (exit == 0)
+        if (exit == 0 || !LazySanitize(exitField, sub, TT.Size, anchor: true))
         {
             buffer.UnsafeToConcatFromOutBuffer(skippy.Idx, buffer.Idx + 1);
             return false;
@@ -650,7 +654,13 @@ internal sealed partial class ApplyContext
         {
             return false;
         }
-        int glyphAnchor = LT.Off<TT>(t, matrix, rowsSize + (int)(((glyphIndex * classCount) + markClass) * TT.Size));
+        int anchorAt = rowsSize + (int)(((glyphIndex * classCount) + markClass) * TT.Size);
+        // AnchorMatrix::get_anchor: the offset is checked by the apply context's sanitizer (lazy_some_gpos skipped it).
+        if (!LazySanitize(matrix + anchorAt, matrix, TT.Size, anchor: true))
+        {
+            return false;
+        }
+        int glyphAnchor = LT.Off<TT>(t, matrix, anchorAt);
         if (glyphAnchor == 0)
         {
             return false;

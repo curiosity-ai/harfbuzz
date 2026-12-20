@@ -231,8 +231,11 @@ public static partial class OtLayoutInfo
             {
                 continue;
             }
-            int format = R.U16(t, sub);
-            int index = Coverage.Get(t, LayoutClosure.Off16(t, sub, 2), glyph);
+            // w: Types::size, l: Types::LOffset (the beyond-64k formats are SingleSubst 3/4, AlternateSubst 2).
+            int format = GsubGpos.SubtableFormat(gsub: true, t, sub, l.SubtableTypes[s], out bool medium);
+            int w = medium ? 3 : 2, lo = medium ? 4 : 2;
+            int index = Coverage.Get(t, LayoutClosure.Off(t, sub, 2, lo), glyph);
+            int array = sub + 2 + lo;
             switch (l.SubtableTypes[s])
             {
                 case 1 when format is 1 or 2:
@@ -242,8 +245,8 @@ public static partial class OtLayoutInfo
                         continue;
                     }
                     // The substitute is the only alternate; nothing is past it.
-                    uint alt = format == 1 ? (glyph + R.U16(t, sub + 4)) & 0xFFFF
-                        : (uint)index < R.U16(t, sub + 4) ? R.U16(t, sub + 6 + (index * 2)) : 0u;
+                    uint alt = format == 1 ? (glyph + LT.Value(t, array, w)) & ((1u << (8 * w)) - 1)
+                        : (uint)index < LT.Value(t, array, w) ? LT.Value(t, array + w + (index * w), w) : 0u;
                     if (start == 0 && alternates.Length != 0)
                     {
                         alternates[0] = alt;
@@ -253,13 +256,13 @@ public static partial class OtLayoutInfo
                 }
                 case 3 when format == 1:
                 {
-                    int set = index != Coverage.NotCovered && index < R.U16(t, sub + 4) ? LayoutClosure.Off16(t, sub, 6 + (index * 2)) : 0;
+                    int set = index != Coverage.NotCovered && index < LT.Value(t, array, w) ? LayoutClosure.Off(t, sub, 2 + lo + w + (index * w), w) : 0;
                     int total = set == 0 ? 0 : R.U16(t, set);
                     if (total == 0)
                     {
                         continue;
                     }
-                    return Page(total, start, alternates, out count, i => (uint)R.U16(gsub.Table, set + 2 + (i * 2)));
+                    return Page(total, start, alternates, out count, i => LT.Value(gsub.Table, set + 2 + (i * w), w));
                 }
                 default:
                     continue;
@@ -291,29 +294,31 @@ public static partial class OtLayoutInfo
             {
                 continue;
             }
-            int format = R.U16(t, sub);
-            CoverageSet.Iterate(t, LayoutClosure.Off16(t, sub, 2), glyphs);
+            int format = GsubGpos.SubtableFormat(gsub: true, t, sub, l.SubtableTypes[s], out bool medium);
+            int w = medium ? 3 : 2, lo = medium ? 4 : 2;
+            int array = sub + 2 + lo;
+            CoverageSet.Iterate(t, LayoutClosure.Off(t, sub, 2, lo), glyphs);
             switch (l.SubtableTypes[s])
             {
                 case 1 when format == 1:
                     foreach (uint g in glyphs)
                     {
-                        AddAlternate(g, (g + R.U16(t, sub + 4)) & 0xFFFF, alternateCount, alternateGlyphs);
+                        AddAlternate(g, (g + LT.Value(t, array, w)) & ((1u << (8 * w)) - 1), alternateCount, alternateGlyphs);
                     }
                     break;
                 case 1 when format == 2:
-                    for (int i = 0, n = R.U16(t, sub + 4); i < glyphs.Count && i < n; i++)
+                    for (int i = 0, n = (int)LT.Value(t, array, w); i < glyphs.Count && i < n; i++)
                     {
-                        AddAlternate(glyphs[i], R.U16(t, sub + 6 + (i * 2)), alternateCount, alternateGlyphs);
+                        AddAlternate(glyphs[i], LT.Value(t, array + w + (i * w), w), alternateCount, alternateGlyphs);
                     }
                     break;
                 case 3 when format == 1:
-                    for (int i = 0, n = R.U16(t, sub + 4); i < glyphs.Count && i < n; i++)
+                    for (int i = 0, n = (int)LT.Value(t, array, w); i < glyphs.Count && i < n; i++)
                     {
-                        int set = LayoutClosure.Off16(t, sub, 6 + (i * 2));
+                        int set = LayoutClosure.Off(t, sub, 2 + lo + w + (i * w), w);
                         for (int k = 0, m = set == 0 ? 0 : R.U16(t, set); k < m; k++)
                         {
-                            AddAlternate(glyphs[i], R.U16(t, set + 2 + (k * 2)), alternateCount, alternateGlyphs);
+                            AddAlternate(glyphs[i], LT.Value(t, set + 2 + (k * w), w), alternateCount, alternateGlyphs);
                         }
                     }
                     break;

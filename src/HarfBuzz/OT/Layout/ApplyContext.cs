@@ -547,7 +547,25 @@ internal sealed partial class ApplyContext
         _classCaches = !ClassCachesDisabled;
         _classCacheActive = false;
         _classCache = null;
+        // hb_ot_apply_context_t::sanitizer (start_processing over the table blob): its ops budget lasts the context.
+        _lazyOps = new Sanitizer(table.Table).MaxOps;
         InitIters();
+    }
+
+    // The ops left to the apply context's sanitizer, which checks the GPOS offsets lazy_some_gpos left unchecked.
+    private int _lazyOps;
+
+    /// <summary>
+    /// <c>offset.sanitize (&amp;c->sanitizer, base)</c> at apply time for the parts of GPOS that <c>lazy_some_gpos</c>
+    /// does not check at load: a <paramref name="size"/>-byte offset at <paramref name="field"/> to an Anchor
+    /// (<paramref name="anchor"/>) or a Device; null is fine.
+    /// </summary>
+    internal bool LazySanitize(int field, int baseOffset, int size, bool anchor)
+    {
+        var c = new Sanitizer(T) { MaxOps = _lazyOps };
+        bool ok = anchor ? LayoutSanitize.OffsetToAnchor(ref c, field, baseOffset, size) : LayoutSanitize.OffsetToDevice(ref c, field, baseOffset);
+        _lazyOps = c.MaxOps;
+        return ok;
     }
 
     public ReadOnlySpan<byte> T
@@ -1240,7 +1258,8 @@ internal sealed partial class ApplyContext
     private bool RuleApply<TV>(int rule, MatchKind kind, int matchData)
         where TV : ILayoutTypes
     {
-        ReadOnlySpan<byte> t = T;
+        // A null rule offset is HarfBuzz's Null Rule: all zeros (it matches nothing and applies nothing, successfully).
+        ReadOnlySpan<byte> t = rule == 0 ? default : T;
         int inputCount = R.U16(t, rule);
         int lookupCount = R.U16(t, rule + 2);
         int input = rule + 4;
@@ -1302,7 +1321,7 @@ internal sealed partial class ApplyContext
             for (int i = 0; i < numRules && !ret; i++)
             {
                 int r = LT.Off<TO>(t, ruleSet, 2 + (i * TO.Size));
-                if (R.U16(t, r) <= 1)
+                if (r == 0 || R.U16(t, r) <= 1) // a null rule is the Null Rule (inputCount 0)
                 {
                     ret = RuleApply<TV>(r, kind, matchData);
                 }
@@ -1334,7 +1353,7 @@ internal sealed partial class ApplyContext
         for (int i = 0; i < numRules; i++)
         {
             int r = LT.Off<TO>(t, ruleSet, 2 + (i * TO.Size));
-            int inputCount = R.U16(t, r);
+            int inputCount = r == 0 ? 0 : R.U16(t, r); // a null rule is the Null Rule (all zeros)
             int input = r + 4;
             if (inputCount <= 1 || (kind == MatchKind.None || (hasFirst && firstValue == TV.U(t, input))))
             {
@@ -1364,7 +1383,7 @@ internal sealed partial class ApplyContext
                 for (; i + 1 < numRules; i++)
                 {
                     int r2 = LT.Off<TO>(t, ruleSet, 2 + ((i + 1) * TO.Size));
-                    if (R.U16(t, r2) <= 1 || TV.U(t, r2 + 4) != TV.U(t, input))
+                    if (r2 == 0 || R.U16(t, r2) <= 1 || TV.U(t, r2 + 4) != TV.U(t, input))
                     {
                         break;
                     }
@@ -1498,7 +1517,8 @@ internal sealed partial class ApplyContext
     private bool ChainRuleApply<TV>(int rule, in ChainMatch m)
         where TV : ILayoutTypes
     {
-        ReadOnlySpan<byte> t = T;
+        // A null rule offset is HarfBuzz's Null ChainRule: all zeros (it matches nothing and applies nothing, successfully).
+        ReadOnlySpan<byte> t = rule == 0 ? default : T;
         int w = TV.Size;
         int backtrackCount = R.U16(t, rule);
         int backtrack = rule + 2;
@@ -1650,6 +1670,10 @@ internal sealed partial class ApplyContext
 
     private static void ChainRuleLayout(ReadOnlySpan<byte> t, int rule, int w, out int backtrackCount, out int inputCount, out int input, out int lookaheadCount, out int lookahead)
     {
+        if (rule == 0)
+        {
+            t = default; // the Null ChainRule: all zeros
+        }
         backtrackCount = R.U16(t, rule);
         int inputAt = rule + 2 + (backtrackCount * w);
         inputCount = R.U16(t, inputAt);

@@ -443,7 +443,8 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       src/test-repacker.cc (all 60 tests: graph operations, sorting, duplication, isolation, spaces, extension
       promotion incl. 1.2 LookupList2, PairPos 1/2, MarkBasePos and LigatureSubst splits, sanitize overflows) and
       `SubsetRepackerApiTests` test/api/test-subset-repacker.c (2/2)
-- [ ] Not yet ported API tests: test-subset.c, colr, math, gvar; `hb_subset_depend_from_face_or_fail`
+- [x] `SubsetMathTests` (test-subset-math.c, 1/1), `SubsetGvarTests` (test-subset-gvar.c, 9/9)
+- [ ] Not yet ported API tests: test-subset.c, colr; `hb_subset_depend_from_face_or_fail`
 - [x] Beyond-64k tables: HHEA/VHEA with their 32-bit numberOfLongMetrics (HMTX/VMTX subset), GLYF/LOCA/MAXP and
       cmap 15 (on the merged beyond-64k reading); the 4 beyond-64k API tests pass. `Face.ReferenceBlob` now sorts
       the table directory by tag and sets head.checkSumAdjustment (as `serialize_single`), and the subsetter

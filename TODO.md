@@ -369,10 +369,12 @@ expected fonts for ttx diffs).
 
 Validation: `SubsetSuiteTests` runs every upstream `test/subset/data/tests/*.tests` suite of meson.build
 (1132 font comparisons, byte for byte against `expected/`, as `run-tests.py`; fonttools is not used as a
-fallback) with per-suite baselines. **966 / 1132 byte-identical.** Suites at 100 %: basics, bidi, cmap,
+fallback) with per-suite baselines. **999 / 1132 byte-identical.** Suites at 100 %: basics, bidi, cmap,
 cmap14, cmap4_overflow, cmap_identity_delta, preprocess, full-font, cff-full-font, japanese, cff-japanese,
 cff.notoserifmyanmar, glyf_bug_3131, colr, colr_glyphs, colrv1, colrv1_subset_varstore, colr_with_components, math, math_coverage_offset, subset_base, subset_base_v1, every layout.* suite except the ones below, no_layout_closure,
-expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_map, post, variable.
+expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_map, post, variable,
+32bit_var_store, layout.gdef-varstore, retain-num-glyphs, iftb_requirements. Every suite below 100 % needs
+the instancer.
 
 - [x] Serializer (`hb_serialize_context_t`: push/pop_pack with dedup, links of every width/whence,
       virtual links, snapshots, zerocopy, repack_last), plan (`hb_subset_plan_t`: unicode/gid closure,
@@ -389,14 +391,24 @@ expanded_single_subst, nested_context_closure, sbix, cbdt, glyph_names, glyph_ma
       `RepackSuiteTests` runs upstream's `repack_tests` (6 of 7 succeed with valid GSUB/GPOS)
 - [ ] Repacker subtable splitting (`graph/pairpos-graph.hh`, `markbasepos-graph.hh`, `ligature-graph.hh`):
       repack_tests/duplicate_before_mutation needs it (skipped)
-- [ ] CFF2 (layout.gdef-varstore, retain-num-glyphs, the instantiate_cff2*/downgrade_cff2 suites)
+- [x] CFF2 without instancing (`Cff/Cff2Subset.cs`: blend operands, vsindex prefixes, subroutine subsetting,
+      desubroutinize, hint dropping, FDSelect 3/4, var store copy); the instantiate_cff2*/downgrade_cff2
+      suites and the CFF2→CFF1 downgrade need the instancer
+- [x] CFF charstring work budget shared by the plan (`cff_budget`: seac closure, flattening, subroutine
+      subsetting), subroutine-count limit, DMAP subsetting and DMAP-aware plan cmap
 - [ ] Instancer (`hb-subset-instancer-*`, partial/full instancing of glyf/gvar/HVAR/MVAR/GDEF/GPOS/
       FeatureVariations/STAT/fvar/avar/cvar/CFF2/COLR): only the solver (`rebase_tent`, `renormalizeValue`)
       is ported; every instancing suite is at 0
 - [x] COLR (v0, v1 paints, layer/clip lists, var store, delta-set index map) and CPAL; COLRv1 instancing not ported
 - [x] MATH (closure, variation indices), BASE (variation indices; instancing not ported)
 - [ ] SVG, kern, STAT instancing, VARC subset
-- [ ] `test/api/test-subset*.c` ports and `repack_tests`
+- [x] `repack_tests` (`RepackSuiteTests`) and `test/api/test-subset*.c` on a C-shaped shim
+      (`tests/HarfBuzz.Tests/Upstream/HbApi.Subset.cs`, `Upstream/Subset/*Tests.cs`): cmap, glyf, hmtx, vmtx,
+      hdmx, os2, post, nameids, sbix, cbdt, gpos, hvar, vvar, drop-tables, cff1 (33/33), cff2: 201 tests, 0
+      failing, 18 skipped with reasons (14 need the instancer, 3 beyond-64k tables, 1 non-lazy GPOS sanitize)
+- [ ] Not yet ported API tests: test-subset.c, colr, math, gvar, varc, avar2, repacker (most need the
+      instancer); `hb_subset_depend_from_face_or_fail`
+- [ ] Beyond-64k tables (GLYF/LOCA/HMTX/HHEA/MAXP, cmap 15), non-lazy GPOS sanitize before subsetting
 - [ ] Private readers to unify later with the public table APIs: CFF1 accelerator
       (`Subset/Cff/Cff1Subset.cs`), STAT/fvar/CPAL name id collection (`SubsetPlanLayout.cs`), cmap
       (`Tables/CmapSubset.cs`), GDEF helpers (`Layout/GdefSubset.cs`), ItemVariationStore/DeltaSetIndexMap

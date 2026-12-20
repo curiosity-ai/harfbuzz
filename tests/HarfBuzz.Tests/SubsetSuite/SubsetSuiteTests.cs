@@ -47,7 +47,7 @@ public sealed class SubsetSuiteTests
         ["layout.khmer"] = 6, // of 6
         ["layout.context"] = 30, // of 30
         ["layout.context_format2"] = 2, // of 2
-        ["layout.gdef-varstore"] = 0, // of 12
+        ["layout.gdef-varstore"] = 12, // of 12
         ["layout.gdef-attachlist"] = 12, // of 12
         ["layout.markfilteringset"] = 1, // of 1
         ["layout.notonastaliqurdu"] = 28, // of 28
@@ -78,7 +78,7 @@ public sealed class SubsetSuiteTests
         ["glyph_names"] = 4, // of 4
         ["glyph_map"] = 1, // of 1
         ["post"] = 10, // of 10
-        ["32bit_var_store"] = 0, // of 16
+        ["32bit_var_store"] = 16, // of 16
         ["pin_all_at_default"] = 0, // of 2
         ["instantiate_base"] = 0, // of 2
         ["instantiate_colrv1"] = 0, // of 8
@@ -95,7 +95,7 @@ public sealed class SubsetSuiteTests
         ["instance_comp_glyph_empty_child"] = 0, // of 1
         ["post_apply_mvar_delta"] = 0, // of 1
         ["apply_cvar_delta"] = 0, // of 4
-        ["collect_name_ids"] = 0, // of 1
+        ["collect_name_ids"] = 1, // of 1
         ["feature_params_variations"] = 0, // of 5
         ["feature_params_alternate"] = 1, // of 1
         ["instantiate_cff2_update_metrics"] = 0, // of 2
@@ -118,9 +118,9 @@ public sealed class SubsetSuiteTests
         ["avar2_full_instance"] = 0, // of 2
         ["avar2_null_varstore_partial_instance"] = 0, // of 1
         ["subset_gvar_padding"] = 1, // of 1
-        ["iftb_requirements"] = 4, // of 6
+        ["iftb_requirements"] = 6, // of 6
         ["downgrade_cff2_iftb"] = 0, // of 1
-        ["retain-num-glyphs"] = 2, // of 4
+        ["retain-num-glyphs"] = 4, // of 4
     };
 
     public static TheoryData<string> Suites()

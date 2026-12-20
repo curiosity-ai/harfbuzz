@@ -33,6 +33,14 @@ internal readonly struct BiasedSubrs
     public uint Count => Subrs.IsNull ? 0 : Subrs.Count;
 }
 
+/// <summary><c>blend_arg_t</c>'s blend part: an operand's per-region deltas.</summary>
+internal sealed class BlendArg(int numValues, int valueIndex, double[] deltas)
+{
+    public readonly int NumValues = numValues;
+    public readonly int ValueIndex = valueIndex;
+    public readonly double[] Deltas = deltas;
+}
+
 /// <summary><c>cs_interp_env_t</c> + <c>cff1_cs_interp_env_t</c> (and the CFF2 additions).</summary>
 internal class CsEnv
 {
@@ -55,6 +63,13 @@ internal class CsEnv
     public bool SeenHintmask;
     public uint HstemCount, VstemCount, HintmaskSize;
     public BiasedSubrs GlobalSubrs, LocalSubrs;
+
+    // CFF2: charstrings end without endchar/return; operands can carry blend deltas.
+    public bool IsCff2;
+    public BlendArg?[]? Blends;
+
+    /// <summary>The work budget left (for <c>spend_budget</c>); set by <see cref="Cff1CsOpset.Interpret(ref long)"/>.</summary>
+    public long BudgetRemaining = long.MaxValue;
 
     // CFF1.
     public bool ProcessedWidth, HasWidth;
@@ -98,6 +113,8 @@ internal class CsEnv
     {
         if (!Avail())
         {
+            // cff2_cs_interp_env_t::fetch_op makes up the return or endchar op.
+            if (IsCff2) return CallCount == 0 ? CffOp.EndChar : CffOp.Return;
             SetError();
             return CffOp.Invalid;
         }
@@ -118,8 +135,28 @@ internal class CsEnv
 
     public void Push(double v)
     {
-        if (ArgCount < Args.Length) Args[ArgCount++] = v;
-        else ArgError = true;
+        if (ArgCount < Args.Length)
+        {
+            if (Blends is not null) Blends[ArgCount] = null;
+            Args[ArgCount++] = v;
+        }
+        else
+        {
+            ArgError = true;
+        }
+    }
+
+    /// <summary><c>spend_budget</c>: charges extra work to the interpreter's budget.</summary>
+    public bool SpendBudget(long cost, long mult = 1)
+    {
+        long total = cost * mult;
+        if (BudgetRemaining < total)
+        {
+            BudgetRemaining = 0;
+            return false;
+        }
+        BudgetRemaining -= total;
+        return true;
     }
 
     public double Pop()
@@ -277,7 +314,7 @@ internal abstract class Cff1CsOpset(CsEnv env)
     /// <summary><c>cs_interpreter_t::interpret</c> without a work budget.</summary>
     public bool Interpret()
     {
-        long unlimited = CsEnv.MaxOps;
+        long unlimited = long.MaxValue;
         return Interpret(ref unlimited);
     }
 
@@ -288,6 +325,7 @@ internal abstract class Cff1CsOpset(CsEnv env)
     public bool Interpret(ref long budget)
     {
         Env.EndChar = false;
+        Env.BudgetRemaining = budget;
         int maxOps = (int)Math.Clamp(budget, 0, CsEnv.MaxOps);
         int startOps = maxOps;
         bool ret = true;
@@ -310,7 +348,8 @@ internal abstract class Cff1CsOpset(CsEnv env)
             Env.SetError();
             ret = false;
         }
-        budget -= startOps - maxOps;
+        // Extra work charged by spend_budget comes on top of the operators run.
+        budget = Env.BudgetRemaining - (startOps - maxOps);
         return ret;
     }
 

@@ -25,6 +25,12 @@ internal static partial class HbApi
 
     private static Span<T> Capacity<T>(T[] array, uint count) => array.AsSpan(0, (int)Math.Min(count, (uint)array.Length));
 
+    // ---- hb-ot-layout.
+    public static readonly Tag HB_OT_TAG_GSUB = OtLayoutInfo.GsubTableTag;
+    public static readonly Tag HB_OT_TAG_GPOS = OtLayoutInfo.GposTableTag;
+    public static void hb_ot_layout_lookup_collect_glyphs(Face face, Tag table, uint lookup, Set? before, Set? input, Set? after, Set? output) =>
+        OtLayoutInfo.LookupCollectGlyphs(face, table, (int)lookup, before, input, after, output);
+
     // ---- hb-ot-math.
     public static bool hb_ot_math_has_data(Face face) => OtMath.HasData(face);
     public static int hb_ot_math_get_constant(Font font, MathConstant c) => OtMath.GetConstant(font, c);

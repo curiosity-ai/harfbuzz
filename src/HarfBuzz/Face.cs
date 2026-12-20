@@ -275,6 +275,22 @@ public sealed class Face
     /// <summary>The table tags of this face in directory order.</summary>
     public IEnumerable<Tag> TableTags => _tables.Select(t => new Tag(t.Tag));
 
+    /// <summary>Adds the code points the face's cmap maps (<c>hb_face_collect_unicodes</c>).</summary>
+    public void CollectUnicodes(Set output) => Ot.Cmap.CollectUnicodes(output, (uint)GlyphCount);
+
+    /// <summary>
+    /// Adds every code point the cmap maps to <paramref name="unicodes"/> and its nominal glyph to
+    /// <paramref name="mapping"/> (<c>hb_face_collect_nominal_glyph_mapping</c>).
+    /// </summary>
+    public void CollectNominalGlyphMapping(Map mapping, Set? unicodes = null) =>
+        Ot.Cmap.CollectMapping(unicodes ?? new Set(), mapping, (uint)GlyphCount);
+
+    /// <summary>Adds the variation selectors of the cmap's format 14 subtable (<c>hb_face_collect_variation_selectors</c>).</summary>
+    public void CollectVariationSelectors(Set output) => Ot.Cmap.CollectVariationSelectors(output);
+
+    /// <summary>Adds the code points with a variant for <paramref name="variationSelector"/> (<c>hb_face_collect_variation_unicodes</c>).</summary>
+    public void CollectVariationUnicodes(uint variationSelector, Set output) => Ot.Cmap.CollectVariationUnicodes(variationSelector, output);
+
     internal OtFace Ot => _ot ?? Interlocked.CompareExchange(ref _ot, new OtFace(this), null) ?? _ot;
 
     internal OT.Aat.AatFace Aat => _aat ?? Interlocked.CompareExchange(ref _aat, new OT.Aat.AatFace(this), null) ?? _aat;

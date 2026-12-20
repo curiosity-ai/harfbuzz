@@ -545,6 +545,9 @@ public sealed class Set : IEnumerable<uint>, IEquatable<Set>
     /// <summary>Complements the set (<c>hb_set_invert</c>).</summary>
     public void Invert() => _inverted = !_inverted;
 
+    /// <summary>The number of allocated pages (<c>get_page_count</c>; budgets charge for memory by it).</summary>
+    internal int PageCount => _count;
+
     /// <summary><c>hb_set_is_inverted</c>.</summary>
     public bool IsInverted => _inverted;
 

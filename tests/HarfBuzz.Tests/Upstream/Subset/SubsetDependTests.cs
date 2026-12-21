@@ -481,4 +481,13 @@ public sealed class SubsetDependTests
         Assert.True(HasContextDependency(depend, 8, 20, calt, 10, 11));
         Assert.True(HasContextDependency(depend, 9, 19, calt, 10, 11));
     }
+
+    // Beyond test-ot-depend.c: a charstring that cannot end in seac (_cff1_charstring_may_end_in_seac) is not
+    // interpreted, so the seac this fuzzer font hides after its endchar is no edge (as in 15.2).
+    [Fact]
+    public void CffSeacNeedsTrailingEndchar()
+    {
+        SubsetDepend depend = Depend("../fuzzing/fonts/clusterfuzz-testcase-minimized-hb-subset-fuzzer-5707809174585344");
+        Assert.False(FindDependency(depend, 810, 588, T("CFF ")));
+    }
 }

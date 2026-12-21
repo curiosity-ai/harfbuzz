@@ -50,6 +50,100 @@ internal sealed class Cff1Accelerator
         T = t;
         Array.Fill(NameSids, UndefSid);
         IsValid = Init(numGlyphs);
+        if (IsValid)
+        {
+            // Distinct subroutines add up to at most the table; overlapping INDEX entries or shared Subrs INDEXes can
+            // read more, so a scan that runs out of budget assumes the worst.
+            long budget = t.Length;
+            SubrsMayEndInSeac = SubrsMayEndInSeacScan(GlobalSubrs, ref budget);
+            for (uint fd = 0; !SubrsMayEndInSeac && fd < FdCount; fd++)
+            {
+                SubrsMayEndInSeac = SubrsMayEndInSeacScan(PrivateDicts[fd].LocalSubrs, ref budget);
+            }
+        }
+    }
+
+    /// <summary><c>subrs_may_end_in_seac</c>: some subroutine has an endchar byte.</summary>
+    public bool SubrsMayEndInSeac { get; }
+
+    private const byte OpCallSubr = 10, OpEscape = 12, OpEndChar = 14, OpShortInt = 28, OpCallGSubr = 29, OpFixedCs = 255;
+
+    /// <summary><c>_cff1_subrs_may_end_in_seac</c>.</summary>
+    private bool SubrsMayEndInSeacScan(CffIndex subrs, ref long budget)
+    {
+        for (uint i = 0; i < subrs.Count; i++)
+        {
+            (int s, int l) = subrs[T, i];
+            if ((budget -= 1 + l) < 0)
+            {
+                return true;
+            }
+            if (T.AsSpan(s, l).Contains(OpEndChar))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// <c>_cff1_charstring_may_end_in_seac</c>: whether the charstring can end in an endchar with seac operands (or
+    /// a subroutine can end it), so that interpreting it is worth it.
+    /// </summary>
+    private bool CharstringMayEndInSeac(ReadOnlySpan<byte> str, ref long budget)
+    {
+        // The interpreter fails without budget; do not read the charstring either.
+        if (budget <= 0)
+        {
+            return false;
+        }
+        if (SubrsMayEndInSeac)
+        {
+            int i = 0;
+            while (i < str.Length && str[i] != OpCallSubr && str[i] != OpCallGSubr)
+            {
+                i++;
+            }
+            budget -= i;
+            if (i < str.Length)
+            {
+                return true;
+            }
+        }
+        if (str.Length == 0 || str[^1] != OpEndChar)
+        {
+            return false;
+        }
+        int end = str.Length - 1;
+        if (end == 0)
+        {
+            return false;
+        }
+        int last = str[end - 1];
+        // Type 2 numbers are not self-synchronizing when read backwards: any number encoding could end at endchar.
+        if (last is >= 32 and <= 246)
+        {
+            return true;
+        }
+        if (end >= 2 && str[end - 2] is >= 247 and <= 254)
+        {
+            return true;
+        }
+        if (end >= 3 && str[end - 3] == OpShortInt)
+        {
+            return true;
+        }
+        if (end >= 5 && str[end - 5] == OpFixedCs)
+        {
+            return true;
+        }
+        // A subroutine can leave the seac operands on the shared stack.
+        if (last is OpCallSubr or OpCallGSubr)
+        {
+            return true;
+        }
+        // Escaped operators include stack-preserving dotsection.
+        return end >= 2 && str[end - 2] == OpEscape;
     }
 
     public bool IsCid => NameSids[Registry] != UndefSid;
@@ -443,6 +537,7 @@ internal sealed class Cff1Accelerator
         if (!IsValid || glyph >= NumGlyphs || IsCid) return false;
         uint fd = GetFd(glyph);
         (int s, int l) = CharStrings[T, glyph];
+        if (!CharstringMayEndInSeac(T.AsSpan(s, l), ref budget)) return false;
         CsEnv env = new(T, s, l, GlobalSubrs, PrivateDicts[fd].LocalSubrs);
         SeacOpset op = new(env, this);
         if (!op.Interpret(ref budget)) return false;

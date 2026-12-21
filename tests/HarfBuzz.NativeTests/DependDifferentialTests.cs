@@ -43,7 +43,12 @@ public sealed unsafe class DependDifferentialTests
         int fonts = 0, variants = 0, nativeNull = 0, edges = 0;
         string? filter = Environment.GetEnvironmentVariable("HB_DEPEND_DIFF_FILTER");
         bool corrupt = Environment.GetEnvironmentVariable("HB_DEPEND_DIFF_CORRUPT") != "0";
-        foreach (string path in SubsetDifferentialTests.Fonts())
+        // HB_DEPEND_DIFF_DIR=dir runs every file of dir instead (e.g. test/fuzzing/fonts).
+        string? dirOverride = Environment.GetEnvironmentVariable("HB_DEPEND_DIFF_DIR");
+        IEnumerable<string> paths = string.IsNullOrEmpty(dirOverride)
+            ? SubsetDifferentialTests.Fonts()
+            : Directory.EnumerateFiles(dirOverride).Where(f => new FileInfo(f).Length < (1 << 20)).Order(StringComparer.Ordinal);
+        foreach (string path in paths)
         {
             if (!string.IsNullOrEmpty(filter) && !path.Contains(filter, StringComparison.Ordinal))
             {

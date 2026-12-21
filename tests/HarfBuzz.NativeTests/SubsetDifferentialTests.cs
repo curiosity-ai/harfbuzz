@@ -293,7 +293,7 @@ public sealed unsafe class SubsetDifferentialTests
         foreach (TableRecord t in ReadDirectory(original))
         {
             string tag = new Tag(t.Tag).ToString();
-            if (!(tables ?? TargetTables).Contains(tag) || t.Length <= 0 || (long)t.Offset + t.Length > original.Length)
+            if (!(tables ?? TargetTables).Contains(tag) || t.Length < 2 || t.Offset < 0 || (long)t.Offset + t.Length > original.Length)
             {
                 continue;
             }

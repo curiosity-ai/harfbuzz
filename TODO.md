@@ -532,8 +532,12 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       COLR v0/v1 (ops budget), glyf/GLYF composites, CFF seac and VARC. `SubsetDependTests` ports test-ot-depend.c
       (16/16); `DependDifferentialTests` (NativeTests, `HB_ORACLE_LIB` = 15.2 built with `HB_EXPERIMENTAL_API`)
       compares every glyph's edges in order and every set by index on the 396 subset/api fonts and corrupt variants
-      of the tables the graph reads: seeds 1-6 (~16 000 graphs, ~28M edges each) equal. Found on the way: the subset
-      CFF INDEX reader rejected a last offset of 0, which `CFFIndex::sanitize` accepts (an empty range)
+      of the tables the graph reads: seeds 1-11 (~16 000 graphs, ~28M edges each) equal, and the 540 test/fuzzing fonts
+      (`HB_DEPEND_DIFF_DIR`) with their corrupt variants, seeds 1-3, equal. Found on the way, both shared with the
+      subsetter's seac closure: the subset CFF INDEX reader rejected a last offset of 0, which `CFFIndex::sanitize`
+      accepts (an empty range), and `get_seac_components` lacked 15.2's `_cff1_charstring_may_end_in_seac` /
+      `subrs_may_end_in_seac` precheck (a charstring that cannot end in an endchar with seac operands is not
+      interpreted)
 - [x] The other HB_EXPERIMENTAL_API subset entry points (hb-rest): `SubsetExperimental.InputToStringOrFail`
       (`hb_subset_input_to_string_or_fail`, C `%g` for axis values) and `Cff{,2}GetCharstringData` /
       `Cff{,2}GetCharstringsIndex`; `SubsetExperimentalTests` ports test-subset.c's 8 experimental tests

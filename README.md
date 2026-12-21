@@ -25,4 +25,8 @@ dotnet test --solution HarfBuzz.slnx
 ./pack.sh          # builds artifacts/packages/HarfBuzz.Net.*.nupkg
 ```
 
+Releases: the Azure DevOps pipeline [.devops/build-nuget.yml](.devops/build-nuget.yml) builds,
+packs and pushes `HarfBuzz.Net` to NuGet on every merge to `main`, with a CalVer version
+(`yy.M.<build id>`). It runs no tests; run them locally.
+
 Licensed under the same "Old MIT" license as HarfBuzz ([COPYING](COPYING)).

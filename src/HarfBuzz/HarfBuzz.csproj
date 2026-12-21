@@ -3,7 +3,7 @@
     <RootNamespace>HarfBuzz</RootNamespace>
     <IsPackable>true</IsPackable>
     <PackageId>HarfBuzz.Net</PackageId>
-    <Version>0.1.0-preview.13</Version>
+    <Version>0.1.0-preview.14</Version>
     <Authors>Curiosity GmbH</Authors>
     <Description>A pure C# port of the HarfBuzz text shaping engine: OpenType font parsing, shaping, metrics, outlines and glyph rasterization. No native dependencies; AOT and trim compatible.</Description>
     <PackageLicenseFile>COPYING</PackageLicenseFile>

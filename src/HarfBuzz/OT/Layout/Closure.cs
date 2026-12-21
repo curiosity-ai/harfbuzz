@@ -54,14 +54,17 @@ internal static class CoverageSet
     }
 
     /// <summary>The glyphs in iteration order (<c>Coverage::iter_t</c>: a broken format 2 table stops early).</summary>
-    public static void Iterate(ReadOnlySpan<byte> t, int cov, List<uint> glyphs)
+    public static void Iterate(ReadOnlySpan<byte> t, int cov, List<uint> glyphs) => Iterate(t, cov, glyphs, int.MaxValue);
+
+    /// <summary>The first <paramref name="limit"/> glyphs in iteration order (what <c>hb_zip</c> with a shorter array reads).</summary>
+    public static void Iterate(ReadOnlySpan<byte> t, int cov, List<uint> glyphs, int limit)
     {
         glyphs.Clear();
         switch (Shape(t, cov, out int w))
         {
             case 1:
             {
-                int n = (int)V(t, cov + 2, w);
+                int n = (int)Math.Min(V(t, cov + 2, w), (uint)limit);
                 for (int i = 0; i < n; i++)
                 {
                     glyphs.Add(V(t, cov + 2 + w + (i * w), w));
@@ -71,7 +74,7 @@ internal static class CoverageSet
             case 2:
             {
                 int n = (int)V(t, cov + 2, w);
-                if (n == 0)
+                if (n == 0 || limit <= 0)
                 {
                     return;
                 }
@@ -85,6 +88,10 @@ internal static class CoverageSet
                 while (i < n)
                 {
                     glyphs.Add(j);
+                    if (glyphs.Count >= limit)
+                    {
+                        return;
+                    }
                     int rec = cov + 2 + w + (i * 3 * w);
                     if (j >= V(t, rec + w, w))
                     {
@@ -726,7 +733,7 @@ internal readonly struct ContextData(ContextFormat format, int backtrack, int in
 }
 
 /// <summary>The GSUB/GPOS lookup walks other than application: closure, lookup closure, intersection and glyph collection.</summary>
-internal static class LayoutClosure
+internal static partial class LayoutClosure
 {
     public const int MaxNestingLevel = 64;
     public const int MaxLookupVisitCount = 35000;

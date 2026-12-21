@@ -101,7 +101,8 @@ internal readonly struct CffIndex
         if (offsetsEnd > t.Length) return Null;
         CffIndex idx = new(o, count, offSize, countSize);
         long last = idx.OffsetAt(t, count);
-        if (last < 1 || offsetsEnd - 1 + last > t.Length) return Null;
+        // check_range (data_base (), offset_at (count)): a last offset of 0 is an empty range, which passes.
+        if (offsetsEnd - 1 + last > t.Length) return Null;
         return idx;
     }
 

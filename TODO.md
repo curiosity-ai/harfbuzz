@@ -474,8 +474,8 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       promotion incl. 1.2 LookupList2, PairPos 1/2, MarkBasePos and LigatureSubst splits, sanitize overflows) and
       `SubsetRepackerApiTests` test/api/test-subset-repacker.c (2/2)
 - [x] `SubsetMathTests` (test-subset-math.c, 1/1), `SubsetGvarTests` (test-subset-gvar.c, 9/9)
-- [x] `SubsetTests` ports test-subset.c (all non-experimental tests, 64 cases; the HB_EXPERIMENTAL_API tests are not
-      public API). Fixes found on the way: ClassDef formats 3/4 subsetting (beyond-64k GDEF), a listed table without
+- [x] `SubsetTests` ports test-subset.c (all non-experimental tests, 64 cases; the HB_EXPERIMENTAL_API ones are in
+      `SubsetExperimentalTests`, see below). Fixes found on the way: ClassDef formats 3/4 subsetting (beyond-64k GDEF), a listed table without
       data fails the subset as in `_hb_subset_table`, FeatureVariations ConditionValue deltas in double (and none at
       all-zero coordinates) both in the plan and in shaping (`ItemVariationStore.GetDelta<T>`), and faces from
       `Face.CreateForTables` probe the subsetter's beyond-64k tables (MAXP, GLYF, ...)
@@ -522,8 +522,21 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       subtable formats (Single 3/4, Multiple/Alternate/Ligature 2, Context 4-6, ChainContext 4-5, PairPos 3/4, ...) and
       writes GDEF 1.4 with its 32-bit offsets; the port subsets the 16-bit formats only (and writes GDEF as 1.3), so
       `context-format6.ttf` differs (excluded from the subset fuzz as known)
-- [ ] `hb_subset_depend_from_face_or_fail` (hb-depend.cc, hb-depend-data.hh, test-ot-depend.c): HB_EXPERIMENTAL_API
-      only (`HB_NO_SUBSET_DEPEND` without it), like the other experimental subset APIs, so not ported
+- [x] `hb_subset_depend_from_face_or_fail` (hb-rest; HB_EXPERIMENTAL_API in 15.2): `Subset/Depend/SubsetDepend`
+      (`FromFaceOrFail`, `LookupGlyph`/`GetEntries`, `LookupSet`), marked `[Experimental("HBEXP001")]`. The builder
+      (`DependBuilder`, hb-depend-data.hh: edges deduplicated without their flags, ligature/context sets interned by
+      content with discarded sets reused, the lookup → feature map incl. feature substitutes and lookup variation
+      records, `HB_BUDGET_DEPEND` and the edge limit), the GSUB walk (`OT/Layout/GsubDepend.cs`, hb_depend_context_t:
+      active-glyph frames and their interned indices, recursion paths and memoized recursions, the glyph-set,
+      context-set and cached-context-set caches, every (Chain)Context format incl. MediumTypes, Reverse chain), MATH,
+      COLR v0/v1 (ops budget), glyf/GLYF composites, CFF seac and VARC. `SubsetDependTests` ports test-ot-depend.c
+      (16/16); `DependDifferentialTests` (NativeTests, `HB_ORACLE_LIB` = 15.2 built with `HB_EXPERIMENTAL_API`)
+      compares every glyph's edges in order and every set by index on the 396 subset/api fonts and corrupt variants
+      of the tables the graph reads: seeds 1-6 (~16 000 graphs, ~28M edges each) equal. Found on the way: the subset
+      CFF INDEX reader rejected a last offset of 0, which `CFFIndex::sanitize` accepts (an empty range)
+- [x] The other HB_EXPERIMENTAL_API subset entry points (hb-rest): `SubsetExperimental.InputToStringOrFail`
+      (`hb_subset_input_to_string_or_fail`, C `%g` for axis values) and `Cff{,2}GetCharstringData` /
+      `Cff{,2}GetCharstringsIndex`; `SubsetExperimentalTests` ports test-subset.c's 8 experimental tests
 
 ### Gaps closed on hb-gaps (supersedes the matching items above)
 

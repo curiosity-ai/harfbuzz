@@ -30,7 +30,7 @@ public sealed unsafe class SubsetDifferentialTests
     private static readonly Lazy<nint> s_lib = new(() =>
         OracleNative.OracleLibrary is { } path && NativeLibrary.TryLoad(path, out nint h) && NativeLibrary.TryGetExport(h, "hb_subset_or_fail", out _) ? h : 0);
 
-    private static T Fn<T>(string name) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(s_lib.Value, name));
+    internal static T Fn<T>(string name) where T : Delegate => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(s_lib.Value, name));
 
     internal static bool OracleHasSubset => s_lib.Value != 0;
 
@@ -134,7 +134,7 @@ public sealed unsafe class SubsetDifferentialTests
         return $", first at {i}";
     }
 
-    private static IEnumerable<string> Fonts()
+    internal static IEnumerable<string> Fonts()
     {
         string root = FontCorpus.ReferencesRoot;
         foreach (string dir in new[] { Path.Combine(root, "test", "subset", "data", "fonts"), Path.Combine(root, "test", "api", "fonts") })
@@ -287,13 +287,13 @@ public sealed unsafe class SubsetDifferentialTests
         _ => (uint)r.Next(),
     };
 
-    private static IEnumerable<(string What, byte[] Data)> Variants(byte[] original, Random r)
+    internal static IEnumerable<(string What, byte[] Data)> Variants(byte[] original, Random r, string[]? tables = null)
     {
         yield return ("original", original);
         foreach (TableRecord t in ReadDirectory(original))
         {
             string tag = new Tag(t.Tag).ToString();
-            if (!TargetTables.Contains(tag) || t.Length <= 0 || (long)t.Offset + t.Length > original.Length)
+            if (!(tables ?? TargetTables).Contains(tag) || t.Length <= 0 || (long)t.Offset + t.Length > original.Length)
             {
                 continue;
             }
@@ -351,7 +351,7 @@ public sealed unsafe class SubsetDifferentialTests
         }
     }
 
-    private static int StableHash(string s)
+    internal static int StableHash(string s)
     {
         int h = 17;
         foreach (char c in s)

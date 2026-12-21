@@ -34,6 +34,160 @@ internal sealed partial class CmapAccelerator
         _dmap?.CollectVariationUnicodesCore(selector, output);
     }
 
+    /// <summary>The table holds data (<c>cmap::accelerator_t::has_data</c>: a non-empty sanitized table).</summary>
+    public bool HasTable => !_cmap.IsEmpty;
+
+    /// <summary><c>cmap_accelerator_t::collect_mapping</c> into a dictionary (hb-subset's plan).</summary>
+    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs = uint.MaxValue)
+    {
+        var map = new Map();
+        CollectMapping(unicodes, map, numGlyphs);
+        foreach (KeyValuePair<uint, uint> kv in map)
+        {
+            mapping[kv.Key] = kv.Value;
+        }
+    }
+
+    /// <summary><c>cmap_accelerator_t::closure_symbol_unicodes</c>: the symbol PUA code points of retained bytes.</summary>
+    public void ClosureSymbolUnicodes(Set unicodes)
+    {
+        _dmap?.ClosureSymbolUnicodesCore(unicodes);
+        ClosureSymbolUnicodesCore(unicodes);
+    }
+
+    private void ClosureSymbolUnicodesCore(Set unicodes)
+    {
+        // Inverted sets explicitly exclude source code points.
+        if (unicodes.IsInverted || !_symbolSubtable || _subtable < 0)
+        {
+            return;
+        }
+        ReadOnlySpan<byte> s = _cmap.Span[_subtable..];
+        for (uint cp = 0; cp <= 0xFF; cp++)
+        {
+            uint mapped = 0xF000u + cp; // _hb_symbol_pua_map
+            if (unicodes.Contains(cp) && !Lookup(s, cp, out _) && Lookup(s, mapped, out _))
+            {
+                unicodes.Add(mapped);
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>cmap_accelerator_t::closure_glyphs</c>: the non-default variation glyphs of retained selectors and code
+    /// points (without a DMAP, of every format 14/15 subtable of the cmap, as <c>cmap::closure_glyphs</c>).
+    /// </summary>
+    public void ClosureGlyphs(Set unicodes, Set glyphset)
+    {
+        if (_dmap is null)
+        {
+            CmapClosureGlyphs(_cmap.Span, unicodes, glyphset);
+            return;
+        }
+        var selectors = new Set();
+        CollectVariationSelectors(selectors);
+        var variationUnicodes = new Set();
+        foreach (uint selector in selectors)
+        {
+            if (!unicodes.Contains(selector))
+            {
+                continue;
+            }
+            // Only non-default mappings can add glyphs: a default one resolves to the nominal glyph.
+            variationUnicodes.Clear();
+            CollectVariationNonDefaultUnicodesCore(selector, variationUnicodes);
+            _dmap.CollectVariationNonDefaultUnicodesCore(selector, variationUnicodes);
+            foreach (uint unicode in variationUnicodes)
+            {
+                if (unicodes.Contains(unicode) && GetVariationGlyph(unicode, selector, out uint glyph))
+                {
+                    glyphset.Add(glyph);
+                }
+            }
+        }
+    }
+
+    /// <summary><c>cmap::closure_glyphs</c>: <c>CmapSubtableFormat14_15::closure_glyphs</c> of each UVS subtable.</summary>
+    private static void CmapClosureGlyphs(ReadOnlySpan<byte> t, Set unicodes, Set glyphset)
+    {
+        if (t.IsEmpty)
+        {
+            return;
+        }
+        int n = R.U16(t, 2);
+        for (int i = 0; i < n; i++)
+        {
+            int sub = (int)R.U32(t, 4 + (i * 8) + 4);
+            int format = R.U16(t, sub);
+            if (format is not (14 or 15))
+            {
+                continue;
+            }
+            int msize = format == 15 ? 6 : 5;
+            uint records = R.U32(t, sub + 6);
+            for (uint r = 0; r < records; r++)
+            {
+                int rec = sub + 10 + (int)(r * 11);
+                uint nonDefault = R.U32(t, rec + 7);
+                if (nonDefault == 0 || !unicodes.Contains(R.U24(t, rec)))
+                {
+                    continue;
+                }
+                int nd = sub + (int)nonDefault;
+                uint m = R.U32(t, nd);
+                for (uint k = 0; k < m; k++)
+                {
+                    int e = nd + 4 + (int)(k * msize);
+                    if (unicodes.Contains(R.U24(t, e)))
+                    {
+                        glyphset.Add(msize == 6 ? R.U24(t, e + 3) : R.U16(t, e + 3));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary><c>collect_variation_non_default_unicodes</c> of the UVS subtable.</summary>
+    private void CollectVariationNonDefaultUnicodesCore(uint selector, Set output)
+    {
+        if (_uvs < 0)
+        {
+            return;
+        }
+        ReadOnlySpan<byte> t = _cmap.Span[_uvs..];
+        uint n = R.U32(t, 6);
+        int lo = 0, hi = (int)Math.Min(n, (uint)(t.Length / 11)) - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            int rec = 10 + (mid * 11);
+            uint vs = R.U24(t, rec);
+            if (vs < selector)
+            {
+                lo = mid + 1;
+            }
+            else if (vs > selector)
+            {
+                hi = mid - 1;
+            }
+            else
+            {
+                uint nonDefault = R.U32(t, rec + 7);
+                if (nonDefault == 0)
+                {
+                    return;
+                }
+                ReadOnlySpan<byte> nd = R.From(t, (int)nonDefault);
+                uint m = R.U32(nd, 0);
+                for (uint k = 0; k < m; k++)
+                {
+                    output.Add(R.U24(nd, 4 + (int)(k * _uvsMappingSize)));
+                }
+                return;
+            }
+        }
+    }
+
     private const uint UnicodeMax = 0x10FFFF;
 
     /// <summary><c>cmap::accelerator_t::collect_unicodes</c>: the code points of the chosen subtable.</summary>
@@ -43,7 +197,12 @@ internal sealed partial class CmapAccelerator
         {
             return;
         }
-        ReadOnlySpan<byte> s = _cmap.Span[_subtable..];
+        CollectSubtableUnicodes(_cmap.Span[_subtable..], output, numGlyphs);
+    }
+
+    /// <summary><c>CmapSubtable::collect_unicodes</c> of the subtable at the start of <paramref name="s"/>.</summary>
+    internal static void CollectSubtableUnicodes(ReadOnlySpan<byte> s, Set output, uint numGlyphs)
+    {
         switch (R.U16(s, 0))
         {
             case 0:

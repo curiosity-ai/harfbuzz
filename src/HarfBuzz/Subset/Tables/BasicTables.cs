@@ -30,21 +30,12 @@ internal static class BasicTables
 
     // ---- maxp ----
 
-    public static bool MaxpSanitize(ReadOnlySpan<byte> t, int glyphBytes)
-    {
-        int min = 4 + glyphBytes;
-        if (t.Length < min) return false;
-        uint version = R.U32(t, 0);
-        if (version >> 16 == 1) return t.Length >= min + 26;
-        return version == 0x00005000;
-    }
-
     public static bool MaxpSubset(SubsetContext c)
     {
         bool big = c.TableTag == OtTags.T("MAXP");
         int glyphBytes = big ? 3 : 2;
         ReadOnlySpan<byte> src = c.Source.Span;
-        if (!MaxpSanitize(src, glyphBytes)) return false;
+        // The source passed its sanitize in _hb_subset_table (TableSanitize).
         Serializer s = c.Serializer;
         int p = s.Embed(src[..(4 + glyphBytes)]);
         if (p < 0) return false;
@@ -430,19 +421,10 @@ internal static class BasicTables
         }
     }
 
-    private static bool PostSanitize(ReadOnlySpan<byte> t)
-    {
-        if (t.Length < 32) return false;
-        uint v = R.U32(t, 0);
-        if (v == 0x00010000 || v == 0x00030000) return true;
-        if (v == 0x00020000) return t.Length >= 34 && R.Has(t, 34, R.U16(t, 32) * 2L);
-        return false;
-    }
-
     public static bool PostSubset(SubsetContext c)
     {
+        // The source passed its sanitize in _hb_subset_table (TableSanitize).
         ReadOnlySpan<byte> t = c.Source.Span;
-        if (!PostSanitize(t)) return false;
         SubsetPlan plan = c.Plan;
         Serializer s = c.Serializer;
         bool glyphNames = (plan.Flags & SubsetFlags.GlyphNames) != 0;
@@ -541,22 +523,12 @@ internal static class BasicTables
 
     // ---- name ----
 
-    private static bool NameSanitize(ReadOnlySpan<byte> t)
-    {
-        if (t.Length < 6) return false;
-        int format = R.U16(t, 0);
-        if (format is not (0 or 1)) return false;
-        int count = R.U16(t, 2);
-        int stringOffset = R.U16(t, 4);
-        return R.Has(t, 6, count * 12L) && stringOffset <= t.Length;
-    }
-
     private static bool IsUnicode(ushort p, ushort e) => p == 0 || (p == 3 && (e == 0 || e == 1 || e == 10));
 
     public static bool NameSubset(SubsetContext c)
     {
+        // The source passed its sanitize in _hb_subset_table (TableSanitize).
         ReadOnlySpan<byte> t = c.Source.Span;
-        if (!NameSanitize(t)) return false;
         SubsetPlan plan = c.Plan;
         int count = R.U16(t, 2);
         int stringOffset = R.U16(t, 4);

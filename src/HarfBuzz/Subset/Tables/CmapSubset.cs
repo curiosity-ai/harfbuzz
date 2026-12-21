@@ -1,11 +1,14 @@
-// Port of the subsetting parts of hb-ot-cmap-table.hh: CmapSubtable collect_unicodes /
-// collect_mapping, the format 4 / 12 / 14 serializers, cmap::subset and the cmap accelerator
-// queries hb-subset-plan.cc uses (closure_glyphs, collect_mapping, closure_symbol_unicodes).
+// Port of the subsetting parts of hb-ot-cmap-table.hh: the format 4 / 12 / 14 serializers, cmap::subset and
+// the cmap accelerator queries hb-subset-plan.cc uses (closure_glyphs, collect_mapping, closure_symbol_unicodes),
+// which go through the library's CmapAccelerator.
 using HarfBuzz.OT;
 
 namespace HarfBuzz.Subset.Tables;
 
-/// <summary>Read helpers over a cmap table (<c>cmap</c>, <c>CmapSubtable</c>).</summary>
+/// <summary>
+/// The encoding-record reads of <c>cmap::subset</c>. Lookups, collection and closures are the library's
+/// (<see cref="CmapAccelerator"/>, <see cref="CmapAccelerator.CollectSubtableUnicodes"/>).
+/// </summary>
 internal static class CmapReader
 {
     public const uint UnicodeMax = 0x10FFFF;
@@ -22,595 +25,38 @@ internal static class CmapReader
 
     public static bool IsVariationSelector(ReadOnlySpan<byte> t, int sub) => Format(t, sub) is 14 or 15;
 
-    public static bool Sanitize(ReadOnlySpan<byte> t)
-    {
-        if (t.Length < 4 || R.U16(t, 0) != 0) return false;
-        int n = R.U16(t, 2);
-        return R.Has(t, 4, (long)n * 8);
-    }
-
-    /// <summary><c>cmap::find_subtable</c> (binary search; encoding 0xFFFF matches any).</summary>
-    public static int FindSubtable(ReadOnlySpan<byte> t, uint platform, uint encoding)
-    {
-        int lo = 0, hi = RecordCount(t) - 1;
-        while (lo <= hi)
-        {
-            int mid = (lo + hi) >>> 1;
-            (ushort p, ushort e, int sub) = Record(t, mid);
-            int c = platform.CompareTo(p);
-            if (c == 0 && encoding != 0xFFFF) c = encoding.CompareTo(e);
-            if (c < 0) hi = mid - 1;
-            else if (c > 0) lo = mid + 1;
-            else return sub == 0 ? -1 : sub;
-        }
-        return -1;
-    }
-
-    /// <summary><c>cmap::find_best_subtable</c>; -1 for the Null subtable.</summary>
-    public static int FindBestSubtable(ReadOnlySpan<byte> t, out bool symbol, out bool mac, out bool macroman)
-    {
-        symbol = mac = macroman = false;
-        int s;
-        if ((s = FindSubtable(t, 3, 0)) >= 0) { symbol = true; return s; }
-        if ((s = FindSubtable(t, 3, 10)) >= 0) return s;
-        if ((s = FindSubtable(t, 0, 6)) >= 0) return s;
-        if ((s = FindSubtable(t, 0, 4)) >= 0) return s;
-        if ((s = FindSubtable(t, 3, 1)) >= 0) return s;
-        if ((s = FindSubtable(t, 0, 3)) >= 0) return s;
-        if ((s = FindSubtable(t, 0, 2)) >= 0) return s;
-        if ((s = FindSubtable(t, 0, 1)) >= 0) return s;
-        if ((s = FindSubtable(t, 0, 0)) >= 0) return s;
-        if ((s = FindSubtable(t, 1, 0)) >= 0) { mac = macroman = true; return s; }
-        if ((s = FindSubtable(t, 1, 0xFFFF)) >= 0) { mac = true; return s; }
-        return -1;
-    }
-
-    /// <summary><c>cmap::find_variation_selector_subtable</c>.</summary>
-    public static int FindVariationSelectorSubtable(ReadOnlySpan<byte> t)
-    {
-        int format14 = -1;
-        int n = RecordCount(t);
-        for (int i = 0; i < n; i++)
-        {
-            (ushort p, ushort e, int sub) = Record(t, i);
-            if (p != 0 || e != 5) continue;
-            int f = Format(t, sub);
-            if (f == 15) return sub;
-            if (f == 14) format14 = sub;
-        }
-        return format14;
-    }
-
-    public static int DataSize(ReadOnlySpan<byte> t, int sub) => sub >= 0 && sub < t.Length ? t.Length - sub : 0;
-
     public static uint Language(ReadOnlySpan<byte> t, int sub) => Format(t, sub) switch
     {
         0 or 4 or 6 => R.U16(t, sub + 4),
         10 or 12 or 13 => R.U32(t, sub + 8),
         _ => 0,
     };
-
-    /// <summary><c>CmapSubtable::get_glyph</c> with an explicit data size (format 4 needs one).</summary>
-    public static bool GetGlyph(ReadOnlySpan<byte> t, int sub, uint cp, out uint glyph, int dataSize)
-    {
-        glyph = 0;
-        if (sub < 0) return false;
-        uint gid;
-        switch (Format(t, sub))
-        {
-            case 0:
-                gid = cp < 256 ? R.U8(t, sub + 6 + (int)cp) : 0u;
-                break;
-            case 4:
-                if (dataSize == 0) return false;
-                return Format4GetGlyph(t, sub, dataSize, cp, out glyph);
-            case 6:
-            {
-                uint start = R.U16(t, sub + 6), count = R.U16(t, sub + 8);
-                uint i = cp - start;
-                gid = i < count ? R.U16(t, sub + 10 + (int)(i * 2)) : 0u;
-                break;
-            }
-            case 10:
-            {
-                uint start = R.U32(t, sub + 12), count = R.U32(t, sub + 16);
-                uint i = cp - start;
-                gid = i < count ? R.U16(t, sub + 20 + (int)(i * 2)) : 0u;
-                break;
-            }
-            case 12:
-            case 13:
-            {
-                bool f12 = Format(t, sub) == 12;
-                int n = (int)Math.Min(R.U32(t, sub + 12), int.MaxValue);
-                int lo = 0, hi = n - 1;
-                gid = 0;
-                while (lo <= hi)
-                {
-                    int mid = (lo + hi) >>> 1;
-                    int g = sub + 16 + (mid * 12);
-                    uint s = R.U32(t, g), e = R.U32(t, g + 4);
-                    if (cp < s) hi = mid - 1;
-                    else if (cp > e) lo = mid + 1;
-                    else
-                    {
-                        uint id = R.U32(t, g + 8);
-                        gid = f12 ? (s <= e ? id + (cp - s) : 0u) : id;
-                        break;
-                    }
-                }
-                break;
-            }
-            default:
-                return false;
-        }
-        if (gid == 0) return false;
-        glyph = gid;
-        return true;
-    }
-
-    private static bool Format4GetGlyph(ReadOnlySpan<byte> t, int sub, int dataSize, uint cp, out uint glyph)
-    {
-        glyph = 0;
-        int segCount = R.U16(t, sub + 6) / 2;
-        int endCount = sub + 14, startCount = endCount + (segCount * 2) + 2, idDelta = startCount + (segCount * 2),
-            idRangeOffset = idDelta + (segCount * 2), glyphIdArray = idRangeOffset + (segCount * 2);
-        int valuesOffset = 16 + (8 * segCount);
-        uint glyphIdArrayLength = dataSize > valuesOffset ? (uint)(dataSize - valuesOffset) / 2 : 0;
-        int lo = 0, hi = segCount - 1, found = -1;
-        while (lo <= hi)
-        {
-            int mid = (lo + hi) >>> 1;
-            uint last = R.U16(t, endCount + (mid * 2));
-            uint first = R.U16(t, startCount + (mid * 2));
-            if (cp > last) lo = mid + 1;
-            else if (cp < first) hi = mid - 1;
-            else { found = mid; break; }
-        }
-        if (found < 0) return false;
-        int i = found;
-        uint gid;
-        uint rangeOffset = R.U16(t, idRangeOffset + (i * 2));
-        if (rangeOffset == 0)
-        {
-            gid = cp + R.U16(t, idDelta + (i * 2));
-        }
-        else
-        {
-            uint index = (rangeOffset / 2) + (cp - R.U16(t, startCount + (i * 2))) + (uint)i - (uint)segCount;
-            if (index >= glyphIdArrayLength) return false;
-            gid = R.U16(t, glyphIdArray + (int)(index * 2));
-            if (gid == 0) return false;
-            gid += R.U16(t, idDelta + (i * 2));
-        }
-        gid &= 0xFFFF;
-        if (gid == 0) return false;
-        glyph = gid;
-        return true;
-    }
-
-    /// <summary><c>CmapSubtable::collect_unicodes</c>.</summary>
-    public static void CollectUnicodes(ReadOnlySpan<byte> t, int sub, Set output, uint numGlyphs, int dataSize)
-    {
-        if (sub < 0) return;
-        switch (Format(t, sub))
-        {
-            case 0:
-                for (uint i = 0; i < 256; i++)
-                    if (R.U8(t, sub + 6 + (int)i) != 0) output.Add(i);
-                return;
-            case 4:
-                Format4Collect(t, sub, dataSize != 0 ? dataSize : R.U16(t, sub + 2), output, null);
-                return;
-            case 6:
-            {
-                uint start = R.U16(t, sub + 6), count = R.U16(t, sub + 8);
-                for (uint i = 0; i < count; i++)
-                    if (R.U16(t, sub + 10 + (int)(i * 2)) != 0) output.Add(start + i);
-                return;
-            }
-            case 10:
-            {
-                uint start = R.U32(t, sub + 12), count = R.U32(t, sub + 16);
-                for (uint i = 0; i < count && R.Has(t, sub + 20 + (int)(i * 2), 2); i++)
-                    if (R.U16(t, sub + 20 + (int)(i * 2)) != 0) output.Add(start + i);
-                return;
-            }
-            case 12:
-            case 13:
-                LongSegmentedCollectUnicodes(t, sub, output, numGlyphs, Format(t, sub) == 12);
-                return;
-            case 14:
-            case 15:
-            default:
-                return;
-        }
-    }
-
-    private static void LongSegmentedCollectUnicodes(ReadOnlySpan<byte> t, int sub, Set output, uint numGlyphs, bool increment)
-    {
-        uint next = 0;
-        uint n = R.U32(t, sub + 12);
-        for (uint i = 0; i < n; i++)
-        {
-            int g = sub + 16 + (int)(i * 12);
-            if (!R.Has(t, g, 12)) break;
-            uint start = R.U32(t, g);
-            uint end = Math.Min(R.U32(t, g + 4), UnicodeMax);
-            if (start > end) continue;
-            uint gid = R.U32(t, g + 8);
-            if (gid == 0)
-            {
-                if (!increment) continue;
-                start++;
-                gid++;
-                if (start > end) continue;
-            }
-            if (gid >= numGlyphs) continue;
-            if (increment && end - start >= numGlyphs - gid)
-                end = start + (numGlyphs - gid - 1);
-            start = Math.Max(start, next);
-            if (start > end) continue;
-            output.AddRange(start, end);
-            next = end + 1;
-            if (next > UnicodeMax) break;
-        }
-    }
-
-    private static void Format4Collect(ReadOnlySpan<byte> t, int sub, int dataSize, Set unicodes, Dictionary<uint, uint>? mapping)
-    {
-        int segCount = R.U16(t, sub + 6) / 2;
-        int endCount = sub + 14, startCount = endCount + (segCount * 2) + 2, idDelta = startCount + (segCount * 2),
-            idRangeOffset = idDelta + (segCount * 2), glyphIdArray = idRangeOffset + (segCount * 2);
-        int valuesOffset = 16 + (8 * segCount);
-        uint glyphIdArrayLength = dataSize > valuesOffset ? (uint)(dataSize - valuesOffset) / 2 : 0;
-        int count = segCount;
-        if (count > 0 && R.U16(t, startCount + ((count - 1) * 2)) == 0xFFFF) count--;
-        uint next = 0;
-        for (int i = 0; i < count; i++)
-        {
-            uint start = Math.Max(R.U16(t, startCount + (i * 2)), next);
-            uint end = R.U16(t, endCount + (i * 2));
-            if (start > end) continue;
-            next = end + 1;
-            uint rangeOffset = R.U16(t, idRangeOffset + (i * 2));
-            uint delta = R.U16(t, idDelta + (i * 2));
-            uint segStart = R.U16(t, startCount + (i * 2));
-            if (mapping is null)
-            {
-                unicodes.AddRange(start, end);
-                if (rangeOffset == 0)
-                {
-                    for (uint cp = start; cp <= end; cp++)
-                        if (((cp + delta) & 0xFFFF) == 0) unicodes.Remove(cp);
-                }
-                else
-                {
-                    for (uint cp = start; cp <= end; cp++)
-                    {
-                        uint index = (rangeOffset / 2) + (cp - segStart) + (uint)i - (uint)segCount;
-                        if (index >= glyphIdArrayLength)
-                        {
-                            unicodes.RemoveRange(cp, end);
-                            break;
-                        }
-                        if (R.U16(t, glyphIdArray + (int)(index * 2)) == 0) unicodes.Remove(cp);
-                    }
-                }
-            }
-            else
-            {
-                if (rangeOffset == 0)
-                {
-                    for (uint cp = start; cp <= end; cp++)
-                    {
-                        uint gid = (cp + delta) & 0xFFFF;
-                        if (gid == 0) continue;
-                        unicodes.Add(cp);
-                        mapping[cp] = gid;
-                    }
-                }
-                else
-                {
-                    for (uint cp = start; cp <= end; cp++)
-                    {
-                        uint index = (rangeOffset / 2) + (cp - segStart) + (uint)i - (uint)segCount;
-                        if (index >= glyphIdArrayLength) break;
-                        uint gid = R.U16(t, glyphIdArray + (int)(index * 2));
-                        if (gid == 0) continue;
-                        gid = (gid + delta) & 0xFFFF;
-                        unicodes.Add(cp);
-                        mapping[cp] = gid;
-                    }
-                }
-            }
-        }
-    }
-
-    /// <summary><c>CmapSubtable::collect_mapping</c>.</summary>
-    public static void CollectMapping(ReadOnlySpan<byte> t, int sub, Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs, int dataSize)
-    {
-        if (sub < 0) return;
-        switch (Format(t, sub))
-        {
-            case 0:
-                for (uint i = 0; i < 256; i++)
-                {
-                    uint g = R.U8(t, sub + 6 + (int)i);
-                    if (g != 0) { unicodes.Add(i); mapping[i] = g; }
-                }
-                return;
-            case 4:
-                Format4Collect(t, sub, dataSize != 0 ? dataSize : R.U16(t, sub + 2), unicodes, mapping);
-                return;
-            case 6:
-            {
-                uint start = R.U16(t, sub + 6), count = R.U16(t, sub + 8);
-                for (uint i = 0; i < count; i++)
-                {
-                    uint g = R.U16(t, sub + 10 + (int)(i * 2));
-                    if (g != 0) { unicodes.Add(start + i); mapping[start + i] = g; }
-                }
-                return;
-            }
-            case 10:
-            {
-                uint start = R.U32(t, sub + 12), count = R.U32(t, sub + 16);
-                for (uint i = 0; i < count && R.Has(t, sub + 20 + (int)(i * 2), 2); i++)
-                {
-                    uint g = R.U16(t, sub + 20 + (int)(i * 2));
-                    if (g != 0) { unicodes.Add(start + i); mapping[start + i] = g; }
-                }
-                return;
-            }
-            case 12:
-            case 13:
-            {
-                bool increment = Format(t, sub) == 12;
-                uint lastEnd = 0;
-                uint n = R.U32(t, sub + 12);
-                for (uint i = 0; i < n; i++)
-                {
-                    int g = sub + 16 + (int)(i * 12);
-                    if (!R.Has(t, g, 12)) break;
-                    uint start = R.U32(t, g);
-                    uint end = Math.Min(R.U32(t, g + 4), UnicodeMax);
-                    if (start > end || start < lastEnd) continue;
-                    lastEnd = end;
-                    uint gid = R.U32(t, g + 8);
-                    if (gid == 0)
-                    {
-                        if (!increment) continue;
-                        start++;
-                        gid++;
-                    }
-                    if (gid >= numGlyphs) continue;
-                    if (increment && (gid + end - start) >= numGlyphs)
-                        end = start + numGlyphs - gid - 1;
-                    unicodes.AddRange(start, end);
-                    for (uint cp = start; cp <= end; cp++)
-                    {
-                        mapping[cp] = gid;
-                        if (increment) gid++;
-                        if (cp == uint.MaxValue) break;
-                    }
-                }
-                return;
-            }
-            default:
-                return;
-        }
-    }
-
-    // ---- format 14 / 15 ----
-
-    private static int UvsMappingSize(ReadOnlySpan<byte> t, int sub) => Format(t, sub) == 15 ? 6 : 5;
-
-    public static void CollectVariationSelectors(ReadOnlySpan<byte> t, int sub, Set output)
-    {
-        if (sub < 0 || !IsVariationSelector(t, sub)) return;
-        uint n = R.U32(t, sub + 6);
-        for (uint i = 0; i < n; i++)
-        {
-            int r = sub + 10 + (int)(i * 11);
-            if (!R.Has(t, r, 11)) break;
-            output.Add(R.U24(t, r));
-        }
-    }
-
-    /// <summary><c>CmapSubtableFormat14_15::closure_glyphs</c>.</summary>
-    public static void Format14ClosureGlyphs(ReadOnlySpan<byte> t, int sub, Set unicodes, Set glyphset)
-    {
-        int msize = UvsMappingSize(t, sub);
-        uint n = R.U32(t, sub + 6);
-        for (uint i = 0; i < n; i++)
-        {
-            int r = sub + 10 + (int)(i * 11);
-            if (!R.Has(t, r, 11)) break;
-            uint nonDefault = R.U32(t, r + 7);
-            if (nonDefault == 0) continue;
-            if (!unicodes.Contains(R.U24(t, r))) continue;
-            int nd = sub + (int)nonDefault;
-            uint m = R.U32(t, nd);
-            for (uint k = 0; k < m; k++)
-            {
-                int e = nd + 4 + (int)(k * msize);
-                if (!R.Has(t, e, msize)) break;
-                if (unicodes.Contains(R.U24(t, e)))
-                    glyphset.Add(msize == 6 ? R.U24(t, e + 3) : R.U16(t, e + 3));
-            }
-        }
-    }
-
-    /// <summary><c>cmap::closure_glyphs</c>.</summary>
-    public static void ClosureGlyphs(ReadOnlySpan<byte> t, Set unicodes, Set glyphset)
-    {
-        int n = RecordCount(t);
-        for (int i = 0; i < n; i++)
-        {
-            int sub = Record(t, i).Subtable;
-            if (IsVariationSelector(t, sub)) Format14ClosureGlyphs(t, sub, unicodes, glyphset);
-        }
-    }
 }
 
-/// <summary>One <c>cmap::accelerator_t</c> (of cmap or DMAP) as the subset plan reads it.</summary>
-internal sealed class SubsetCmapPart
+/// <summary>
+/// <c>cmap_accelerator_t</c>: the cmap queries the subset plan uses, over the face's accelerator (the sanitized cmap,
+/// with the DMAP consulted first).
+/// </summary>
+internal sealed class SubsetCmapAccelerator(Face face)
 {
-    public readonly byte[] Table;
-    public readonly int Subtable, Uvs;
-    public readonly bool Symbol;
+    private readonly CmapAccelerator _cmap = face.Ot.Cmap;
 
-    public SubsetCmapPart(ReadOnlySpan<byte> t)
-    {
-        Table = CmapReader.Sanitize(t) ? t.ToArray() : [];
-        t = Table;
-        if (t.Length == 0)
-        {
-            Subtable = Uvs = -1;
-            return;
-        }
-        Subtable = CmapReader.FindBestSubtable(t, out Symbol, out _, out _);
-        Uvs = CmapReader.FindVariationSelectorSubtable(t);
-    }
+    public bool HasData => _cmap.HasTable;
 
-    public bool HasData => Table.Length > 0;
+    public bool GetNominalGlyph(uint unicode, out uint glyph) => _cmap.GetNominalGlyph(unicode, out glyph);
 
-    private int DataSize => CmapReader.DataSize(Table, Subtable);
+    public bool GetVariationGlyph(uint unicode, uint selector, out uint glyph) => _cmap.GetVariationGlyph(unicode, selector, out glyph);
 
-    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs) =>
-        CmapReader.CollectMapping(Table, Subtable, unicodes, mapping, numGlyphs, DataSize);
+    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs = uint.MaxValue) =>
+        _cmap.CollectMapping(unicodes, mapping, numGlyphs);
 
-    public void CollectUnicodes(Set output, uint numGlyphs) =>
-        CmapReader.CollectUnicodes(Table, Subtable, output, numGlyphs, DataSize);
+    public void CollectUnicodes(Set output, uint numGlyphs) => _cmap.CollectUnicodes(output, numGlyphs);
 
-    public void CollectVariationSelectors(Set output) => CmapReader.CollectVariationSelectors(Table, Uvs, output);
+    public void CollectVariationSelectors(Set output) => _cmap.CollectVariationSelectors(output);
 
-    /// <summary><c>CmapSubtableFormat14_15::collect_variation_non_default_unicodes</c>.</summary>
-    public void CollectVariationNonDefaultUnicodes(uint selector, Set output)
-    {
-        ReadOnlySpan<byte> t = Table;
-        int sub = Uvs;
-        if (sub < 0 || !CmapReader.IsVariationSelector(t, sub)) return;
-        int msize = CmapReader.Format(t, sub) == 15 ? 6 : 5;
-        uint n = R.U32(t, sub + 6);
-        int lo = 0, hi = (int)Math.Min(n, (uint)Math.Max(0, (t.Length - sub - 10) / 11)) - 1;
-        while (lo <= hi)
-        {
-            int mid = (lo + hi) >>> 1;
-            int r = sub + 10 + (mid * 11);
-            uint vs = R.U24(t, r);
-            if (vs < selector) lo = mid + 1;
-            else if (vs > selector) hi = mid - 1;
-            else
-            {
-                uint nonDefault = R.U32(t, r + 7);
-                if (nonDefault == 0) return;
-                int nd = sub + (int)nonDefault;
-                uint m = R.U32(t, nd);
-                for (uint k = 0; k < m; k++)
-                {
-                    int e = nd + 4 + (int)(k * msize);
-                    if (!R.Has(t, e, msize)) break;
-                    output.Add(R.U24(t, e));
-                }
-                return;
-            }
-        }
-    }
+    public void ClosureGlyphs(Set unicodes, Set glyphset) => _cmap.ClosureGlyphs(unicodes, glyphset);
 
-    /// <summary><c>accelerator_t::closure_symbol_unicodes</c>.</summary>
-    public void ClosureSymbolUnicodes(Set unicodes)
-    {
-        if (unicodes.IsInverted || !Symbol) return;
-        int dataSize = DataSize;
-        for (uint cp = 0; cp <= 0xFF; cp++)
-        {
-            uint mapped = 0xF000u + cp;
-            if (unicodes.Contains(cp) && !CmapReader.GetGlyph(Table, Subtable, cp, out _, dataSize) &&
-                CmapReader.GetGlyph(Table, Subtable, mapped, out _, dataSize))
-                unicodes.Add(mapped);
-        }
-    }
-}
-
-/// <summary><c>cmap_accelerator_t</c>: the cmap queries the subset plan uses, DMAP consulted first.</summary>
-internal sealed class SubsetCmapAccelerator
-{
-    private readonly SubsetCmapPart _base, _dmap;
-    private readonly CmapAccelerator? _nominal;
-
-    public SubsetCmapAccelerator(Face face)
-    {
-        _base = new SubsetCmapPart(face.Table(OtTags.Cmap));
-        _dmap = new SubsetCmapPart(face.Table(OtTags.Dmap));
-        if (_base.HasData || _dmap.HasData) _nominal = face.Ot.Cmap;
-    }
-
-    public bool HasData => _base.HasData;
-
-    /// <summary>Nominal glyphs, DMAP first (the face's <c>CmapAccelerator</c> already merges it).</summary>
-    public bool GetNominalGlyph(uint unicode, out uint glyph)
-    {
-        glyph = 0;
-        return _nominal is not null && _nominal.GetNominalGlyph(unicode, out glyph);
-    }
-
-    public bool GetVariationGlyph(uint unicode, uint selector, out uint glyph)
-    {
-        glyph = 0;
-        return _nominal is not null && _nominal.GetVariationGlyph(unicode, selector, out glyph);
-    }
-
-    public void CollectMapping(Set unicodes, Dictionary<uint, uint> mapping, uint numGlyphs = uint.MaxValue)
-    {
-        _base.CollectMapping(unicodes, mapping, numGlyphs);
-        _dmap.CollectMapping(unicodes, mapping, numGlyphs);
-    }
-
-    public void CollectUnicodes(Set output, uint numGlyphs)
-    {
-        _base.CollectUnicodes(output, numGlyphs);
-        _dmap.CollectUnicodes(output, numGlyphs);
-    }
-
-    public void CollectVariationSelectors(Set output)
-    {
-        _base.CollectVariationSelectors(output);
-        _dmap.CollectVariationSelectors(output);
-    }
-
-    /// <summary><c>cmap_accelerator_t::closure_glyphs</c>.</summary>
-    public void ClosureGlyphs(Set unicodes, Set glyphset)
-    {
-        if (!_dmap.HasData)
-        {
-            if (_base.HasData) CmapReader.ClosureGlyphs(_base.Table, unicodes, glyphset);
-            return;
-        }
-        Set selectors = new();
-        CollectVariationSelectors(selectors);
-        Set variationUnicodes = new();
-        foreach (uint selector in selectors)
-        {
-            if (!unicodes.Contains(selector)) continue;
-            variationUnicodes.Clear();
-            _base.CollectVariationNonDefaultUnicodes(selector, variationUnicodes);
-            _dmap.CollectVariationNonDefaultUnicodes(selector, variationUnicodes);
-            foreach (uint unicode in variationUnicodes)
-            {
-                if (unicodes.Contains(unicode) && GetVariationGlyph(unicode, selector, out uint glyph))
-                    glyphset.Add(glyph);
-            }
-        }
-    }
-
-    /// <summary><c>cmap_accelerator_t::closure_symbol_unicodes</c>.</summary>
-    public void ClosureSymbolUnicodes(Set unicodes)
-    {
-        _dmap.ClosureSymbolUnicodes(unicodes);
-        _base.ClosureSymbolUnicodes(unicodes);
-    }
+    public void ClosureSymbolUnicodes(Set unicodes) => _cmap.ClosureSymbolUnicodes(unicodes);
 }
 
 /// <summary><c>cmap::subset</c> and the subtable serializers.</summary>
@@ -627,8 +73,8 @@ internal static class CmapSubset
 
     private static bool Subset(SubsetContext c, bool isDmap)
     {
+        // The source passed cmap::sanitize (TableSanitize, through _hb_subset_table's source_table).
         ReadOnlySpan<byte> t = c.Source.Span;
-        if (!CmapReader.Sanitize(t)) return false;
         List<int> records = [];
         int n = CmapReader.RecordCount(t);
         bool unicodeBmp = false, unicodeUcs4 = false, msBmp = false, msUcs4 = false, msSymbol = false, hasFormat12 = false;
@@ -664,8 +110,7 @@ internal static class CmapSubset
             if (!_cache.TryGetValue(subtable, out Set? s))
             {
                 s = new Set();
-                int dataSize = subtable < table.Length ? table.Length - subtable : 0;
-                CmapReader.CollectUnicodes(table, subtable, s, numGlyphs, dataSize);
+                if (subtable < table.Length) CmapAccelerator.CollectSubtableUnicodes(table.AsSpan(subtable), s, numGlyphs);
                 _cache[subtable] = s;
             }
             return s;

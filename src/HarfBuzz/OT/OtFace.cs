@@ -760,6 +760,9 @@ internal sealed partial class CmapAccelerator
     private readonly int _uvsMappingSize = 5; // UVSMapping: 5 bytes in format 14, 6 (24-bit glyph) in format 15
     private readonly Mode _mode;
 
+    /// <summary><c>find_best_subtable</c>'s symbol flag: the (3, 0) subtable was chosen (whatever the font page).</summary>
+    private readonly bool _symbolSubtable;
+
     // Unicode → nominal glyph cache (hb_cache_t<21, 16, 8>, the cmap cache hb-ot-font kept in hb_ot_font_t):
     // each entry holds the code point's high 13 bits above the glyph; written in one aligned 32-bit store, so
     // threads sharing the face see either a valid entry or a miss. Only found glyphs are cached.
@@ -806,6 +809,7 @@ internal sealed partial class CmapAccelerator
         Mode mode = Mode.Normal;
         if ((st = FindSubtable(t, n, 3, 0)) >= 0)
         {
+            _symbolSubtable = true;
             // OS2::get_font_page: only symbol fonts look at the font page.
             mode = fontPage switch
             {

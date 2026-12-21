@@ -5,24 +5,10 @@ namespace HarfBuzz.Subset.Tables;
 
 internal static class SbixSubset
 {
-    private static bool Sanitize(ReadOnlySpan<byte> t, uint numGlyphs)
-    {
-        if (t.Length < 8 || R.U16(t, 0) < 1) return false;
-        uint n = R.U32(t, 4);
-        if (!R.Has(t, 8, (long)n * 4)) return false;
-        for (uint i = 0; i < n; i++)
-        {
-            uint off = R.U32(t, 8 + (int)(i * 4));
-            if (off == 0) continue;
-            if (!R.Has(t, (int)Math.Min(off, int.MaxValue), 4 + (((long)numGlyphs + 1) * 4))) return false;
-        }
-        return true;
-    }
-
     public static bool Subset(SubsetContext c)
     {
         ReadOnlySpan<byte> t = c.Source.Span;
-        if (!Sanitize(t, (uint)c.Plan.Source.GlyphCount)) return false;
+        // The source passed its sanitize in _hb_subset_table (TableSanitize).
         Serializer s = c.Serializer;
         if (s.Embed(t[..4]) < 0) return false;
 

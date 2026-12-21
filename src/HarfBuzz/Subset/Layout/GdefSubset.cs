@@ -8,15 +8,6 @@ namespace HarfBuzz.Subset.Layout;
 
 internal static class GdefSubset
 {
-    /// <summary>GDEF::sanitize, structurally (version 1, header in range).</summary>
-    public static bool Sanitize(ReadOnlySpan<byte> t)
-    {
-        if (t.Length < 12 || R.U16(t, 0) != 1) return false;
-        uint v = R.U32(t, 0);
-        int size = 12 + (v >= 0x00010002 ? 2 : 0) + (v >= 0x00010003 ? 4 : 0) + (v >= 0x00010004 ? 20 : 0);
-        return t.Length >= size;
-    }
-
     public static int MarkGlyphSetsDef(ReadOnlySpan<byte> t) => R.U32(t, 0) >= 0x00010002 ? RootOff16(t, 12) : 0;
 
     /// <summary><c>remap_varidx_after_instantiation</c>.</summary>
@@ -45,8 +36,9 @@ internal static class GdefSubset
 
     public static bool Subset(SubsetContext c)
     {
+        // The source passed GDEF::sanitize (LayoutSanitize.SanitizeGdef, through _hb_subset_table's source_table).
         ReadOnlySpan<byte> t = c.Source.Span;
-        if (!Sanitize(t)) return false;
+        if (R.U16(t, 0) != 1) return false;
         byte[] arr = c.SourceArray;
         SubsetPlan plan = c.Plan;
         Serializer s = c.Serializer;

@@ -13,17 +13,6 @@ internal static class GvarSubset
 
     private static uint GlyphCountMax(int countSize) => (1u << (8 * countSize)) - 1;
 
-    private static bool Sanitize(ReadOnlySpan<byte> t, int countSize, uint numGlyphs)
-    {
-        int hdr = 18 + countSize;
-        if (t.Length < hdr || R.U16(t, 0) != 1) return false;
-        int axisCount = R.U16(t, 4), sharedCount = R.U16(t, 6);
-        long shared = R.U32(t, 8);
-        if (shared + ((long)axisCount * sharedCount * 2) > t.Length) return false;
-        bool isLong = (R.U16(t, 12 + countSize) & 1) != 0;
-        return hdr + ((long)(isLong ? 4 : 2) * (numGlyphs + 1)) <= t.Length;
-    }
-
     private static uint GetOffset(ReadOnlySpan<byte> t, int countSize, uint glyphCount, uint i)
     {
         if (i > glyphCount) return 0;
@@ -50,7 +39,7 @@ internal static class GvarSubset
         SubsetPlan plan = c.Plan;
         byte[] t = c.SourceArray;
         uint srcGlyphs = (uint)plan.Source.GlyphCount;
-        if (!Sanitize(t, countSize, srcGlyphs)) return false;
+        // The source passed its sanitize in _hb_subset_table (TableSanitize).
         if (plan.AllAxesPinned) return false;
         if (plan.HasNormalizedCoords) return Instantiate(c, t, countSize, srcGlyphs);
 

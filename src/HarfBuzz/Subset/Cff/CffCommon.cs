@@ -132,11 +132,27 @@ internal readonly struct CffIndex
         }
     }
 
+    /// <summary>
+    /// Element <paramref name="i"/> where the accelerator sanitizes it (<c>hb_ubytes_t::sanitize</c>): false for the
+    /// null bytes <c>operator []</c> gives out of range or for reversed offsets (an empty element is fine).
+    /// </summary>
+    public bool TryGet(ReadOnlySpan<byte> t, uint i, out int start, out int length)
+    {
+        start = length = 0;
+        if (IsNull || i >= Count) return false;
+        long o0 = OffsetAt(t, i), o1 = OffsetAt(t, i + 1);
+        if (o1 < o0 || o1 > OffsetAt(t, Count)) return false;
+        (start, length) = (DataBase + (int)o0, (int)(o1 - o0));
+        return true;
+    }
+
     public int Size(ReadOnlySpan<byte> t)
     {
         if (IsNull) return 0;
         if (Count == 0) return _countSize;
-        return _countSize + 1 + ((int)(Count + 1) * OffSize) + (int)OffsetAt(t, Count) - 1;
+        // offset_at (count) - 1 is unsigned: a last offset of 0 puts whatever follows past the table (64-bit size_t).
+        long size = _countSize + 1 + ((long)(Count + 1) * OffSize) + (uint)(OffsetAt(t, Count) - 1);
+        return (int)Math.Min(size, int.MaxValue / 2);
     }
 }
 

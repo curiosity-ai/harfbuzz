@@ -51,7 +51,7 @@ internal static class VarcSubset
         int offSize = t[index + 4];
         int p = index + 5 + (int)(count * (uint)offSize);
         uint last = offSize switch { 1 => R.U8(t, p), 2 => R.U16(t, p), 3 => R.U24(t, p), _ => R.U32(t, p) };
-        return 4 + 1 + ((long)offSize * (count + 1)) + last - 1;
+        return 4 + 1 + ((long)offSize * (count + 1)) + (uint)(last - 1); // unsigned, as get_size on 64-bit
     }
 
     /// <summary><c>VarComponent::decompile_record</c>, recording where each rewritable field sits.</summary>

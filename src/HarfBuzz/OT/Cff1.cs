@@ -203,7 +203,8 @@ internal sealed class Cff1
         {
             return 2;
         }
-        long size = 2 + 1 + ((long)t[index + 2] * (count + 1)) + LastOffset(t, index) - 1;
+        // offset_at (count) - 1 is unsigned: a last offset of 0 makes the size wrap past the table (as on 64-bit).
+        long size = 2 + 1 + ((long)t[index + 2] * (count + 1)) + (uint)(LastOffset(t, index) - 1);
         return (int)Math.Min(size, int.MaxValue / 2);
     }
 

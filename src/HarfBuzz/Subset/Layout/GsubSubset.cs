@@ -259,13 +259,19 @@ internal static class GsubSubset
         return newCoverage.Population > 0;
     }
 
+    /// <summary><c>LigatureSet::intersects_lig_glyph</c>: some ligature whose glyph and components are all in the set.</summary>
     private static bool LigatureSetIntersectsLigGlyph(byte[] t, int ls, Set glyphs)
     {
         int n = U16(t, ls, 0);
         for (int i = 0; i < n; i++)
         {
             int lig = Off16(t, ls, 2 + (i * 2));
-            if (glyphs.Contains(U16(t, lig, 0))) return true;
+            if (!glyphs.Contains(U16(t, lig, 0))) continue;
+            // Ligature::intersects: every component after the first.
+            int compCount = U16(t, lig, 2);
+            bool all = true;
+            for (int k = 1; k < compCount && all; k++) all = glyphs.Contains(U16(t, lig, 4 + ((k - 1) * 2)));
+            if (all) return true;
         }
         return false;
     }

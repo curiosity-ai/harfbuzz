@@ -110,9 +110,8 @@ internal sealed class Cff2Accelerator
         ulong numPrivOps = 0;
         for (uint i = 0; i < FdCount; i++)
         {
-            (int fs, int fl) = FdArray[t, i];
             Cff2FontDict font = new();
-            if (!ParseFontDict(fs, fl, font)) return false;
+            if (!FdArray.TryGet(t, i, out int fs, out int fl) || !ParseFontDict(fs, fl, font)) return false;
             FontDicts.Add(font);
             Cff2PrivateDict? priv = ParsePrivate(font.PrivateOffset, font.PrivateSize);
             if (priv is null) return false;

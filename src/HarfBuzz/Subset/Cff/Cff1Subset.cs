@@ -160,8 +160,7 @@ internal sealed class Cff1Accelerator
         if (NameIndex.IsNull) return false;
         TopDictIndex = CffIndex.Read(t, NameIndex.Offset + NameIndex.Size(t));
         if (TopDictIndex.IsNull || TopDictIndex.Count == 0) return false;
-        (int ts, int tl) = TopDictIndex[t, 0];
-        if (!ParseTopDict(ts, tl)) return false;
+        if (!TopDictIndex.TryGet(t, 0, out int ts, out int tl) || !ParseTopDict(ts, tl)) return false;
 
         if (!IsPredefCharset)
         {
@@ -200,9 +199,8 @@ internal sealed class Cff1Accelerator
         {
             for (uint i = 0; i < FdCount; i++)
             {
-                (int fs, int fl) = FdArray[t, i];
                 Cff1FontDict font = new();
-                if (!ParseFontDict(fs, fl, font)) return false;
+                if (!FdArray.TryGet(t, i, out int fs, out int fl) || !ParseFontDict(fs, fl, font)) return false;
                 FontDicts.Add(font);
                 Cff1PrivateDict? priv = ParsePrivate(font.PrivateOffset, font.PrivateSize);
                 if (priv is null) return false;

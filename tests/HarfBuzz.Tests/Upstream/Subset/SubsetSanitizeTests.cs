@@ -95,4 +95,18 @@ public sealed class SubsetSanitizeTests
         }
         return d;
     }
+
+    // Not a corruption: LigatureSubst keeps a covered glyph only for a ligature whose glyph and components are all
+    // retained (LigatureSet::intersects_lig_glyph), not for one whose components are missing. Expected: 15.2's
+    // subset of these code points.
+    [Fact]
+    public void LigatureCoverageNeedsComponents()
+    {
+        var face = new Face(File.ReadAllBytes(Path.Combine(TestDir, "subset/data/fonts/bad-gsub.otf")));
+        var input = new SubsetInput();
+        foreach (uint u in (uint[])[0x61, 0x62, 0x63, 0x64, 0x65, 0x67, 0x68, 0x69, 0x6b, 0x6c, 0x6d, 0x6e, 0x7a]) input.Unicodes.Add(u);
+        byte[]? result = Subsetter.Subset(face, input);
+        Assert.NotNull(result);
+        Assert.Equal("d66877f483b10933", Convert.ToHexStringLower(SHA256.HashData(result))[..16]);
+    }
 }

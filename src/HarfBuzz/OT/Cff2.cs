@@ -140,7 +140,7 @@ internal sealed class Cff2
         }
         ReadOnlySpan<byte> t = _table.Span;
         uint count = R.U32(t, _charStrings);
-        long size = count == 0 ? 4 : 4 + 1 + ((long)t[_charStrings + 4] * (count + 1)) + OffsetAt(t, _charStrings, count) - 1;
+        long size = count == 0 ? 4 : 4 + 1 + ((long)t[_charStrings + 4] * (count + 1)) + (uint)(OffsetAt(t, _charStrings, count) - 1);
         return _table.Slice(_charStrings, (int)Math.Min(size, t.Length - _charStrings));
     }
 

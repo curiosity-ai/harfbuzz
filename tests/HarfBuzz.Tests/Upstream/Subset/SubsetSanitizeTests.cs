@@ -50,6 +50,10 @@ public sealed class SubsetSanitizeTests
         { "math-coverage-take", "api/fonts/MathTestFontPartial3.otf", "MATH", "20:8,34:51,48:5", 0, "5585b7128e01ba79" },
         // An INDEX whose last offset is 0 has a size past the table (CFFIndex::get_size), so the Top DICT INDEX is Null.
         { "cff-name-last-offset-zero", "subset/data/fonts/gpos5_font1.otf", "CFF ", "4:7", 0, null },
+        // A corrupt loca makes glyph 1 a composite of glyph 2, which is a composite of glyph 1: instancing walks the
+        // cycle until hb_decycler_t's tortoise meets a repeated glyph (not at the first repeat), which sets the bounding
+        // box and maxp's maxComponentDepth (4).
+        { "glyf-composite-cycle", "api/fonts/SourceSansVariable-Roman-nohvar-41,C1.ttf", "loca", "0:65532,2:40", 1, "8efd10169c8e0f05" },
         // A Font DICT INDEX item with reversed offsets is the null bytes, which fail hb_ubytes_t::sanitize.
         { "cff2-reversed-fdarray", "api/fonts/cff2-nested-delta.otf", "CFF2", "121:b160", 0, null },
     };

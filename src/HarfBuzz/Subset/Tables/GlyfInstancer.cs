@@ -55,6 +55,37 @@ internal sealed class GlyfInstancer
         public int Edges;
         public readonly List<uint> Path = [];
         public HeadMaxpInfo? Info;
+
+        // hb_decycler_t (scratch.decycler): Floyd's tortoise and hare over the component path, so a cycle is only
+        // found once the tortoise reaches a repeated glyph, and the walk goes round it a few times first.
+        private int _tortoise = -1;
+        private bool _awake;
+
+        /// <summary><c>hb_decycler_node_t</c>'s constructor: a node for the composite being walked.</summary>
+        public int Enter()
+        {
+            _awake = !_awake;
+            if (_tortoise < 0) _tortoise = 0;
+            else if (_awake) _tortoise++;
+            Path.Add(0);
+            return Path.Count - 1;
+        }
+
+        /// <summary><c>hb_decycler_node_t</c>'s destructor.</summary>
+        public void Leave()
+        {
+            Path.RemoveAt(Path.Count - 1);
+            if (Path.Count == 0) _tortoise = -1;
+            else if (_awake) _tortoise--;
+            _awake = !_awake;
+        }
+
+        /// <summary><c>hb_decycler_node_t::visit</c>.</summary>
+        public bool Visit(int node, uint gid)
+        {
+            Path[node] = gid;
+            return _tortoise == node || Path[_tortoise] != gid;
+        }
         public uint CompositeContours;
         public bool CountCompositeContours;
         public List<ContourPoint>? PointsWithDeltas;
@@ -194,11 +225,10 @@ internal sealed class GlyfInstancer
                 int startPoint = all.Count;
                 ContourPoint[] phantoms = [points[phantomBase], points[phantomBase + 1], points[phantomBase + 2], points[phantomBase + 3]];
                 int compIndex = 0;
-                walk.Path.Add(uint.MaxValue);
-                int node = walk.Path.Count - 1;
+                int node = walk.Enter();
                 foreach (Glyf.Component item in components!)
                 {
-                    if (!Visit(walk, node, item.Glyph))
+                    if (!walk.Visit(node, item.Glyph))
                     {
                         compIndex++;
                         continue;
@@ -209,13 +239,13 @@ internal sealed class GlyfInstancer
                     byte[]? unused = null;
                     if (!GetPoints(child, childGid, extended, all, walk, depth + 1, ref unused))
                     {
-                        walk.Path.RemoveAt(node);
+                        walk.Leave();
                         return false;
                     }
                     int compLen = all.Count - oldCount;
                     if ((walk.Budget -= compLen) < 0)
                     {
-                        walk.Path.RemoveAt(node);
+                        walk.Leave();
                         return false;
                     }
                     Span<ContourPoint> span = CollectionsMarshal.AsSpan(all).Slice(oldCount, compLen);
@@ -257,12 +287,12 @@ internal sealed class GlyfInstancer
                     all.RemoveRange(all.Count - PhantomCount, PhantomCount);
                     if (all.Count > MaxPoints)
                     {
-                        walk.Path.RemoveAt(node);
+                        walk.Leave();
                         return false;
                     }
                     compIndex++;
                 }
-                walk.Path.RemoveAt(node);
+                walk.Leave();
                 if (walk.Info is not null && depth == 0)
                 {
                     if (walk.CountCompositeContours)
@@ -313,15 +343,6 @@ internal sealed class GlyfInstancer
         points.Add(new ContourPoint { X = hAdv + hDelta });
         points.Add(new ContourPoint { Y = vOrig });
         points.Add(new ContourPoint { Y = vOrig - vAdv });
-        return true;
-    }
-
-    /// <summary><c>hb_decycler_node_t::visit</c>: a glyph is refused while one of its ancestors is visiting it.</summary>
-    private static bool Visit(Walk walk, int node, uint gid)
-    {
-        for (int i = 0; i < node; i++)
-            if (walk.Path[i] == gid) return false;
-        walk.Path[node] = gid;
         return true;
     }
 

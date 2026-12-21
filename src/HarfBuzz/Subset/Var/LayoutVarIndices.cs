@@ -2,6 +2,7 @@
 // generate_varstore_inner_maps (hb-subset-plan-var.cc) and the collect_variation_indices methods of
 // GDEF (LigCaretList), GPOS (ValueFormat, Anchor, MarkArray, AnchorMatrix, LigatureArray, every
 // subtable) and Device.
+using HarfBuzz.OT.Var;
 using HarfBuzz.OT;
 using HarfBuzz.OT.Layout;
 using HarfBuzz.Subset.Layout;

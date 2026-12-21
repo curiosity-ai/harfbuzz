@@ -1,6 +1,7 @@
 // Port of cff2_instancing_plan_t (hb-subset-cff2.cc): CFF2 partial instancing. Each VarData is instanced
 // once with identity delta rows; the surviving tuples' delta columns map a blend's old per-region deltas onto
 // the new regions, and the old region scalars at the new default fold the pinned-away part into the default.
+using HarfBuzz.OT.Var;
 using HarfBuzz.Subset.Var;
 
 namespace HarfBuzz.Subset.Cff;

@@ -1,6 +1,7 @@
 // Port of hb-subset-cff2.cc (without partial or full instancing, nor the CFF1 downgrade), the parts of
 // hb-ot-cff2-table.hh the subsetter uses (accelerator_templ_t with the subset private dict opset) and the
 // charstring interpreter of hb-cff2-interp-cs.hh (cff2_cs_interp_env_t, cff2_cs_opset_t, blend_arg_t).
+using HarfBuzz.OT.Var;
 using HarfBuzz.OT;
 using HarfBuzz.Subset.Var;
 

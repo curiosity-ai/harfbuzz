@@ -1,6 +1,7 @@
 // Port of COLR / CPAL subsetting (OT/Color/COLR/COLR.hh, colrv1-closure.hh, OT/Color/CPAL/CPAL.hh) and of
 // the COLR closure of hb-subset-plan.cc (_colr_closure, remap_colrv1_delta_set_index_indices).
 // Partial instancing of COLRv1 is not ported: with normalized coordinates the table is dropped.
+using HarfBuzz.OT.Var;
 using HarfBuzz.OT;
 using HarfBuzz.Subset.Var;
 using static HarfBuzz.Subset.Layout.LayoutSubset;

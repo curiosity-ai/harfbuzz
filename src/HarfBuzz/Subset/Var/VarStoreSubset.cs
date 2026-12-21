@@ -1,5 +1,6 @@
 // Port of the subset/serialize parts of ItemVariationStore, VarData, VarRegionList and DeltaSetIndexMap
 // (hb-ot-layout-common.hh) and of hb_inc_bimap_t (hb-bimap.hh).
+using HarfBuzz.OT.Var;
 using HarfBuzz.OT;
 
 namespace HarfBuzz.Subset.Var;
@@ -59,54 +60,6 @@ internal sealed class IncBimap
     public uint Backward(uint rhs) => rhs < (uint)_back.Count ? _back[(int)rhs] : 0xFFFFFFFF;
 
     public IEnumerable<uint> Keys => _forward.Keys;
-}
-
-/// <summary>Reads of ItemVariationStore / VarData / VarRegionList over a table at absolute offsets.</summary>
-internal static class VarStoreReader
-{
-    public static int Regions(ReadOnlySpan<byte> t, int ivs) => ivs == 0 || R.U32(t, ivs + 2) == 0 ? 0 : ivs + (int)R.U32(t, ivs + 2);
-
-    public static int DataSetCount(ReadOnlySpan<byte> t, int ivs) => ivs == 0 ? 0 : R.U16(t, ivs + 6);
-
-    public static int DataSet(ReadOnlySpan<byte> t, int ivs, int i)
-    {
-        if (ivs == 0 || i >= DataSetCount(t, ivs)) return 0;
-        uint o = R.U32(t, ivs + 8 + (i * 4));
-        return o == 0 ? 0 : ivs + (int)o;
-    }
-
-    public static int RegionCount(ReadOnlySpan<byte> t, int regions) => regions == 0 ? 0 : R.U16(t, regions + 2);
-
-    public static int RegionAxisCount(ReadOnlySpan<byte> t, int regions) => regions == 0 ? 0 : R.U16(t, regions);
-
-    public static int ItemCount(ReadOnlySpan<byte> t, int vd) => vd == 0 ? 0 : R.U16(t, vd);
-
-    public static int WordCount(ReadOnlySpan<byte> t, int vd) => vd == 0 ? 0 : R.U16(t, vd + 2) & 0x7FFF;
-
-    public static bool LongWords(ReadOnlySpan<byte> t, int vd) => vd != 0 && (R.U16(t, vd + 2) & 0x8000) != 0;
-
-    public static int RegionIndexCount(ReadOnlySpan<byte> t, int vd) => vd == 0 ? 0 : R.U16(t, vd + 4);
-
-    public static uint RegionIndex(ReadOnlySpan<byte> t, int vd, int i) => R.U16(t, vd + 6 + (i * 2));
-
-    public static int RowSize(ReadOnlySpan<byte> t, int vd) => (WordCount(t, vd) + RegionIndexCount(t, vd)) * (LongWords(t, vd) ? 2 : 1);
-
-    public static int DeltaBytes(ReadOnlySpan<byte> t, int vd) => vd + 6 + (RegionIndexCount(t, vd) * 2);
-
-    /// <summary><c>VarData::get_item_delta_fast</c>.</summary>
-    public static int GetItemDeltaFast(ReadOnlySpan<byte> t, int vd, uint item, int region, int deltaBytes, int rowSize)
-    {
-        if (item >= (uint)ItemCount(t, vd) || region >= RegionIndexCount(t, vd)) return 0;
-        int p = deltaBytes + ((int)item * rowSize);
-        int wordCount = WordCount(t, vd);
-        if (LongWords(t, vd))
-        {
-            if (region < wordCount) return R.I32(t, p + (4 * region));
-            return R.I16(t, p + (4 * wordCount) + (2 * (region - wordCount)));
-        }
-        if (region < wordCount) return R.I16(t, p + (2 * region));
-        return (sbyte)R.U8(t, p + (2 * wordCount) + (region - wordCount));
-    }
 }
 
 internal static class VarStoreSubset

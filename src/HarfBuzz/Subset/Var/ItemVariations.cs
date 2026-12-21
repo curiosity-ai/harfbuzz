@@ -2,6 +2,7 @@
 // VarRegionList / VarData / ItemVariationStore serializers (hb-ot-layout-common.hh): an
 // ItemVariationStore is decompiled into column (region) tuples, instanced like tuple variations,
 // and rebuilt into a (by default optimized) store with a map from old to new VarIdxes.
+using HarfBuzz.OT.Var;
 using HarfBuzz.OT;
 
 namespace HarfBuzz.Subset.Var;

@@ -18,9 +18,6 @@ public sealed unsafe class SubsetDifferentialTests
          "head", "STAT", "hhea", "vhea", "loca", "CBDT", "cvt ",
          "GLYF", "HMTX", "VMTX", "MAXP", "LOCA", "HHEA", "VHEA", "GVAR"];
 
-    // Fonts whose subsets differ for a reason other than sanitizing: context-format6.ttf has a beyond-64k
-    // (MediumTypes) ContextFormat6 GSUB subtable, which 15.2 subsets and the port does not (TODO.md).
-    private static readonly string[] KnownDifferent = ["context-format6.ttf"];
 
     private static int Seed => int.TryParse(Environment.GetEnvironmentVariable("HB_NATIVE_SEED"), CultureInfo.InvariantCulture, out int s) ? s : 1;
 
@@ -44,8 +41,7 @@ public sealed unsafe class SubsetDifferentialTests
         string? filter = Environment.GetEnvironmentVariable("HB_SUBSET_DIFF_FILTER");
         foreach (string path in Fonts())
         {
-            if ((!string.IsNullOrEmpty(filter) && !path.Contains(filter, StringComparison.Ordinal)) ||
-                KnownDifferent.Contains(Path.GetFileName(path)))
+            if (!string.IsNullOrEmpty(filter) && !path.Contains(filter, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -137,7 +133,12 @@ public sealed unsafe class SubsetDifferentialTests
     internal static IEnumerable<string> Fonts()
     {
         string root = FontCorpus.ReferencesRoot;
-        foreach (string dir in new[] { Path.Combine(root, "test", "subset", "data", "fonts"), Path.Combine(root, "test", "api", "fonts") })
+        // HB_SUBSET_DIFF_DIRS (path-list) replaces the corpus, e.g. with fonts converted to the beyond-64k formats
+        // (scripts/beyond64k/mksubset.py).
+        string[] dirs = Environment.GetEnvironmentVariable("HB_SUBSET_DIFF_DIRS") is { Length: > 0 } extra
+            ? extra.Split(Path.PathSeparator)
+            : [Path.Combine(root, "test", "subset", "data", "fonts"), Path.Combine(root, "test", "api", "fonts")];
+        foreach (string dir in dirs)
         {
             foreach (string path in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal))
             {

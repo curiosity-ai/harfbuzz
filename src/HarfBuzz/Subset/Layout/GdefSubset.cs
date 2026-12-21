@@ -8,7 +8,26 @@ namespace HarfBuzz.Subset.Layout;
 
 internal static class GdefSubset
 {
-    public static int MarkGlyphSetsDef(ReadOnlySpan<byte> t) => R.U32(t, 0) >= 0x00010002 ? RootOff16(t, 12) : 0;
+    /// <summary><c>get_mark_glyph_sets</c>: markGlyphSetsDef2 of a version 1.4 table when set.</summary>
+    public static int MarkGlyphSetsDef(ReadOnlySpan<byte> t)
+    {
+        uint version = R.U32(t, 0);
+        if (version < 0x00010002) return 0;
+        if (version >= 0x00010004 && RootOff32(t, 34) != 0) return RootOff32(t, 34);
+        return RootOff16(t, 12);
+    }
+
+    /// <summary>The LigCaretList (ligCaretList2 of a version 1.4 table when set) and its types.</summary>
+    public static int LigCaretList(ReadOnlySpan<byte> t, out Ty ty)
+    {
+        ty = Ty.Small;
+        if (R.U32(t, 0) >= 0x00010004 && RootOff32(t, 26) != 0)
+        {
+            ty = Ty.Medium;
+            return RootOff32(t, 26);
+        }
+        return RootOff16(t, 8);
+    }
 
     /// <summary><c>remap_varidx_after_instantiation</c>.</summary>
     internal static void RemapVaridxAfterInstantiation(Dictionary<uint, uint> varidxMap, Dictionary<uint, (uint NewIdx, int Delta)> map)
@@ -50,7 +69,11 @@ internal static class GdefSubset
         if (version >= 0x00010002 && s.Embed(t.Slice(12, 2)) < 0) return false;
         Serializer.Snapshot snapshotVersion2 = s.TakeSnapshot();
         if (version >= 0x00010003 && s.Embed(t.Slice(14, 4)) < 0) return false;
-        // Version 1.4 (32-bit offsets) is written back as 1.3 at most: its 24-bit formats are not subset here.
+        // Version 1.4: the header grows to get_size () (the five Offset32s), and is written as 1.4 when the source
+        // sets one of them.
+        bool useV14 = version >= 0x00010004 &&
+            (R.U32(t, 18) != 0 || R.U32(t, 22) != 0 || R.U32(t, 26) != 0 || R.U32(t, 30) != 0 || R.U32(t, 34) != 0);
+        if (version >= 0x00010004 && !s.ExtendSize(outp, 38)) return false;
         bool subsetVarstore = false;
         int varstoreIndex = -1;
         if (version >= 0x00010003)
@@ -81,8 +104,8 @@ internal static class GdefSubset
                 (subsetVarstore, varstoreIndex) = Var.GdefVarStore.Subset(c, arr, VarStore(t), outp + 14);
             }
         }
-        s.PutU32(outp, version >= 0x00010004 ? 0x00010003 : version);
-        if (!subsetVarstore && version >= 0x00010002) s.Revert(snapshotVersion2);
+        s.PutU32(outp, version);
+        if (!subsetVarstore && version >= 0x00010002 && !useV14) s.Revert(snapshotVersion2);
         if (!subsetVarstore)
         {
             if (version >= 0x00010003 && s.Length >= 18) s.PutU32(outp + 14, 0);
@@ -91,10 +114,11 @@ internal static class GdefSubset
 
         bool subsetMarkGlyphSetsDef = false;
         if (version >= 0x00010002)
-            subsetMarkGlyphSetsDef = SerializeSubset(s, outp + 12, 2, MarkGlyphSetsDef(t), o => MarkGlyphSetsSubset(c, arr, o));
+            subsetMarkGlyphSetsDef = Pick(12, 34, o => MarkGlyphSetsSubset(c, arr, o));
 
         uint minor;
-        if (subsetVarstore) minor = 3;
+        if (useV14) minor = 4;
+        else if (subsetVarstore) minor = 3;
         else if (subsetMarkGlyphSetsDef) minor = 2;
         else
         {
@@ -103,14 +127,29 @@ internal static class GdefSubset
         }
         s.PutU32(outp, 0x00010000 | minor);
 
-        bool subsetGlyphClassDef = SerializeSubset(s, outp + 4, 2, RootOff16(t, 4), o => ClassDefSubset(c, arr, o, null, false, true));
-        bool subsetAttachList = SerializeSubset(s, outp + 6, 2, RootOff16(t, 6), o => AttachListSubset(c, arr, o));
-        bool subsetMarkAttachClassDef = SerializeSubset(s, outp + 10, 2, RootOff16(t, 10), o => ClassDefSubset(c, arr, o, null, false, true));
-        bool subsetLigCaretList = SerializeSubset(s, outp + 8, 2, RootOff16(t, 8), o => LigCaretListSubset(c, arr, o));
+        bool subsetGlyphClassDef = Pick(4, 18, o => ClassDefSubset(c, arr, o, null, false, true));
+        bool subsetAttachList = Pick(6, 22, o => AttachListSubset(c, arr, o));
+        bool subsetMarkAttachClassDef = Pick(10, 30, o => ClassDefSubset(c, arr, o, null, false, true));
+        bool subsetLigCaretList = useV14 && RootOff32(t, 26) != 0
+            ? Pick(8, 26, o => LigCaretListSubset(c, arr, o, Ty.Medium))
+            : Pick(8, 26, o => LigCaretListSubset(c, arr, o, Ty.Small));
 
         if (subsetVarstore && varstoreIndex != -1) s.RepackLast(varstoreIndex);
 
         uint outVersion = 0x00010000 | minor;
+
+        // A field and its version 1.4 Offset32 counterpart: the 32-bit one when the output is 1.4 and the source sets it
+        // (the 16-bit one is zeroed), else the 16-bit one (and a 1.4 output's 32-bit one is zeroed).
+        bool Pick(int at16, int at32, Func<int, bool> subset)
+        {
+            if (useV14 && RootOff32(arr, at32) != 0)
+            {
+                s.PutU16(outp + at16, 0);
+                return SerializeSubset(s, outp + at32, 4, RootOff32(arr, at32), subset);
+            }
+            if (useV14) s.PutU32(outp + at32, 0);
+            return SerializeSubset(s, outp + at16, 2, RootOff16(arr, at16), subset);
+        }
         return subsetGlyphClassDef || subsetAttachList || subsetLigCaretList || subsetMarkAttachClassDef ||
                (outVersion >= 0x00010002 && subsetMarkGlyphSetsDef) ||
                (outVersion >= 0x00010003 && subsetVarstore);
@@ -138,25 +177,26 @@ internal static class GdefSubset
         return newCoverage.Count > 0;
     }
 
-    private static bool LigCaretListSubset(SubsetContext c, byte[] t, int lcl)
+    /// <summary><c>LigCaretList&lt;Types&gt;::subset</c> (MediumTypes: an Offset32 coverage and a 24-bit array of 24-bit offsets).</summary>
+    private static bool LigCaretListSubset(SubsetContext c, byte[] t, int lcl, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(4);
+        int outp = s.AllocateSize(ty.L + ty.W);
         if (outp < 0) return false;
-        int cov = Off16(t, lcl, 0);
-        int count = R.U16(t, lcl + 2);
+        int cov = ty.LOff(t, lcl, 0);
+        int count = (int)ty.V(t, lcl + ty.L);
         List<uint> newCoverage = [];
         uint len = 0;
         foreach ((uint g, int i) in ZipCoverage(t, cov, count))
         {
             if (!glyphset.Contains(g)) continue;
-            int lg = Off16(t, lcl, 4 + (i * 2));
-            if (!SubsetOffsetArrayAppend(s, outp + 2, ref len, 2, lg, o => LigGlyphSubset(c, t, o))) continue;
+            int lg = ty.Off(t, lcl, ty.L + ty.W + (i * ty.W));
+            if (!SubsetOffsetArrayAppend(s, outp + ty.L, ref len, ty.W, lg, o => LigGlyphSubset(c, t, o), ty.W)) continue;
             newCoverage.Add(GsubSubset.Map(plan, g));
         }
-        CoverageSerializeSerialize(s, outp, newCoverage);
+        CoverageSerializeSerialize(s, outp, newCoverage, ty.L);
         return newCoverage.Count > 0;
     }
 

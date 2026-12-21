@@ -15,12 +15,23 @@ internal static class GposSubset
         int format = R.U16(t, sub);
         switch (type)
         {
-            case 1: return format switch { 1 => SinglePosFormat1(c, t, sub), 2 => SinglePosFormat2(c, t, sub), _ => true };
-            case 2: return format switch { 1 => PairPosFormat1(c, t, sub), 2 => PairPosFormat2(c, t, sub), _ => true };
-            case 3: return format == 1 ? CursivePosFormat1(c, t, sub) : true;
-            case 4: return format == 1 ? MarkBasePosFormat1(c, t, sub) : true;
-            case 5: return format == 1 ? MarkLigPosFormat1(c, t, sub) : true;
-            case 6: return format == 1 ? MarkBasePosFormat1(c, t, sub) : true; // MarkMarkPos has the same layout
+            // The beyond-64k formats (MediumTypes) are the same subsetters with other field sizes.
+            case 1: return format switch
+            {
+                1 or 3 => SinglePosFormat1(c, t, sub, Ty.Of(format == 3)),
+                2 or 4 => SinglePosFormat2(c, t, sub, Ty.Of(format == 4)),
+                _ => true,
+            };
+            case 2: return format switch
+            {
+                1 or 3 => PairPosFormat1(c, t, sub, Ty.Of(format == 3)),
+                2 or 4 => PairPosFormat2(c, t, sub, Ty.Of(format == 4)),
+                _ => true,
+            };
+            case 3: return format is 1 or 2 ? CursivePosFormat1(c, t, sub, Ty.Of(format == 2)) : true;
+            case 4: return format is 1 or 2 ? MarkBasePosFormat1(c, t, sub, Ty.Of(format == 2), markMark: false) : true;
+            case 5: return format is 1 or 2 ? MarkLigPosFormat1(c, t, sub, Ty.Of(format == 2)) : true;
+            case 6: return format is 1 or 2 ? MarkBasePosFormat1(c, t, sub, Ty.Of(format == 2), markMark: true) : true;
             case 7: return ContextSubset.Context(c, t, sub);
             case 8: return ContextSubset.ChainContext(c, t, sub);
             case 9: return format == 1 ? GsubSubset.ExtensionSubset(c, t, sub, (o, ty) => SubtableSubset(c, t, o, ty)) : true;
@@ -252,44 +263,46 @@ internal static class GposSubset
         return 0;
     }
 
-    private static bool SinglePosFormat1(SubsetContext c, byte[] t, int sub)
+    private static bool SinglePosFormat1(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        int cov = Off16(t, sub, 2);
-        uint valueFormat = R.U16(t, sub + 4);
+        int cov = ty.LOff(t, sub, 2);
+        uint valueFormat = R.U16(t, sub + 2 + ty.L);
+        int values = sub + 4 + ty.L;
         if (!c.CheckOps(CoverageSet.RecordCount(t, cov))) return false;
         Set intersection = new();
         CoverageSet.IntersectSet(t, cov, glyphset, intersection);
         if (!c.CheckOps(intersection.Population)) return false;
         uint newFormat = valueFormat;
         if (plan.HasNormalizedCoords)
-            newFormat = EffectiveFormat(valueFormat, t, sub + 6, false, false, sub, plan.LayoutVariationIdxDeltaMap);
+            newFormat = EffectiveFormat(valueFormat, t, values, false, false, sub, plan.LayoutVariationIdxDeltaMap);
         else if ((plan.Flags & SubsetFlags.NoHinting) != 0)
         {
             NoHintingFormat(plan, out bool strip);
-            newFormat = EffectiveFormat(valueFormat, t, sub + 6, strip, true, sub, null);
+            newFormat = EffectiveFormat(valueFormat, t, values, strip, true, sub, null);
         }
         List<(uint, int)> it = [];
-        foreach (uint g in intersection) it.Add((GsubSubset.Map(plan, g), sub + 6));
+        foreach (uint g in intersection) it.Add((GsubSubset.Map(plan, g), values));
         bool ret = it.Count > 0;
         SinglePosSerialize(c, t, sub, valueFormat, it, newFormat);
         return ret;
     }
 
-    private static bool SinglePosFormat2(SubsetContext c, byte[] t, int sub)
+    private static bool SinglePosFormat2(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        int cov = Off16(t, sub, 2);
-        uint valueFormat = R.U16(t, sub + 4);
-        int valueCount = R.U16(t, sub + 6);
+        int cov = ty.LOff(t, sub, 2);
+        uint valueFormat = R.U16(t, sub + 2 + ty.L);
+        int valueCount = (int)ty.V(t, sub + 4 + ty.L);
+        int values = sub + 4 + ty.L + ty.W;
         int subLength = Len(valueFormat);
         List<(uint, int)> it = [];
         foreach ((uint g, int i) in ZipCoverage(t, cov, valueCount))
         {
             if (!glyphset.Contains(g)) continue;
-            it.Add((GsubSubset.Map(plan, g), sub + 8 + (i * subLength * 2)));
+            it.Add((GsubSubset.Map(plan, g), values + (i * subLength * 2)));
         }
         uint newFormat;
         if (plan.HasNormalizedCoords)
@@ -337,7 +350,8 @@ internal static class GposSubset
         Dictionary<uint, (uint, int)> map = ctx.Plan.LayoutVariationIdxDeltaMap;
         List<uint> glyphs = new(it.Count);
         foreach (var x in it) glyphs.Add(x.Gid);
-        int offW = big ? 3 : 2;
+        // SinglePosFormat1_3 / 2_4<MediumTypes>: an Offset32 coverage and a 24-bit valueCount.
+        int offW = big ? 4 : 2;
         if (format is 1 or 3)
         {
             int o = c.AllocateSize(offW + 2);
@@ -360,114 +374,125 @@ internal static class GposSubset
 
     // ---- PairPos ----
 
-    private static bool PairPosFormat1(SubsetContext c, byte[] t, int sub)
+    /// <summary>
+    /// <c>PairPosFormat1_3&lt;Types&gt;::subset</c>: Types::LOffset coverage, a Types::ArrayOf Types::Offset pair sets.
+    /// </summary>
+    private static bool PairPosFormat1(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(10);
+        int L = ty.L, arr = 6 + L;
+        int outp = s.AllocateSize(arr + ty.W);
         if (outp < 0) return false;
-        s.PutU16(outp, 1);
-        uint vf0 = R.U16(t, sub + 4), vf1 = R.U16(t, sub + 6);
-        int cov = Off16(t, sub, 2);
-        int count = R.U16(t, sub + 8);
+        s.PutU16(outp, R.U16(t, sub));
+        uint vf0 = R.U16(t, sub + 2 + L), vf1 = R.U16(t, sub + 4 + L);
+        int cov = ty.LOff(t, sub, 2);
+        int count = (int)ty.V(t, sub + arr);
         List<(uint, int)> zipped = ZipCoverage(t, cov, count);
         (uint, uint) newFormats = (vf0, vf1);
         if (plan.HasNormalizedCoords)
-            newFormats = PairPos1EffectiveFormats(t, sub, zipped, glyphset, vf0, vf1, false, false, plan.LayoutVariationIdxDeltaMap);
+            newFormats = PairPos1EffectiveFormats(t, sub, ty, zipped, glyphset, vf0, vf1, false, false, plan.LayoutVariationIdxDeltaMap);
         else if ((plan.Flags & SubsetFlags.NoHinting) != 0)
         {
             NoHintingFormat(plan, out bool strip);
-            newFormats = PairPos1EffectiveFormats(t, sub, zipped, glyphset, vf0, vf1, strip, true, null);
+            newFormats = PairPos1EffectiveFormats(t, sub, ty, zipped, glyphset, vf0, vf1, strip, true, null);
         }
-        s.PutU16(outp + 4, newFormats.Item1);
-        s.PutU16(outp + 6, newFormats.Item2);
+        s.PutU16(outp + 2 + L, newFormats.Item1);
+        s.PutU16(outp + 4 + L, newFormats.Item2);
         List<uint> newCoverage = [];
         uint len = 0;
         foreach ((uint g, int i) in zipped)
         {
             if (!glyphset.Contains(g)) continue;
-            int ps = Off16(t, sub, 10 + (i * 2));
-            if (!SubsetOffsetArrayAppend(s, outp + 8, ref len, 2, ps, o => PairSetSubset(c, t, o, vf0, vf1, newFormats.Item1, newFormats.Item2)))
+            int ps = ty.Off(t, sub, arr + ty.W + (i * ty.W));
+            if (!SubsetOffsetArrayAppend(s, outp + arr, ref len, ty.W, ps, o => PairSetSubset(c, t, o, ty, vf0, vf1, newFormats.Item1, newFormats.Item2), ty.W))
                 continue;
             newCoverage.Add(GsubSubset.Map(plan, g));
         }
-        CoverageSerializeSerialize(s, outp + 2, newCoverage);
+        CoverageSerializeSerialize(s, outp + 2, newCoverage, L);
         return newCoverage.Count > 0;
     }
 
-    private static (uint, uint) PairPos1EffectiveFormats(byte[] t, int sub, List<(uint, int)> zipped, Set glyphset, uint vf0, uint vf1,
+    private static (uint, uint) PairPos1EffectiveFormats(byte[] t, int sub, Ty ty, List<(uint, int)> zipped, Set glyphset, uint vf0, uint vf1,
         bool stripHints, bool stripEmpty, Dictionary<uint, (uint, int)>? map)
     {
         uint f1 = 0, f2 = 0;
         int len1 = Len(vf0), len2 = Len(vf1);
-        int recordSize = 2 + ((len1 + len2) * 2);
+        int recordSize = ty.W + ((len1 + len2) * 2);
+        int arr = 6 + ty.L;
         foreach ((uint g, int i) in zipped)
         {
             if (!glyphset.Contains(g)) continue;
-            int ps = Off16(t, sub, 10 + (i * 2));
-            int n = U16(t, ps, 0);
+            int ps = ty.Off(t, sub, arr + ty.W + (i * ty.W));
+            int n = ps <= 0 ? 0 : (int)ty.V(t, ps);
             for (int k = 0; k < n; k++)
             {
-                int rec = ps + 2 + (k * recordSize);
-                if (!glyphset.Contains(R.U16(t, rec))) continue;
-                f1 |= EffectiveFormat(vf0, t, rec + 2, stripHints, stripEmpty, ps, map);
-                f2 |= EffectiveFormat(vf1, t, rec + 2 + (len1 * 2), stripHints, stripEmpty, ps, map);
+                int rec = ps + ty.W + (k * recordSize);
+                if (!glyphset.Contains(ty.V(t, rec))) continue;
+                f1 |= EffectiveFormat(vf0, t, rec + ty.W, stripHints, stripEmpty, ps, map);
+                f2 |= EffectiveFormat(vf1, t, rec + ty.W + (len1 * 2), stripHints, stripEmpty, ps, map);
             }
             if (map is null && f1 == vf0 && f2 == vf1) break;
         }
         return (f1, f2);
     }
 
-    private static bool PairSetSubset(SubsetContext c, byte[] t, int ps, uint vf0, uint vf1, uint nf0, uint nf1)
+    /// <summary><c>PairSet&lt;Types&gt;::subset</c>: a Types::HBUINT count of records led by a Types::HBGlyphID.</summary>
+    private static bool PairSetSubset(SubsetContext c, byte[] t, int ps, Ty ty, uint vf0, uint vf1, uint nf0, uint nf1)
     {
         Serializer s = c.Serializer;
         SubsetPlan plan = c.Plan;
         Serializer.Snapshot snap = s.TakeSnapshot();
-        int outp = s.AllocateSize(2);
+        int outp = s.AllocateSize(ty.W);
         if (outp < 0) return false;
         Set glyphset = plan.GlyphsetGsub;
         int len1 = Len(vf0), len2 = Len(vf1);
-        int recordSize = 2 + ((len1 + len2) * 2);
-        int count = R.U16(t, ps);
+        int recordSize = ty.W + ((len1 + len2) * 2);
+        int count = (int)ty.V(t, ps);
         uint num = 0;
         Dictionary<uint, (uint, int)> map = plan.LayoutVariationIdxDeltaMap;
         for (int i = 0; i < count; i++)
         {
-            int rec = ps + 2 + (i * recordSize);
-            uint second = R.U16(t, rec);
+            int rec = ps + ty.W + (i * recordSize);
+            uint second = ty.V(t, rec);
             if (!glyphset.Contains(second)) continue;
-            int o = s.AllocateSize(2);
+            int o = s.AllocateSize(ty.W);
             if (o < 0) continue;
-            s.PutU16(o, GsubSubset.Map(plan, second));
-            CopyValues(s, vf0, nf0, t, ps, rec + 2, map);
-            CopyValues(s, vf1, nf1, t, ps, rec + 2 + (len1 * 2), map);
+            s.PutW(o, ty.W, GsubSubset.Map(plan, second));
+            CopyValues(s, vf0, nf0, t, ps, rec + ty.W, map);
+            CopyValues(s, vf1, nf1, t, ps, rec + ty.W + (len1 * 2), map);
             num++;
         }
-        s.PutU16(outp, num);
+        s.PutW(outp, ty.W, num);
         if (num == 0) s.Revert(snap);
         return num > 0;
     }
 
-    private static bool PairPosFormat2(SubsetContext c, byte[] t, int sub)
+    /// <summary>
+    /// <c>PairPosFormat2_4&lt;Types&gt;::subset</c>: Types::LOffset coverage and class defs (value formats and 16-bit class
+    /// counts between them).
+    /// </summary>
+    private static bool PairPosFormat2(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(16);
+        int L = ty.L;
+        int outp = s.AllocateSize(10 + (3 * L));
         if (outp < 0) return false;
-        s.PutU16(outp, 2);
-        int cov = Off16(t, sub, 2);
-        uint vf1 = R.U16(t, sub + 4), vf2 = R.U16(t, sub + 6);
-        int cd1 = Off16(t, sub, 8), cd2 = Off16(t, sub, 10);
-        uint class1Count = R.U16(t, sub + 12), class2Count = R.U16(t, sub + 14);
-        int values = sub + 16;
+        s.PutU16(outp, R.U16(t, sub));
+        int cov = ty.LOff(t, sub, 2);
+        uint vf1 = R.U16(t, sub + 2 + L), vf2 = R.U16(t, sub + 4 + L);
+        int cd1 = ty.LOff(t, sub, 6 + L), cd2 = ty.LOff(t, sub, 6 + (2 * L));
+        uint class1Count = R.U16(t, sub + 6 + (3 * L)), class2Count = R.U16(t, sub + 8 + (3 * L));
+        int values = sub + 10 + (3 * L);
 
         Dictionary<uint, uint> klass1Map = [];
-        SerializeSubset(s, outp + 8, 2, cd1, o => ClassDefSubset(c, t, o, klass1Map, true, true, cov));
-        s.PutU16(outp + 12, (uint)klass1Map.Count);
+        SerializeSubset(s, outp + 6 + L, L, cd1, o => ClassDefSubset(c, t, o, klass1Map, true, true, cov));
+        s.PutU16(outp + 6 + (3 * L), (uint)klass1Map.Count);
         Dictionary<uint, uint> klass2Map = [];
-        SerializeSubset(s, outp + 10, 2, cd2, o => ClassDefSubset(c, t, o, klass2Map, true, false));
-        s.PutU16(outp + 14, (uint)klass2Map.Count);
+        SerializeSubset(s, outp + 6 + (2 * L), L, cd2, o => ClassDefSubset(c, t, o, klass2Map, true, false));
+        s.PutU16(outp + 8 + (3 * L), (uint)klass2Map.Count);
 
         int len1 = Len(vf1), len2 = Len(vf2);
         int recordSize = len1 + len2;
@@ -495,8 +520,8 @@ internal static class GposSubset
             NoHintingFormat(plan, out bool strip);
             newFormats = Effective(strip, true, null);
         }
-        s.PutU16(outp + 4, newFormats.Item1);
-        s.PutU16(outp + 6, newFormats.Item2);
+        s.PutU16(outp + 2 + L, newFormats.Item1);
+        s.PutU16(outp + 4 + L, newFormats.Item2);
 
         List<uint> class2Idxs = [];
         for (uint b = 0; b < class2Count; b++) if (klass2Map.ContainsKey(b)) class2Idxs.Add(b);
@@ -511,51 +536,57 @@ internal static class GposSubset
                 CopyValues(s, vf2, newFormats.Item2, t, sub, values + ((idx + len1) * 2), vmap);
             }
         }
-        bool ret = SerializeSubset(s, outp + 2, 2, cov, o => CoverageSubset(c, t, o));
+        bool ret = SerializeSubset(s, outp + 2, L, cov, o => CoverageSubset(c, t, o));
         return klass1Map.Count > 0 && klass2Map.Count > 0 && ret;
     }
 
     // ---- CursivePos ----
 
-    private static bool CursivePosFormat1(SubsetContext c, byte[] t, int sub)
+    /// <summary>
+    /// <c>CursivePosFormat1_2&lt;Types&gt;::subset</c>: Types::LOffset coverage, a Types::ArrayOf entry/exit records of two
+    /// Types::Offset anchors (from the subtable).
+    /// </summary>
+    private static bool CursivePosFormat1(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        int cov = Off16(t, sub, 2);
-        int count = R.U16(t, sub + 4);
+        int W = ty.W, arr = 2 + ty.L;
+        int cov = ty.LOff(t, sub, 2);
+        int count = (int)ty.V(t, sub + arr);
         List<(uint, int)> it = [];
         foreach ((uint g, int i) in ZipCoverage(t, cov, count))
         {
             if (!glyphset.Contains(g)) continue;
-            it.Add((GsubSubset.Map(plan, g), sub + 6 + (i * 4)));
+            it.Add((GsubSubset.Map(plan, g), sub + arr + W + (i * 2 * W)));
         }
         bool ret = it.Count > 0;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(6);
+        int outp = s.AllocateSize(arr + W);
         if (outp < 0) return ret;
         s.PutU16(outp, R.U16(t, sub));
-        s.PutU16(outp + 4, (uint)it.Count);
+        s.PutW(outp + arr, W, (uint)it.Count);
         foreach ((_, int rec) in it)
         {
-            int o = s.Embed(R.Slice(t, rec, 4));
+            int o = s.Embed(R.Slice(t, rec, 2 * W));
             if (o < 0) break;
-            SerializeSubset(s, o, 2, Off16(t, sub, rec - sub), x => AnchorSubset(c, t, x));
-            SerializeSubset(s, o + 2, 2, Off16(t, sub, rec + 2 - sub), x => AnchorSubset(c, t, x));
+            SerializeSubset(s, o, W, ty.Off(t, sub, rec - sub), x => AnchorSubset(c, t, x));
+            SerializeSubset(s, o + W, W, ty.Off(t, sub, rec + W - sub), x => AnchorSubset(c, t, x));
         }
         List<uint> glyphs = [];
         foreach ((uint g, _) in it) glyphs.Add(g);
-        CoverageSerializeSerialize(s, outp + 2, glyphs);
+        CoverageSerializeSerialize(s, outp + 2, glyphs, ty.L);
         return ret;
     }
 
     // ---- Mark attachment ----
 
-    internal static Dictionary<uint, uint> MarkclassClosureAndRemapIndexes(byte[] t, int markCoverage, int markArray, Set glyphset)
+    /// <summary><c>Markclass_closure_and_remap_indexes</c> over a MarkArray of <paramref name="ty"/> (count and anchor offsets Types::size).</summary>
+    internal static Dictionary<uint, uint> MarkclassClosureAndRemapIndexes(byte[] t, int markCoverage, int markArray, Set glyphset, Ty ty)
     {
         Set origClasses = new();
-        int count = U16(t, markArray, 0);
+        int count = markArray <= 0 ? 0 : (int)ty.V(t, markArray);
         foreach ((uint g, int i) in ZipCoverage(t, markCoverage, count))
-            if (glyphset.Contains(g)) origClasses.Add(R.U16(t, markArray + 2 + (i * 4)));
+            if (glyphset.Contains(g)) origClasses.Add(R.U16(t, markArray + ty.W + (i * (2 + ty.W))));
         Dictionary<uint, uint> map = [];
         uint idx = 0;
         foreach (uint k in origClasses)
@@ -566,34 +597,36 @@ internal static class GposSubset
         return map;
     }
 
-    /// <summary><c>MarkArray::subset</c>.</summary>
-    private static bool MarkArraySubset(SubsetContext c, byte[] t, int markArray, int markCoverage, Dictionary<uint, uint> klassMapping)
+    /// <summary><c>MarkArray&lt;Types&gt;::subset</c>: a Types::ArrayOf records of a 16-bit class and a Types::Offset anchor.</summary>
+    private static bool MarkArraySubset(SubsetContext c, byte[] t, int markArray, int markCoverage, Dictionary<uint, uint> klassMapping, Ty ty)
     {
         Serializer s = c.Serializer;
         Set glyphset = c.Plan.GlyphsetGsub;
-        int outp = s.AllocateSize(2);
+        int W = ty.W;
+        int outp = s.AllocateSize(W);
         if (outp < 0) return false;
-        int count = R.U16(t, markArray);
+        int count = (int)ty.V(t, markArray);
         bool ret = false;
         uint newLength = 0;
         foreach ((uint g, int i) in ZipCoverage(t, markCoverage, count))
         {
             if (!glyphset.Contains(g)) continue;
-            int rec = markArray + 2 + (i * 4);
-            int o = s.Embed(R.Slice(t, rec, 4));
+            int rec = markArray + W + (i * (2 + W));
+            int o = s.Embed(R.Slice(t, rec, 2 + W));
             if (o >= 0)
             {
                 uint klass = R.U16(t, rec);
                 s.PutU16(o, klassMapping.TryGetValue(klass, out uint nk) ? nk : Set.Invalid);
-                ret |= SerializeSubset(s, o + 2, 2, Off16(t, markArray, rec + 2 - markArray), x => AnchorSubset(c, t, x));
+                ret |= SerializeSubset(s, o + 2, W, ty.Off(t, markArray, rec + 2 - markArray), x => AnchorSubset(c, t, x));
             }
             newLength++;
         }
-        if (!s.CheckAssignU16(outp, newLength, SerializeError.ArrayOverflow)) return false;
+        if (!s.CheckAssignW(outp, W, newLength, SerializeError.ArrayOverflow)) return false;
         return ret;
     }
 
-    private static void CollectSubsetAnchorIndexes(byte[] t, int coverage, int rows, uint classCount, int matrix, Set glyphset, SubsetPlan plan,
+    /// <summary><c>collect_subset_anchor_indexes</c> over a matrix of Types::Offset (<paramref name="w"/>) anchors at <paramref name="offsets"/>.</summary>
+    private static void CollectSubsetAnchorIndexes(byte[] t, int coverage, int rows, uint classCount, int offsets, int w, Set glyphset, SubsetPlan plan,
         Dictionary<uint, uint> klassMapping, List<uint> newCoverage, List<uint> indexes)
     {
         foreach ((uint g, int row) in ZipCoverage(t, coverage, rows))
@@ -602,7 +635,7 @@ internal static class GposSubset
             bool nonEmpty = false;
             for (uint col = 0; col < classCount; col++)
             {
-                if (klassMapping.ContainsKey(col) && R.U16(t, matrix + 2 + (int)((((uint)row * classCount) + col) * 2)) != 0)
+                if (klassMapping.ContainsKey(col) && LT.Value(t, offsets + (int)((((uint)row * classCount) + col) * (uint)w), w) != 0)
                 {
                     nonEmpty = true;
                     break;
@@ -615,91 +648,105 @@ internal static class GposSubset
         }
     }
 
-    /// <summary><c>AnchorMatrix::subset</c>.</summary>
-    private static bool AnchorMatrixSubset(SubsetContext c, byte[] t, int matrix, uint numRows, List<uint> indexIter)
+    /// <summary>
+    /// <c>AnchorMatrix&lt;Types, RowCount&gt;::subset</c>: a <paramref name="rowW"/>-byte row count and Types::Offset anchors.
+    /// </summary>
+    private static bool AnchorMatrixSubset(SubsetContext c, byte[] t, int matrix, uint numRows, List<uint> indexIter, int rowW, int w)
     {
         if (indexIter.Count == 0) return false;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(2);
+        int outp = s.AllocateSize(rowW);
         if (outp < 0) return false;
-        s.PutU16(outp, numRows);
+        s.PutW(outp, rowW, numRows);
         foreach (uint i in indexIter)
         {
-            int at = matrix + 2 + (int)(i * 2);
-            int o = s.Embed(R.Slice(t, at, 2));
+            int at = matrix + rowW + (int)(i * (uint)w);
+            int o = s.Embed(R.Slice(t, at, w));
             if (o < 0) return false;
-            SerializeSubset(s, o, 2, Off16(t, matrix, at - matrix), x => AnchorSubset(c, t, x));
+            SerializeSubset(s, o, w, OffN(t, matrix, at - matrix, w), x => AnchorSubset(c, t, x));
         }
         return true;
     }
 
-    /// <summary><c>MarkBasePosFormat1::subset</c> and <c>MarkMarkPosFormat1::subset</c> (same layout).</summary>
-    private static bool MarkBasePosFormat1(SubsetContext c, byte[] t, int sub)
+    /// <summary>
+    /// <c>MarkBasePosFormat1_2::subset</c> and <c>MarkMarkPosFormat1_2::subset</c> (same layout; MarkBase's AnchorMatrix rows
+    /// are a Types::HBUINT, MarkMark's a HBUINT16).
+    /// </summary>
+    private static bool MarkBasePosFormat1(SubsetContext c, byte[] t, int sub, Ty ty, bool markMark)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(12);
+        int L = ty.L, W = ty.W;
+        int outp = s.AllocateSize(4 + (4 * L));
         if (outp < 0) return false;
         s.PutU16(outp, R.U16(t, sub));
-        int markCoverage = Off16(t, sub, 2), baseCoverage = Off16(t, sub, 4);
-        uint classCount = R.U16(t, sub + 6);
-        int markArray = Off16(t, sub, 8), baseArray = Off16(t, sub, 10);
-        Dictionary<uint, uint> klassMapping = MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, glyphset);
+        int markCoverage = ty.LOff(t, sub, 2), baseCoverage = ty.LOff(t, sub, 2 + L);
+        uint classCount = R.U16(t, sub + 2 + (2 * L));
+        int markArray = ty.LOff(t, sub, 4 + (2 * L)), baseArray = ty.LOff(t, sub, 4 + (3 * L));
+        Dictionary<uint, uint> klassMapping = MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, glyphset, ty);
         if (klassMapping.Count == 0) return false;
-        s.PutU16(outp + 6, (uint)klassMapping.Count);
+        s.PutU16(outp + 2 + (2 * L), (uint)klassMapping.Count);
         List<uint> newCoverage = [];
-        foreach ((uint g, _) in ZipCoverage(t, markCoverage, U16(t, markArray, 0)))
+        foreach ((uint g, _) in ZipCoverage(t, markCoverage, markArray <= 0 ? 0 : (int)ty.V(t, markArray)))
             if (glyphset.Contains(g)) newCoverage.Add(GsubSubset.Map(plan, g));
-        if (!CoverageSerializeSerialize(s, outp + 2, newCoverage)) return false;
-        if (!SerializeSubset(s, outp + 8, 2, markArray, o => MarkArraySubset(c, t, o, markCoverage, klassMapping))) return false;
+        if (!CoverageSerializeSerialize(s, outp + 2, newCoverage, L)) return false;
+        if (!SerializeSubset(s, outp + 4 + (2 * L), L, markArray, o => MarkArraySubset(c, t, o, markCoverage, klassMapping, ty))) return false;
 
         newCoverage = [];
         List<uint> baseIndexes = [];
-        CollectSubsetAnchorIndexes(t, baseCoverage, U16(t, baseArray, 0), classCount, baseArray, glyphset, plan, klassMapping, newCoverage, baseIndexes);
+        int rowW = markMark ? 2 : W;
+        int rows = baseArray <= 0 ? 0 : (int)LT.Value(t, baseArray, rowW);
+        CollectSubsetAnchorIndexes(t, baseCoverage, rows, classCount, baseArray + rowW, W, glyphset, plan, klassMapping, newCoverage, baseIndexes);
         if (newCoverage.Count == 0) return false;
-        if (!CoverageSerializeSerialize(s, outp + 4, newCoverage)) return false;
-        return SerializeSubset(s, outp + 10, 2, baseArray, o => AnchorMatrixSubset(c, t, o, (uint)newCoverage.Count, baseIndexes));
+        if (!CoverageSerializeSerialize(s, outp + 2 + L, newCoverage, L)) return false;
+        return SerializeSubset(s, outp + 4 + (3 * L), L, baseArray, o => AnchorMatrixSubset(c, t, o, (uint)newCoverage.Count, baseIndexes, rowW, W));
     }
 
-    private static bool MarkLigPosFormat1(SubsetContext c, byte[] t, int sub)
+    private static bool MarkLigPosFormat1(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(12);
+        int L = ty.L;
+        int outp = s.AllocateSize(4 + (4 * L));
         if (outp < 0) return false;
         s.PutU16(outp, R.U16(t, sub));
-        int markCoverage = Off16(t, sub, 2), ligatureCoverage = Off16(t, sub, 4);
-        uint classCount = R.U16(t, sub + 6);
-        int markArray = Off16(t, sub, 8), ligatureArray = Off16(t, sub, 10);
-        Dictionary<uint, uint> klassMapping = MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, glyphset);
+        int markCoverage = ty.LOff(t, sub, 2), ligatureCoverage = ty.LOff(t, sub, 2 + L);
+        uint classCount = R.U16(t, sub + 2 + (2 * L));
+        int markArray = ty.LOff(t, sub, 4 + (2 * L)), ligatureArray = ty.LOff(t, sub, 4 + (3 * L));
+        Dictionary<uint, uint> klassMapping = MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, glyphset, ty);
         if (klassMapping.Count == 0) return false;
-        s.PutU16(outp + 6, (uint)klassMapping.Count);
+        s.PutU16(outp + 2 + (2 * L), (uint)klassMapping.Count);
         List<uint> newMarkCoverage = [];
-        foreach ((uint g, _) in ZipCoverage(t, markCoverage, U16(t, markArray, 0)))
+        foreach ((uint g, _) in ZipCoverage(t, markCoverage, markArray <= 0 ? 0 : (int)ty.V(t, markArray)))
             if (glyphset.Contains(g)) newMarkCoverage.Add(plan.MapGsubGlyph(g));
-        if (!CoverageSerializeSerialize(s, outp + 2, newMarkCoverage)) return false;
-        if (!SerializeSubset(s, outp + 8, 2, markArray, o => MarkArraySubset(c, t, o, markCoverage, klassMapping))) return false;
+        if (!CoverageSerializeSerialize(s, outp + 2, newMarkCoverage, L)) return false;
+        if (!SerializeSubset(s, outp + 4 + (2 * L), L, markArray, o => MarkArraySubset(c, t, o, markCoverage, klassMapping, ty))) return false;
         List<uint> newLigCoverage = [];
-        if (!SerializeSubset(s, outp + 10, 2, ligatureArray, o => LigatureArraySubset(c, t, o, ligatureCoverage, classCount, klassMapping, newLigCoverage)))
+        if (!SerializeSubset(s, outp + 4 + (3 * L), L, ligatureArray, o => LigatureArraySubset(c, t, o, ligatureCoverage, classCount, klassMapping, newLigCoverage, ty)))
             return false;
-        return CoverageSerializeSerialize(s, outp + 4, newLigCoverage);
+        return CoverageSerializeSerialize(s, outp + 2 + L, newLigCoverage, L);
     }
 
-    private static bool LigatureArraySubset(SubsetContext c, byte[] t, int la, int coverage, uint classCount, Dictionary<uint, uint> klassMapping, List<uint> newCoverage)
+    /// <summary>
+    /// <c>LigatureArray&lt;Types&gt;::subset</c>: a Types::ArrayOf Types::Offset to LigatureAttach (AnchorMatrix with 16-bit rows).
+    /// </summary>
+    private static bool LigatureArraySubset(SubsetContext c, byte[] t, int la, int coverage, uint classCount, Dictionary<uint, uint> klassMapping,
+        List<uint> newCoverage, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(2);
+        int W = ty.W;
+        int outp = s.AllocateSize(W);
         if (outp < 0) return false;
         bool ret = false;
-        int count = R.U16(t, la);
+        int count = (int)ty.V(t, la);
         uint len = 0;
         foreach ((uint g, int i) in ZipCoverage(t, coverage, count))
         {
             if (!plan.GlyphMapGsub.ContainsKey(g)) continue;
-            int src = Off16(t, la, 2 + (i * 2));
+            int src = ty.Off(t, la, W + (i * W));
             uint rows = U16(t, src, 0);
             bool nonEmpty = false;
             List<uint> indexes = [];
@@ -707,14 +754,14 @@ internal static class GposSubset
             {
                 if (!klassMapping.ContainsKey(index % classCount)) continue;
                 indexes.Add(index);
-                if (src != 0 && R.U16(t, src + 2 + (int)(index * 2)) != 0) nonEmpty = true;
+                if (src != 0 && LT.Value(t, src + 2 + (int)(index * (uint)W), W) != 0) nonEmpty = true;
             }
             if (!nonEmpty) continue;
             len++;
-            if (!s.ExtendSize(outp, 2 + (len * 2L))) return false;
-            s.PutU16(outp, len);
-            int o = outp + (int)(len * 2);
-            ret |= SerializeSubset(s, o, 2, src, x => AnchorMatrixSubset(c, t, x, rows, indexes));
+            if (!s.ExtendSize(outp, W + (len * (long)W))) return false;
+            s.PutW(outp, W, len);
+            int o = outp + (int)(len * W);
+            ret |= SerializeSubset(s, o, W, src, x => AnchorMatrixSubset(c, t, x, rows, indexes, 2, W));
             newCoverage.Add(plan.MapGsubGlyph(g));
         }
         return ret;

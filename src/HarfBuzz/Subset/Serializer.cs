@@ -440,6 +440,35 @@ internal sealed class Serializer
         return p;
     }
 
+    /// <summary>Writes a <paramref name="width"/>-byte (2, 3 or 4) unsigned value at <paramref name="pos"/>.</summary>
+    public void PutW(int pos, int width, uint v)
+    {
+        switch (width)
+        {
+            case 4: PutU32(pos, v); break;
+            case 3: PutU24(pos, v); break;
+            default: PutU16(pos, v); break;
+        }
+    }
+
+    public uint GetW(int pos, int width) => width switch { 4 => GetU32(pos), 3 => GetU24(pos), _ => GetU16(pos) };
+
+    /// <summary>Allocates and writes a <paramref name="width"/>-byte value (truncated, as C++'s assignment to HBUINTn).</summary>
+    public int WriteW(int width, uint v)
+    {
+        int p = AllocateSize(width, false);
+        if (p >= 0) PutW(p, width, v);
+        return p;
+    }
+
+    /// <summary>check_assign into a <paramref name="width"/>-byte unsigned field.</summary>
+    public bool CheckAssignW(int pos, int width, long v, SerializeError e) => width switch
+    {
+        4 => CheckAssignU32(pos, v, e),
+        3 => CheckAssignU24(pos, v, e),
+        _ => CheckAssignU16(pos, v, e),
+    };
+
     public int WriteU8(uint v)
     {
         int p = AllocateSize(1, false);

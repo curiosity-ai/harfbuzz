@@ -703,7 +703,8 @@ internal static class BasicTables
 /// <summary>MVAR deltas at the plan's normalized coordinates (<c>MVAR::get_var</c>).</summary>
 internal readonly struct SubsetMvar(Face face)
 {
-    private readonly byte[] _t = face.Table(OtTags.Mvar).ToArray();
+    // face->table.MVAR: the sanitized table.
+    private readonly byte[] _t = face.SanitizedTable(OtTags.Mvar).ToArray();
 
     public float GetVar(uint tag, int[] coords)
     {

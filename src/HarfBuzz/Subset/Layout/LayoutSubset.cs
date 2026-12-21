@@ -204,7 +204,13 @@ internal static class LayoutSubset
         {
             List<byte[]> items = [];
             for (int i = 0; i < numRanges; i++) items.Add(c.Span(recs + (i * recSize), recSize).ToArray());
-            items.Sort((a, b) => GetGid(a, 0, gw).CompareTo(GetGid(b, 0, gw)));
+            // RangeRecord::cmp_range: by first, last, then value (a total order on these records).
+            items.Sort((a, b) =>
+            {
+                int r = GetGid(a, 0, gw).CompareTo(GetGid(b, 0, gw));
+                if (r == 0) r = GetGid(a, gw, gw).CompareTo(GetGid(b, gw, gw));
+                return r != 0 ? r : GetGid(a, 2 * gw, 2).CompareTo(GetGid(b, 2 * gw, 2));
+            });
             for (int i = 0; i < numRanges; i++) items[i].CopyTo(c.Span(recs + (i * recSize), recSize));
         }
         return true;
@@ -376,7 +382,13 @@ internal static class LayoutSubset
         {
             List<byte[]> items = [];
             for (int i = 0; i < numRanges; i++) items.Add(c.Span(first + (i * recSize), recSize).ToArray());
-            items.Sort((a, b) => GetGid(a, 0, gw).CompareTo(GetGid(b, 0, gw)));
+            // RangeRecord::cmp_range: by first, last, then value (a total order on these records).
+            items.Sort((a, b) =>
+            {
+                int r = GetGid(a, 0, gw).CompareTo(GetGid(b, 0, gw));
+                if (r == 0) r = GetGid(a, gw, gw).CompareTo(GetGid(b, gw, gw));
+                return r != 0 ? r : GetGid(a, 2 * gw, 2).CompareTo(GetGid(b, 2 * gw, 2));
+            });
             for (int i = 0; i < numRanges; i++) items[i].CopyTo(c.Span(first + (i * recSize), recSize));
         }
         _ = pos;

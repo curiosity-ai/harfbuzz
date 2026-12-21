@@ -23,8 +23,9 @@ internal static class SubsetPlanLayout
     /// <summary><c>remap_used_mark_sets</c>.</summary>
     public static void RemapUsedMarkSets(SubsetPlan plan)
     {
-        ReadOnlySpan<byte> gdef = plan.Source.Table(OtTags.Gdef);
-        if (!GdefSubset.Sanitize(gdef) || R.U16(gdef, 0) == 0) return;
+        // plan->source_table<GDEF> (): the sanitized table.
+        ReadOnlySpan<byte> gdef = plan.Source.SanitizedTable(OtTags.Gdef);
+        if (gdef.IsEmpty || R.U32(gdef, 0) == 0) return;
         int mgs = GdefSubset.MarkGlyphSetsDef(gdef);
         if (mgs == 0) return;
         Set used = new();
@@ -88,8 +89,8 @@ internal static class SubsetPlanLayout
 
         if (plan.UserAxesLocation.Count != 0)
         {
-            byte[] gdef = plan.Source.ReferenceTable(new Tag(OtTags.Gdef)).ToArray();
-            int gdefStore = GdefSubset.Sanitize(gdef) && gdef.Length >= 4 ? GdefSubset.VarStore(gdef) : 0;
+            byte[] gdef = plan.Source.ReferenceSanitizedTable(OtTags.Gdef).ToArray();
+            int gdefStore = gdef.Length != 0 ? GdefSubset.VarStore(gdef) : 0;
             FeatureSubstitutesContext fc = new()
             {
                 AxesIndexTagMap = plan.AxesOldIndexTagMap,

@@ -21,8 +21,9 @@ internal static class LayoutVarIndices
     /// <summary><c>collect_layout_variation_indices</c>.</summary>
     public static void Collect(SubsetPlan plan)
     {
-        byte[] gdef = plan.Source.ReferenceTable(new Tag(OtTags.Gdef)).ToArray();
-        if (!GdefSubset.Sanitize(gdef) || R.U16(gdef, 0) == 0) return;
+        // plan->source_table<GDEF> (): the sanitized table; has_data () is a non-zero version.
+        byte[] gdef = plan.Source.ReferenceSanitizedTable(OtTags.Gdef).ToArray();
+        if (gdef.Length == 0 || R.U32(gdef, 0) == 0) return;
         int varStore = GdefSubset.VarStore(gdef);
         if (varStore == 0) return;
 
@@ -32,11 +33,12 @@ internal static class LayoutVarIndices
         Dictionary<long, (uint VarIdx, int Default)>? conditionValues =
             plan.HasNormalizedCoords && !plan.AllAxesPinned ? plan.LayoutConditionValues : null;
         GsubGpos gsub = plan.Source.Ot.Gsub;
-        if (gsub.HasData) LayoutConditions.CollectFeatureVariationIndices(gsub.Table, gsub.FeatureVariations, varidxSet, conditionValues, false);
+        Set? frozen = null;
+        if (gsub.HasData) LayoutConditions.CollectFeatureVariationIndices(gsub.Table, gsub.FeatureVariations, varidxSet, conditionValues, false, ref frozen);
         GsubGpos gpos = plan.Source.Ot.Gpos;
         if (gpos.HasData)
         {
-            LayoutConditions.CollectFeatureVariationIndices(gpos.Table, gpos.FeatureVariations, varidxSet, conditionValues, true);
+            LayoutConditions.CollectFeatureVariationIndices(gpos.Table, gpos.FeatureVariations, varidxSet, conditionValues, true, ref frozen);
             GposCollect(c, gpos.Table.ToArray());
         }
         if (!plan.DropTables.Has(OtTags.Math))
@@ -45,6 +47,8 @@ internal static class LayoutVarIndices
             Tables.MathSubset.CollectVariationIndices(new VarIndicesContext(varidxSet, plan.GlyphsetMathed, plan.GposLookups), math, plan.GlyphsetGsubValue);
         }
 
+        // An hb_set_t in error takes no more values: what was collected after the first failure is dropped.
+        if (frozen is not null) varidxSet = frozen;
         RemapVariationIndices(gdef, varStore, varidxSet, plan.NormalizedCoords, !plan.PinnedAtDefault, plan.AllAxesPinned,
             plan.LayoutVariationIdxDeltaMap);
         plan.GdefVarstoreInnerMaps = GenerateVarstoreInnerMaps(gdef, varStore, varidxSet);

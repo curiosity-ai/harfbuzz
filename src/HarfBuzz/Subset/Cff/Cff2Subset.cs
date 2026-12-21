@@ -425,7 +425,8 @@ internal abstract class Cff2CsOpset(Cff2CsEnv env) : Cff1CsOpset(env)
                     env.SetError();
                 }
             }
-            blends[start + i] = new BlendArg((int)n, i, deltas);
+            // blend_arg_t::blending () is deltas.length > 0: a blend over no regions leaves a plain number.
+            blends[start + i] = k != 0 ? new BlendArg((int)n, i, deltas) : null;
         }
         env.PopN((int)(k * n));
     }

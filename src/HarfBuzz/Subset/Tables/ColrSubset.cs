@@ -690,7 +690,9 @@ internal static class ColrSubset
             if (!SerializeSubset24(s, o + 1, Off24(t, p, 1), q => PaintSubset(x, q))) return false;
             return !var || EmbedVarIdx(x, R.U32(t, p + size));
         }
-        return false;
+        // Paint::dispatch: an unknown format is hb_subset_context_t's default_return_value (true), with nothing
+        // serialized (its offset ends up null).
+        return true;
     }
 
     /// <summary><c>PaintRadialGradient::constant_after_pinning</c>.</summary>

@@ -70,8 +70,12 @@ internal static class LayoutConditions
     }
 
     /// <summary><c>FeatureVariations::collect_variation_indices</c> (FeatureVariationRecords and LookupVariationRecords).</summary>
+    /// <remarks>
+    /// A condition that fails to collect puts HarfBuzz's set in error, after which it takes no more values:
+    /// <paramref name="frozen"/> is then the set as it was at that moment (the caller uses it in place of the set).
+    /// </remarks>
     public static void CollectFeatureVariationIndices(ReadOnlySpan<byte> t, int fv, Set varIndices,
-        Dictionary<long, (uint VarIdx, int Default)>? values, bool gpos)
+        Dictionary<long, (uint VarIdx, int Default)>? values, bool gpos, ref Set? frozen)
     {
         if (fv == 0) return;
         int n = FeatureVariationsSubset.RecordCount(t, fv);
@@ -83,7 +87,7 @@ internal static class LayoutConditions
             for (int k = 0; k < m; k++)
             {
                 int cond = Off32(t, cs, 2 + (k * 4));
-                CollectVarIndices(t, cond, varIndices, MaxNestingLevel, values, gpos);
+                if (!CollectVarIndices(t, cond, varIndices, MaxNestingLevel, values, gpos)) frozen ??= varIndices.Copy();
             }
         }
         int lv = FeatureVariationsSubset.LookupVariationRecords(t, fv);
@@ -97,7 +101,7 @@ internal static class LayoutConditions
             for (uint j = 0; j < records; j++)
             {
                 int cond = Off32(t, flt, 10 + ((int)j * 8));
-                CollectVarIndices(t, cond, varIndices, MaxNestingLevel, values, gpos);
+                if (!CollectVarIndices(t, cond, varIndices, MaxNestingLevel, values, gpos)) frozen ??= varIndices.Copy();
             }
         }
     }
@@ -105,8 +109,8 @@ internal static class LayoutConditions
     /// <summary><c>hb_subset_plan_t::layout_variation_delta</c>: the GDEF store's delta at the instance.</summary>
     public static double LayoutVariationDelta(SubsetPlan plan, uint varIdx)
     {
-        byte[] gdef = plan.Source.ReferenceTable(new Tag(OtTags.Gdef)).ToArray();
-        int store = GdefSubset.Sanitize(gdef) ? GdefSubset.VarStore(gdef) : 0;
+        byte[] gdef = plan.Source.ReferenceSanitizedTable(OtTags.Gdef).ToArray();
+        int store = gdef.Length != 0 ? GdefSubset.VarStore(gdef) : 0;
         return store == 0 ? 0 : OT.Var.ItemVariationStore.GetDeltaDouble(gdef, store, varIdx, plan.NormalizedCoords);
     }
 

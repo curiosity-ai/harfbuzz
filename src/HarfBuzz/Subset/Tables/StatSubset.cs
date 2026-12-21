@@ -25,7 +25,7 @@ internal static class StatSubset
         int valueOffsets = (int)R.U32(t, 14);
         s.PutU32(o + 14, 0);
         uint count = 0;
-        if (valueOffsets != 0)
+        // offsetToAxisValueOffsets is an NNOffset32To: 0 is the start of the table, not null.
         {
             // NNOffset32To<AxisValueOffsetArray>::serialize_subset: linked even when nothing is kept.
             s.Push();

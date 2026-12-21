@@ -143,7 +143,7 @@ internal sealed class GlyfInstancer
             case GlyfGlyphType.Simple:
                 if (depth == 0 && walk.Info is not null) walk.Info.MaxContours = Math.Max(walk.Info.MaxContours, (uint)numContours);
                 if (depth > 0 && walk.CountCompositeContours) walk.CompositeContours += (uint)numContours;
-                byte[]? flags = ReadSimple(g, numContours, all, ref walk.Budget);
+                byte[]? flags = ReadSimple(g, numContours, extended, all, ref walk.Budget);
                 if (flags is null) return false;
                 if (depth == 0) topFlags = flags;
                 break;
@@ -291,7 +291,7 @@ internal sealed class GlyfInstancer
             case GlyfGlyphType.Simple:
             {
                 long budget = long.MaxValue;
-                if (ReadSimple(g, numContours, points, ref budget) is null) return false;
+                if (ReadSimple(g, numContours, glyph.Extended, points, ref budget) is null) return false;
                 break;
             }
             case GlyfGlyphType.Composite:
@@ -328,7 +328,7 @@ internal sealed class GlyfInstancer
     /// <summary>
     /// <c>SimpleGlyph::get_contour_points</c>: appends the points; returns their flags (null on failure).
     /// </summary>
-    private static byte[]? ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, ref long budget)
+    private static byte[]? ReadSimple(ReadOnlySpan<byte> g, int numContours, bool extended, List<ContourPoint> points, ref long budget)
     {
         if (!R.Has(g, 10, (numContours * 2) + 2)) return null;
         int numPoints = R.U16(g, 10 + ((numContours - 1) * 2)) + 1;
@@ -351,6 +351,8 @@ internal sealed class GlyfInstancer
         {
             if (p >= g.Length) return null;
             byte f = g[p++];
+            // read_flags: the cubic flag exists only in the beyond-64k GLYF table.
+            if (!extended) f &= unchecked((byte)~FlagCubic);
             flags[i++] = f;
             if ((f & FlagRepeat) != 0)
             {

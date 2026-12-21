@@ -490,10 +490,20 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       (`DeltaSetIndexMap.Map` / `GetMapCount`), ItemVariationStore double deltas (`GetDelta<T>`), the subsetter's
       face builder (`Face.CreateBuilder`; the test shim already used it). STAT/fvar/CPAL `collect_name_ids` are
       subset-only (no main-library counterpart)
-- [ ] Still private, to unify later (each needs the suites to stay byte-identical): the CFF1/CFF2 accelerators
-      (`Subset/Cff/*`), the cmap subset reader (`Tables/CmapSubset.cs`), GDEF helpers and its structural-only
-      sanitize (`Layout/GdefSubset.cs`), VarData readers (`Var/VarStoreSubset.cs` `VarStoreReader`), the tuple
-      variations reader (`Var/TupleVariations.cs`) vs `Glyf.cs` gvar, the `GlyfInstancer` point loader
+- [x] Readers unified with the library (hb-rest), each with the subset suites byte-identical and outlines/shaping unchanged
+      (NativeTests outlines, colour and sanitize fuzz equal to 15.2): the plan's cmap queries are the face's
+      `CmapAccelerator` (which gains `closure_glyphs`, `closure_symbol_unicodes`, `collect_variation_non_default_unicodes`
+      and a per-subtable `CollectSubtableUnicodes` for `cmap::subset`; the subsetter's cmap reader is gone); every table
+      handler's private sanitizer is replaced by `_hb_subset_table`'s gate over the library's (GDEF, cmap, post, name, maxp,
+      sbix, gvar); the CFF accelerators use the library's Charset/Encoding/FDSelect sanitizers (CFF1 FDSelect formats 0/3
+      only, as `CFF1FDSelect`) and real-number parser; gvar/cvar reading and the instancer share `OT/TupleVariation.cs`
+      (`decompile_points`, `TupleValues::decompile`, `calculate_scalar`); `VarStoreReader` lives next to
+      `ItemVariationStore`; the glyf instancer reads simple glyphs with the library's `Glyf.ReadSimple`. Kept separate, on
+      purpose: the subset CFF accelerators (HarfBuzz has its own `cff1/cff2::accelerator_subset_t`, whose opsets keep each
+      DICT's op strings for re-serialization), the instancer's `Glyph::get_points` walk (it also fills head/maxp info,
+      composite contour counts and points-with-deltas, which the drawing walk does not pay for), the subset glyf/loca
+      reader (it reads through `ReferenceTable`, so faces from `Face.CreateForTables` subset; the face accelerator reads
+      the file blob), and `TupleVariationReader.Iterator`/`TupleInstancer` (`tuple_variations_t`, subset-only)
 - [x] Fidelity (hb-rest): `_hb_subset_table` fails the subset when the source table fails sanitize. `OT/TableSanitize.cs`
       is a per-tag `hb_sanitize_context_t ().reference_table<T>` over the library's sanitizers (plus head, hdmx, post,
       VORG, cvar), cached by `Face.ReferenceSanitizedTable`; `Subsetter.RunSubset` runs it first, CFF/CFF2 fail on an

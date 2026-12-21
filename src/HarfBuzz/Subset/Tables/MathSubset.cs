@@ -210,8 +210,9 @@ internal static class MathSubset
         int cov = Off16(t, info, 4);
         if (cov != 0)
         {
+            // hb_take (num_glyphs): at most as many coverage entries as the face has glyphs.
             List<uint> it = [];
-            OT.Layout.CoverageSet.Iterate(t, cov, it);
+            OT.Layout.CoverageSet.Iterate(t, cov, it, x.Plan.Source.GlyphCount);
             foreach (uint g in it)
                 if (x.Plan.GlyphsetMathed.Has(g)) ext.Add(MapGlyph(x, g));
         }

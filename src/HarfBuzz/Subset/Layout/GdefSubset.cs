@@ -196,8 +196,8 @@ internal static class GdefSubset
                 }
                 int o = s.AllocateSize(2);
                 if (o < 0) return false;
-                GposSubset.CopyOffsetTarget(s, o, t, dev, c.Plan.LayoutVariationIdxDeltaMap, s.ToBias(outp));
-                return true;
+                // CaretValueFormat3::subset returns serialize_copy's result: no device, no caret.
+                return GposSubset.CopyOffsetTarget(s, o, t, dev, c.Plan.LayoutVariationIdxDeltaMap, s.ToBias(outp));
             }
             default:
                 return true;

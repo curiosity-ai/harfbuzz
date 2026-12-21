@@ -42,6 +42,16 @@ public sealed class SubsetSanitizeTests
         { "colr-clipbox-unknown", "subset/data/fonts/COLRv1-alpha.ttf", "COLR", "129:b70", 2, "03dec372953d5255" },
         // COLR's base glyph records are at an NN offset: 0 is the start of the table.
         { "colr-nn-base-glyphs", "api/fonts/colr-phantom-rows.ttf", "COLR", "2:2", 0, "2eb3a9378997be76" },
+        // A caret whose device table is not copied (an out-of-range variation index) is dropped (CaretValueFormat3::subset).
+        { "caret-null-device", "subset/data/fonts/AnekBangla-subset.ttf", "GDEF", "130:8", 0, "1e50ddef08a83b78" },
+        // cmap 4 collect_mapping skips glyph array zeros only: a delta that wraps to glyph 0 still maps.
+        { "cmap-delta-to-zero", "api/fonts/feature-variation-universal.ttf", "cmap", "14:65535,44:65531", 0, "a914efb10691fed0" },
+        // MathGlyphInfo's extendedShapeCoverage takes at most num_glyphs coverage entries (hb_take).
+        { "math-coverage-take", "api/fonts/MathTestFontPartial3.otf", "MATH", "20:8,34:51,48:5", 0, "5585b7128e01ba79" },
+        // An INDEX whose last offset is 0 has a size past the table (CFFIndex::get_size), so the Top DICT INDEX is Null.
+        { "cff-name-last-offset-zero", "subset/data/fonts/gpos5_font1.otf", "CFF ", "4:7", 0, null },
+        // A Font DICT INDEX item with reversed offsets is the null bytes, which fail hb_ubytes_t::sanitize.
+        { "cff2-reversed-fdarray", "api/fonts/cff2-nested-delta.otf", "CFF2", "121:b160", 0, null },
     };
 
     [Theory]

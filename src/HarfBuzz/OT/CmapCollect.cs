@@ -443,7 +443,10 @@ internal sealed partial class CmapAccelerator
                     gid = R.U16(s, glyphIdArray + (int)(index * 2));
                     if (gid != 0 && mapping is not null)
                     {
-                        gid = (gid + delta) & 0xFFFF;
+                        // collect_mapping: only a 0 in the glyph array is skipped; one the delta wraps to 0 maps to 0.
+                        mapping.Set(cp, (gid + delta) & 0xFFFF);
+                        output.Add(cp);
+                        continue;
                     }
                 }
                 if (mapping is null)

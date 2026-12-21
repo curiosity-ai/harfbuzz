@@ -231,13 +231,15 @@ internal static class GposSubset
     }
 
     /// <summary><c>OffsetTo&lt;Device&gt;::serialize_copy</c>.</summary>
-    public static void CopyOffsetTarget(Serializer s, int outPos, ReadOnlySpan<byte> t, int dev, Dictionary<uint, (uint NewIdx, int Delta)>? map, int bias = 0)
+    /// <summary><c>OffsetTo::serialize_copy</c> of a Device: false for a null offset or a device that is not copied.</summary>
+    public static bool CopyOffsetTarget(Serializer s, int outPos, ReadOnlySpan<byte> t, int dev, Dictionary<uint, (uint NewIdx, int Delta)>? map, int bias = 0)
     {
         s.PutU16(outPos, 0);
-        if (dev == 0) return;
+        if (dev == 0) return false;
         s.Push();
-        DeviceCopy(s, t, dev, map);
+        bool ret = DeviceCopy(s, t, dev, map);
         s.AddLink(outPos, 2, s.PopPack(), Whence.Head, bias);
+        return ret;
     }
 
     // ---- SinglePos ----

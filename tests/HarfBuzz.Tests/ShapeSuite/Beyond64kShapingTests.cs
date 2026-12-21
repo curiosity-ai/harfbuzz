@@ -18,6 +18,9 @@ public sealed class Beyond64kShapingTests
 {
     private static readonly Lazy<string> s_root = new(Extract);
 
+    /// <summary>The extracted fixture (also subset by <c>SubsetBeyond64kTests</c>).</summary>
+    internal static string Root => s_root.Value;
+
     private static string Extract()
     {
         string archive = Path.Combine(AppContext.BaseDirectory, "Fonts", "Beyond64k", "beyond64k.tar.br");

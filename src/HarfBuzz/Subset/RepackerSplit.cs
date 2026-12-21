@@ -547,7 +547,7 @@ internal static partial class Repacker
     }
 
     /// <summary><c>class_def_size_estimator_t</c>.</summary>
-    private sealed class ClassDefSizeEstimator
+    internal sealed class ClassDefSizeEstimator
     {
         private readonly Dictionary<uint, uint> _numRangesPerClass = [];
         private readonly Dictionary<uint, Set> _glyphsPerClass = [];

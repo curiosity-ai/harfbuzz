@@ -119,6 +119,54 @@ public sealed unsafe class SubsetDifferentialTests
         }
     }
 
+    /// <summary>
+    /// Writes tests/HarfBuzz.Tests/Fonts/Beyond64k/subset-expected.txt (<c>SubsetBeyond64kTests</c>): with
+    /// <c>HB_SUBSET_PIN_DIR</c> = the extracted beyond-64k fixture and <c>HB_SUBSET_PIN_OUT</c> = the file to write, the
+    /// SHA-256 of 15.2's subset of each font in its three modes (the same code points and flags as that test).
+    /// </summary>
+    [Fact]
+    public void PinBeyond64kSubsets()
+    {
+        string? root = Environment.GetEnvironmentVariable("HB_SUBSET_PIN_DIR");
+        string? output = Environment.GetEnvironmentVariable("HB_SUBSET_PIN_OUT");
+        if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(output) || !OracleHasSubset)
+        {
+            return;
+        }
+        var lines = new List<string>();
+        var files = new List<(string Name, string Path)>();
+        foreach (string group in new[] { "upper/in-house", "upper/aots", "upper/text-rendering-tests", "shift/in-house", "shift/text-rendering-tests" })
+        {
+            foreach (string f in Directory.EnumerateFiles(Path.Combine(root, group, "fonts")).Order(StringComparer.Ordinal))
+            {
+                files.Add((group + "/" + Path.GetFileName(f), f));
+            }
+        }
+        files.Add(("api/context-format6.ttf", Path.Combine(FontCorpus.ReferencesRoot, "test", "api", "fonts", "context-format6.ttf")));
+        foreach ((string name, string path) in files)
+        {
+            byte[] data = File.ReadAllBytes(path);
+            for (int mode = 0; mode < 3; mode++)
+            {
+                var collected = new Set();
+                new Face(data).CollectUnicodes(collected);
+                var unicodes = new List<uint>();
+                int i = 0;
+                foreach (uint u in collected)
+                {
+                    if (mode == 2 || (i % 3 == 0 && i < 144))
+                    {
+                        unicodes.Add(u);
+                    }
+                    i++;
+                }
+                byte[]? result = NativeSubset(data, [.. unicodes], mode == 1 ? 1 : 0, glyphs: mode != 2);
+                lines.Add($"{name} {mode} {(result is null ? "fail" : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(result))[..16])}");
+            }
+        }
+        File.WriteAllLines(output, lines);
+    }
+
     private static string FirstDifference(byte[] a, byte[] b)
     {
         int n = Math.Min(a.Length, b.Length);
@@ -216,7 +264,7 @@ public sealed unsafe class SubsetDifferentialTests
     private delegate nint PtrU32ToPtr(nint a, uint b);
     private delegate int PtrPtrToInt(nint a, nint b);
 
-    private static byte[]? NativeSubset(byte[] data, uint[] unicodes, int mode)
+    private static byte[]? NativeSubset(byte[] data, uint[] unicodes, int mode, bool glyphs = true)
     {
         fixed (byte* p = data)
         {
@@ -230,7 +278,7 @@ public sealed unsafe class SubsetDifferentialTests
                 setAdd(uset, u);
             }
             nint gset = Fn<PtrToPtr>("hb_subset_input_glyph_set")(input);
-            for (uint g = 0; g < 4; g++)
+            for (uint g = 0; g < (glyphs ? 4u : 0u); g++)
             {
                 setAdd(gset, g);
             }

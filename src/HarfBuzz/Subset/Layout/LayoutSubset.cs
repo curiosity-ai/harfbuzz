@@ -61,9 +61,40 @@ internal sealed class LayoutContext
     }
 }
 
+/// <summary>
+/// The field sizes of a subtable format (<c>OT::Layout::SmallTypes</c> / <c>MediumTypes</c>, hb-ot-dual.hh): <see cref="W"/> is
+/// <c>Types::size</c> (glyph ids, <c>Types::HBUINT</c> counts and values, <c>Types::Offset</c>), <see cref="L"/> the size of
+/// <c>Types::LOffset</c> (the subtable headers' coverage, class and array offsets).
+/// </summary>
+internal readonly record struct Ty(int W, int L)
+{
+    public static readonly Ty Small = new(2, 2), Medium = new(3, 4);
+
+    public static Ty Of(bool medium) => medium ? Medium : Small;
+
+    public bool IsMedium => W == 3;
+
+    /// <summary>Reads a <c>Types::HBUINT</c> / <c>HBGlyphID</c>.</summary>
+    public uint V(ReadOnlySpan<byte> t, int o) => W == 3 ? R.U24(t, o) : R.U16(t, o);
+
+    /// <summary>A <c>Types::OffsetTo</c> at <paramref name="b"/> + <paramref name="at"/>, absolute; 0 when null.</summary>
+    public int Off(ReadOnlySpan<byte> t, int b, int at) => LayoutSubset.OffN(t, b, at, W);
+
+    /// <summary>A <c>Types::LOffsetTo</c> at <paramref name="b"/> + <paramref name="at"/>, absolute; 0 when null.</summary>
+    public int LOff(ReadOnlySpan<byte> t, int b, int at) => LayoutSubset.OffN(t, b, at, L);
+}
+
 /// <summary>Serialization helpers shared by the layout subsetters.</summary>
 internal static class LayoutSubset
 {
+    /// <summary>An offset field of <paramref name="size"/> bytes (2, 3 or 4) at <paramref name="b"/> + <paramref name="at"/>, absolute; 0 when null.</summary>
+    public static int OffN(ReadOnlySpan<byte> t, int b, int at, int size)
+    {
+        if (b <= 0) return 0;
+        uint o = size switch { 2 => R.U16(t, b + at), 3 => R.U24(t, b + at), _ => R.U32(t, b + at) };
+        return o == 0 || o > int.MaxValue - b ? 0 : b + (int)o;
+    }
+
     public const uint NoVariationsIndex = 0xFFFFFFFF;
 
     /// <summary>An Offset16 field at <paramref name="b"/> + <paramref name="at"/>, absolute; 0 when null.</summary>
@@ -153,12 +184,13 @@ internal static class LayoutSubset
             return false;
         }
         c.PutU16(pos, format);
+        // CoverageFormat1_3 / 2_4<MediumTypes>: 24-bit glyph ids, counts and (format 4) coverage indices.
         int gw = big ? 3 : 2;
         if (format is 1 or 3)
         {
-            int cnt = c.AllocateSize(2);
+            int cnt = c.AllocateSize(gw);
             if (cnt < 0) return false;
-            c.PutU16(cnt, (uint)count);
+            c.PutW(cnt, gw, (uint)count);
             int arr = c.AllocateSize((long)count * gw, false);
             if (arr < 0) return false;
             for (int i = 0; i < count; i++)
@@ -175,10 +207,10 @@ internal static class LayoutSubset
             if (last + 1 != g) numRanges++;
             last = g;
         }
-        int recSize = (2 * gw) + 2;
-        int nr = c.AllocateSize(2);
+        int recSize = 3 * gw;
+        int nr = c.AllocateSize(gw);
         if (nr < 0) return false;
-        c.PutU16(nr, (uint)numRanges);
+        c.PutW(nr, gw, (uint)numRanges);
         int recs = c.AllocateSize((long)numRanges * recSize);
         if (recs < 0) return false;
         if (numRanges == 0) return true;
@@ -194,7 +226,7 @@ internal static class LayoutSubset
                 range++;
                 int r0 = recs + (range * recSize);
                 PutGid(c, r0, g, gw);
-                c.PutU16(r0 + (2 * gw), cov);
+                PutGid(c, r0 + (2 * gw), cov, gw);
             }
             PutGid(c, recs + (range * recSize) + gw, g, gw);
             last = g;
@@ -209,7 +241,7 @@ internal static class LayoutSubset
             {
                 int r = GetGid(a, 0, gw).CompareTo(GetGid(b, 0, gw));
                 if (r == 0) r = GetGid(a, gw, gw).CompareTo(GetGid(b, gw, gw));
-                return r != 0 ? r : GetGid(a, 2 * gw, 2).CompareTo(GetGid(b, 2 * gw, 2));
+                return r != 0 ? r : GetGid(a, 2 * gw, gw).CompareTo(GetGid(b, 2 * gw, gw));
             });
             for (int i = 0; i < numRanges; i++) items[i].CopyTo(c.Span(recs + (i * recSize), recSize));
         }
@@ -731,23 +763,22 @@ internal static class LayoutSubset
     // ---- Lookups ----
 
     /// <summary><c>subset_offset_array</c>: appends an offset and subsets its target, dropping it on failure.</summary>
-    public static bool SubsetOffsetArrayAppend(Serializer s, int arrPos, ref uint len, int width, int src, Func<int, bool> dispatch)
+    public static bool SubsetOffsetArrayAppend(Serializer s, int arrPos, ref uint len, int width, int src, Func<int, bool> dispatch, int lenWidth = 2)
     {
         Serializer.Snapshot snap = s.TakeSnapshot();
         len++;
-        int lenWidth = 2;
         if (!s.ExtendSize(arrPos, lenWidth + (len * (long)width)))
         {
             len--;
             return false;
         }
-        s.PutU16(arrPos, len);
+        s.PutW(arrPos, lenWidth, len);
         int o = arrPos + lenWidth + (int)((len - 1) * width);
         bool ret = SerializeSubset(s, o, width, src, dispatch);
         if (!ret)
         {
             len--;
-            s.PutU16(arrPos, len);
+            s.PutW(arrPos, lenWidth, len);
             s.Revert(snap);
         }
         return ret;
@@ -791,7 +822,9 @@ internal static class LayoutSubset
     }
 
     /// <summary><c>LookupOffsetList::subset</c>.</summary>
-    public static bool LookupListSubset(SubsetContext c, LayoutContext l, ReadOnlySpan<byte> t, int list, bool gsub, Func<int, int, bool> subtableSubset)
+    /// <param name="width">The lookup offsets' size: 2, or 4 for a LookupList2 (<c>LookupOffsetList&lt;TLookup, HBUINT32&gt;</c>).</param>
+    public static bool LookupListSubset(SubsetContext c, LayoutContext l, ReadOnlySpan<byte> t, int list, bool gsub, Func<int, int, bool> subtableSubset,
+        int width = 2)
     {
         Serializer s = c.Serializer;
         int outp = s.AllocateSize(2);
@@ -802,8 +835,8 @@ internal static class LayoutSubset
         for (int i = 0; i < n; i++)
         {
             if (!l.LookupIndexMap.ContainsKey((uint)i)) continue;
-            int lk = Off16(t, list, 2 + (i * 2));
-            SubsetOffsetArrayAppend(s, outp, ref len, 2, lk, o => LookupSubset(c, arr, o, gsub, subtableSubset));
+            int lk = OffN(t, list, 2 + (i * width), width);
+            SubsetOffsetArrayAppend(s, outp, ref len, width, lk, o => LookupSubset(c, arr, o, gsub, subtableSubset));
         }
         return true;
     }
@@ -818,10 +851,11 @@ internal static class LayoutSubset
         byte[] arr = c.SourceArray;
         Serializer s = c.Serializer;
         LayoutContext l = new(c, gsub ? OtTags.Gsub : OtTags.Gpos);
+        uint version = R.U32(t, 0);
+        if (version >= 0x00010002) return GsubGpos12Subset(c, l, t, version, gsub, subtableSubset);
         int outp = s.AllocateSize(10);
         if (outp < 0) return false;
-        uint version = R.U32(t, 0);
-        s.PutU32(outp, version >= 0x00010002 ? 0x00010001 : version);
+        s.PutU32(outp, version);
         SerializeSubset(s, outp + 8, 2, RootOff16(t, 8), o => LookupListSubset(c, l, arr, o, gsub, subtableSubset));
         SerializeSubset(s, outp + 6, 2, RootOff16(t, 6), o => FeatureListSubset(c, l, arr, o));
         SerializeSubset(s, outp + 4, 2, RootOff16(t, 4), o => ScriptListSubset(c, l, arr, o));
@@ -839,6 +873,32 @@ internal static class LayoutSubset
                 s.PutU32(outp, 0x00010000);
             }
         }
+        return true;
+    }
+
+    /// <summary>
+    /// <c>GSUBGPOS::subset</c> of a version 1.2 table: the 16-bit list offsets are written as 0 and the lists go behind the
+    /// 32-bit scriptList2/featureList2 offsets, except a 16-bit source LookupList, which stays behind lookupList.
+    /// </summary>
+    private static bool GsubGpos12Subset(SubsetContext c, LayoutContext l, ReadOnlySpan<byte> t, uint version, bool gsub, Func<int, int, bool> subtableSubset)
+    {
+        Serializer s = c.Serializer;
+        byte[] arr = c.SourceArray;
+        // extend_min, then extend_size to get_size (): the v1.1 header and the three Offset32s.
+        int outp = s.AllocateSize(26);
+        if (outp < 0) return false;
+        s.PutU32(outp, version);
+        int lookupList2 = RootOff32(t, 22), featureList2 = RootOff32(t, 18), scriptList2 = RootOff32(t, 14);
+        if (lookupList2 != 0)
+            SerializeSubset(s, outp + 22, 4, lookupList2, o => LookupListSubset(c, l, arr, o, gsub, subtableSubset, 4));
+        else
+            SerializeSubset(s, outp + 8, 2, RootOff16(t, 8), o => LookupListSubset(c, l, arr, o, gsub, subtableSubset));
+        SerializeSubset(s, outp + 18, 4, featureList2 != 0 ? featureList2 : RootOff16(t, 6), o => FeatureListSubset(c, l, arr, o));
+        SerializeSubset(s, outp + 14, 4, scriptList2 != 0 ? scriptList2 : RootOff16(t, 4), o => ScriptListSubset(c, l, arr, o));
+        // The header already holds featureVars; a failed subset only zeroes it (the version stays 1.2).
+        bool ret = !c.Plan.AllAxesPinned &&
+            SerializeSubset(s, outp + 10, 4, RootOff32(t, 10), o => FeatureVariationsSubset.Subset(c, l, arr, o));
+        if (!ret) s.PutU32(outp + 10, 0);
         return true;
     }
 }

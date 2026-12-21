@@ -14,22 +14,23 @@ internal static class GsubSubset
     public static bool SubtableSubset(SubsetContext c, byte[] t, int sub, int type)
     {
         int format = R.U16(t, sub);
+        // The beyond-64k formats (MediumTypes) are the same subsetters with other field sizes.
         switch (type)
         {
             case 1:
                 return format switch
                 {
-                    1 => SingleSubstFormat1(c, t, sub),
-                    2 => SingleSubstFormat2(c, t, sub),
+                    1 or 3 => SingleSubstFormat1(c, t, sub, Ty.Of(format == 3)),
+                    2 or 4 => SingleSubstFormat2(c, t, sub, Ty.Of(format == 4)),
                     _ => true,
                 };
-            case 2: return format == 1 ? ArrayOfSetsSubset(c, t, sub, SequenceSubset) : true;
-            case 3: return format == 1 ? ArrayOfSetsSubset(c, t, sub, AlternateSetSubset) : true;
-            case 4: return format == 1 ? LigatureSubstFormat1(c, t, sub) : true;
+            case 2: return format is 1 or 2 ? ArrayOfSetsSubset(c, t, sub, Ty.Of(format == 2), SequenceSubset) : true;
+            case 3: return format is 1 or 2 ? ArrayOfSetsSubset(c, t, sub, Ty.Of(format == 2), AlternateSetSubset) : true;
+            case 4: return format is 1 or 2 ? LigatureSubstFormat1(c, t, sub, Ty.Of(format == 2)) : true;
             case 5: return ContextSubset.Context(c, t, sub);
             case 6: return ContextSubset.ChainContext(c, t, sub);
             case 7: return format == 1 ? ExtensionSubset(c, t, sub, (o, ty) => SubtableSubset(c, t, o, ty)) : true;
-            case 8: return format == 1 ? ReverseChainSingleSubst(c, t, sub) : true;
+            case 8: return format is 1 or 2 ? ReverseChainSingleSubst(c, t, sub, Ty.Of(format == 2)) : true;
             default: return true;
         }
     }
@@ -48,13 +49,13 @@ internal static class GsubSubset
 
     // ---- SingleSubst ----
 
-    private static bool SingleSubstFormat1(SubsetContext c, byte[] t, int sub)
+    private static bool SingleSubstFormat1(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        int cov = Off16(t, sub, 2);
-        uint d = R.U16(t, sub + 4);
-        const uint mask = 0xFFFF;
+        int cov = ty.LOff(t, sub, 2);
+        uint d = ty.V(t, sub + 2 + ty.L);
+        uint mask = ty.IsMedium ? 0xFFFFFFu : 0xFFFFu;
         if (!c.CheckOps(CoverageSet.RecordCount(t, cov))) return false;
         Set intersection = new();
         CoverageSet.IntersectSet(t, cov, glyphset, intersection);
@@ -71,16 +72,17 @@ internal static class GsubSubset
         return ret;
     }
 
-    private static bool SingleSubstFormat2(SubsetContext c, byte[] t, int sub)
+    private static bool SingleSubstFormat2(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        int cov = Off16(t, sub, 2);
-        int count = R.U16(t, sub + 4);
+        int cov = ty.LOff(t, sub, 2);
+        int count = (int)ty.V(t, sub + 2 + ty.L);
+        int arr = sub + 2 + ty.L + ty.W;
         List<(uint, uint)> it = [];
         foreach ((uint g, int i) in ZipCoverage(t, cov, count))
         {
-            uint g2 = R.U16(t, sub + 6 + (i * 2));
+            uint g2 = ty.V(t, arr + (i * ty.W));
             if (!glyphset.Contains(g) || !glyphset.Contains(g2)) continue;
             it.Add((Map(plan, g), Map(plan, g2)));
         }
@@ -142,23 +144,23 @@ internal static class GsubSubset
                 CoverageSerializeSerialize(c, o, cov);
                 return;
             }
-            case 3:
+            case 3: // SingleSubstFormat1_3<MediumTypes>: Offset32 coverage, 24-bit delta
             {
-                int o = c.AllocateSize(6);
+                int o = c.AllocateSize(7);
                 if (o < 0) return;
-                if (!CoverageSerializeSerialize(c, o, cov, 3)) return;
-                c.CheckAssignU24(o + 3, delta, SerializeError.IntOverflow);
+                if (!CoverageSerializeSerialize(c, o, cov, 4)) return;
+                c.CheckAssignU24(o + 4, delta, SerializeError.IntOverflow);
                 return;
             }
-            case 4:
+            case 4: // SingleSubstFormat2_4<MediumTypes>: Offset32 coverage, Array24Of<HBGlyphID24>
             {
-                int o = c.AllocateSize(6);
+                int o = c.AllocateSize(7);
                 if (o < 0) return;
-                c.PutU24(o + 3, (uint)glyphs.Count);
+                c.PutU24(o + 4, (uint)glyphs.Count);
                 int arr = c.AllocateSize(glyphs.Count * 3L, false);
                 if (arr < 0) return;
                 for (int i = 0; i < glyphs.Count; i++) c.PutU24(arr + (i * 3), glyphs[i].S);
-                CoverageSerializeSerialize(c, o, cov, 3);
+                CoverageSerializeSerialize(c, o, cov, 4);
                 return;
             }
         }
@@ -166,42 +168,44 @@ internal static class GsubSubset
 
     // ---- MultipleSubst / AlternateSubst: coverage + array of offsets to glyph arrays ----
 
-    private static bool ArrayOfSetsSubset(SubsetContext c, byte[] t, int sub, Func<SubsetContext, byte[], int, bool> setSubset)
+    private static bool ArrayOfSetsSubset(SubsetContext c, byte[] t, int sub, Ty ty, Func<SubsetContext, byte[], int, Ty, bool> setSubset)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(6);
+        int outp = s.AllocateSize(2 + ty.L + ty.W);
         if (outp < 0) return false;
         s.PutU16(outp, R.U16(t, sub));
-        int cov = Off16(t, sub, 2);
-        int count = R.U16(t, sub + 4);
+        int cov = ty.LOff(t, sub, 2);
+        int count = (int)ty.V(t, sub + 2 + ty.L);
+        int arr = 2 + ty.L;
         List<uint> newCoverage = [];
         uint len = 0;
         foreach ((uint g, int i) in ZipCoverage(t, cov, count))
         {
             if (!glyphset.Contains(g)) continue;
-            int set = Off16(t, sub, 6 + (i * 2));
-            if (!SubsetOffsetArrayAppend(s, outp + 4, ref len, 2, set, o => setSubset(c, t, o))) continue;
+            int set = ty.Off(t, sub, arr + ty.W + (i * ty.W));
+            if (!SubsetOffsetArrayAppend(s, outp + arr, ref len, ty.W, set, o => setSubset(c, t, o, ty), ty.W)) continue;
             newCoverage.Add(Map(plan, g));
         }
-        CoverageSerializeSerialize(s, outp + 2, newCoverage);
+        CoverageSerializeSerialize(s, outp + 2, newCoverage, ty.L);
         return newCoverage.Count > 0;
     }
 
-    private static bool SequenceSubset(SubsetContext c, byte[] t, int seq)
+    /// <summary><c>Sequence&lt;Types&gt;::subset</c>: an Array16Of glyph ids of Types::size bytes.</summary>
+    private static bool SequenceSubset(SubsetContext c, byte[] t, int seq, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         int n = R.U16(t, seq);
-        for (int i = 0; i < n; i++) if (!glyphset.Contains(R.U16(t, seq + 2 + (i * 2)))) return false;
+        for (int i = 0; i < n; i++) if (!glyphset.Contains(ty.V(t, seq + 2 + (i * ty.W)))) return false;
         Serializer s = c.Serializer;
         if (s.WriteU16((uint)n) < 0) return false;
-        for (int i = 0; i < n; i++) s.WriteU16(Map(plan, R.U16(t, seq + 2 + (i * 2))));
+        for (int i = 0; i < n; i++) s.WriteW(ty.W, Map(plan, ty.V(t, seq + 2 + (i * ty.W))));
         return !s.InError;
     }
 
-    private static bool AlternateSetSubset(SubsetContext c, byte[] t, int set)
+    private static bool AlternateSetSubset(SubsetContext c, byte[] t, int set, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
@@ -209,34 +213,35 @@ internal static class GsubSubset
         List<uint> alts = [];
         for (int i = 0; i < n; i++)
         {
-            uint g = R.U16(t, set + 2 + (i * 2));
+            uint g = ty.V(t, set + 2 + (i * ty.W));
             if (glyphset.Contains(g)) alts.Add(Map(plan, g));
         }
         Serializer s = c.Serializer;
         if (s.WriteU16((uint)alts.Count) < 0) return false;
-        foreach (uint g in alts) s.WriteU16(g);
+        foreach (uint g in alts) s.WriteW(ty.W, g);
         return !s.InError && alts.Count > 0;
     }
 
     // ---- LigatureSubst ----
 
-    private static bool LigatureSubstFormat1(SubsetContext c, byte[] t, int sub)
+    private static bool LigatureSubstFormat1(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(6);
+        int outp = s.AllocateSize(2 + ty.L + ty.W);
         if (outp < 0) return false;
         s.PutU16(outp, R.U16(t, sub));
-        int cov = Off16(t, sub, 2);
-        int count = R.U16(t, sub + 4);
+        int cov = ty.LOff(t, sub, 2);
+        int count = (int)ty.V(t, sub + 2 + ty.L);
+        int arr = 2 + ty.L;
         Set newCoverage = new();
         List<(uint, int)> zipped = ZipCoverage(t, cov, count);
         foreach ((uint g, int i) in zipped)
         {
             if (!glyphset.Contains(g)) continue;
-            int ls = Off16(t, sub, 6 + (i * 2));
-            if (LigatureSetIntersectsLigGlyph(t, ls, glyphset)) newCoverage.Add(g);
+            int ls = ty.Off(t, sub, arr + ty.W + (i * ty.W));
+            if (LigatureSetIntersectsLigGlyph(t, ls, glyphset, ty)) newCoverage.Add(g);
         }
         s.Push();
         List<uint> mapped = [];
@@ -247,36 +252,37 @@ internal static class GsubSubset
             return false;
         }
         int coverageIdx = s.PopPack();
-        s.AddLink16(outp + 2, coverageIdx);
+        s.AddLink(outp + 2, ty.L, coverageIdx);
 
         uint len = 0;
         foreach ((uint g, int i) in zipped)
         {
             if (!newCoverage.Contains(g)) continue;
-            int ls = Off16(t, sub, 6 + (i * 2));
-            SubsetOffsetArrayAppend(s, outp + 4, ref len, 2, ls, o => LigatureSetSubset(c, t, o, coverageIdx));
+            int ls = ty.Off(t, sub, arr + ty.W + (i * ty.W));
+            SubsetOffsetArrayAppend(s, outp + arr, ref len, ty.W, ls, o => LigatureSetSubset(c, t, o, coverageIdx, ty), ty.W);
         }
         return newCoverage.Population > 0;
     }
 
     /// <summary><c>LigatureSet::intersects_lig_glyph</c>: some ligature whose glyph and components are all in the set.</summary>
-    private static bool LigatureSetIntersectsLigGlyph(byte[] t, int ls, Set glyphs)
+    private static bool LigatureSetIntersectsLigGlyph(byte[] t, int ls, Set glyphs, Ty ty)
     {
         int n = U16(t, ls, 0);
         for (int i = 0; i < n; i++)
         {
-            int lig = Off16(t, ls, 2 + (i * 2));
-            if (!glyphs.Contains(U16(t, lig, 0))) continue;
+            int lig = ty.Off(t, ls, 2 + (i * ty.W));
+            if (!glyphs.Contains(lig <= 0 ? 0 : ty.V(t, lig))) continue;
             // Ligature::intersects: every component after the first.
-            int compCount = U16(t, lig, 2);
+            int compCount = U16(t, lig, ty.W);
             bool all = true;
-            for (int k = 1; k < compCount && all; k++) all = glyphs.Contains(U16(t, lig, 4 + ((k - 1) * 2)));
+            for (int k = 1; k < compCount && all; k++) all = glyphs.Contains(ty.V(t, lig + ty.W + 2 + ((k - 1) * ty.W)));
             if (all) return true;
         }
         return false;
     }
 
-    private static bool LigatureSetSubset(SubsetContext c, byte[] t, int ls, int coverageIdx)
+    /// <summary><c>LigatureSet&lt;Types&gt;::subset</c>: an Array16Of Types::Offset to the ligatures.</summary>
+    private static bool LigatureSetSubset(SubsetContext c, byte[] t, int ls, int coverageIdx, Ty ty)
     {
         Serializer s = c.Serializer;
         int outp = s.AllocateSize(2);
@@ -285,70 +291,75 @@ internal static class GsubSubset
         uint len = 0;
         for (int i = 0; i < n; i++)
         {
-            int lig = Off16(t, ls, 2 + (i * 2));
-            SubsetOffsetArrayAppend(s, outp, ref len, 2, lig, o => LigatureSubset(c, t, o, coverageIdx));
+            int lig = ty.Off(t, ls, 2 + (i * ty.W));
+            SubsetOffsetArrayAppend(s, outp, ref len, ty.W, lig, o => LigatureSubset(c, t, o, coverageIdx, ty));
         }
         if (len > 0) s.AddVirtualLink(coverageIdx);
         return len > 0;
     }
 
-    private static bool LigatureSubset(SubsetContext c, byte[] t, int lig, int coverageIdx)
+    /// <summary><c>Ligature&lt;Types&gt;::subset</c>: the ligature glyph, a 16-bit component count and the components (Types::size each).</summary>
+    private static bool LigatureSubset(SubsetContext c, byte[] t, int lig, int coverageIdx, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        uint ligGlyph = R.U16(t, lig);
-        int compCount = R.U16(t, lig + 2);
-        for (int i = 1; i < compCount; i++) if (!glyphset.Contains(R.U16(t, lig + 4 + ((i - 1) * 2)))) return false;
+        uint ligGlyph = ty.V(t, lig);
+        int compCount = R.U16(t, lig + ty.W);
+        int comps = lig + ty.W + 2;
+        for (int i = 1; i < compCount; i++) if (!glyphset.Contains(ty.V(t, comps + ((i - 1) * ty.W)))) return false;
         if (!glyphset.Contains(ligGlyph)) return false;
         Serializer s = c.Serializer;
         s.AddVirtualLink(coverageIdx);
-        int outp = s.AllocateSize(4);
+        int outp = s.AllocateSize(ty.W + 2);
         if (outp < 0) return false;
-        s.PutU16(outp, Map(plan, ligGlyph));
-        s.PutU16(outp + 2, (uint)compCount);
-        for (int i = 1; i < compCount; i++) s.WriteU16(Map(plan, R.U16(t, lig + 4 + ((i - 1) * 2))));
+        s.PutW(outp, ty.W, Map(plan, ligGlyph));
+        s.PutU16(outp + ty.W, (uint)compCount);
+        for (int i = 1; i < compCount; i++) s.WriteW(ty.W, Map(plan, ty.V(t, comps + ((i - 1) * ty.W))));
         return !s.InError;
     }
 
     // ---- ReverseChainSingleSubst ----
 
-    private static bool ReverseChainSingleSubst(SubsetContext c, byte[] t, int sub)
+    /// <summary>
+    /// <c>ReverseChainSingleSubstFormat1_2&lt;Types&gt;::subset</c>: Types::LOffset coverage, Array16Of Types::Offset backtrack
+    /// and lookahead coverages, a Types::ArrayOf substitutes.
+    /// </summary>
+    private static bool ReverseChainSingleSubst(SubsetContext c, byte[] t, int sub, Ty ty)
     {
         SubsetPlan plan = c.Plan;
         Set glyphset = plan.GlyphsetGsub;
-        int cov = Off16(t, sub, 2);
-        int backtrack = sub + 4;
+        int cov = ty.LOff(t, sub, 2);
+        int backtrack = sub + 2 + ty.L;
         int nb = R.U16(t, backtrack);
-        int lookahead = backtrack + 2 + (nb * 2);
+        int lookahead = backtrack + 2 + (nb * ty.W);
         int nl = R.U16(t, lookahead);
-        int substitute = lookahead + 2 + (nl * 2);
-        int ns = R.U16(t, substitute);
+        int substitute = lookahead + 2 + (nl * ty.W);
+        int ns = (int)ty.V(t, substitute);
         List<(uint, uint)> it = [];
         foreach ((uint g, int i) in ZipCoverage(t, cov, ns))
         {
-            uint g2 = R.U16(t, substitute + 2 + (i * 2));
+            uint g2 = ty.V(t, substitute + ty.W + (i * ty.W));
             if (!glyphset.Contains(g) || !glyphset.Contains(g2)) continue;
             it.Add((Map(plan, g), Map(plan, g2)));
         }
         if (it.Count == 0) return false;
 
         Serializer s = c.Serializer;
-        int outp = s.AllocateSize(4, false);
+        // embed (format), embed (coverage): the source's values, the coverage offset is set by its serialize_serialize.
+        int outp = s.Embed(R.Slice(t, sub, 2 + ty.L));
         if (outp < 0) return false;
-        s.PutU16(outp, 1);
-        s.PutU16(outp + 2, R.U16(t, sub + 2));
-        if (!SerializeCoverageOffsetArray(c, t, sub, backtrack)) return false;
-        if (!SerializeCoverageOffsetArray(c, t, sub, lookahead)) return false;
-        if (s.WriteU16((uint)it.Count) < 0) return false;
-        foreach ((_, uint g2) in it) s.WriteU16(g2);
+        if (!SerializeCoverageOffsetArray(c, t, sub, backtrack, ty.W)) return false;
+        if (!SerializeCoverageOffsetArray(c, t, sub, lookahead, ty.W)) return false;
+        if (s.WriteW(ty.W, (uint)it.Count) < 0) return false;
+        foreach ((_, uint g2) in it) s.WriteW(ty.W, g2);
         if (!s.CheckSuccess(!s.InError)) return false;
         List<uint> glyphs = [];
         foreach ((uint g, _) in it) glyphs.Add(g);
-        return CoverageSerializeSerialize(s, outp + 2, glyphs);
+        return CoverageSerializeSerialize(s, outp + 2, glyphs, ty.L);
     }
 
-    /// <summary><c>serialize_coverage_offset_array</c>: every offset must subset.</summary>
-    internal static bool SerializeCoverageOffsetArray(SubsetContext c, byte[] t, int baseOff, int arr)
+    /// <summary><c>serialize_coverage_offset_array</c>: an Array16Of offsets of <paramref name="width"/> bytes; every one must subset.</summary>
+    internal static bool SerializeCoverageOffsetArray(SubsetContext c, byte[] t, int baseOff, int arr, int width = 2)
     {
         Serializer s = c.Serializer;
         int outp = s.AllocateSize(2);
@@ -358,11 +369,11 @@ internal static class GsubSubset
         for (int i = 0; i < n; i++)
         {
             len++;
-            if (!s.ExtendSize(outp, 2 + (len * 2L))) return false;
+            if (!s.ExtendSize(outp, 2 + (len * (long)width))) return false;
             s.PutU16(outp, len);
-            int o = outp + 2 + (int)((len - 1) * 2);
-            int src = Off16(t, baseOff, arr + 2 + (i * 2) - baseOff);
-            if (!SerializeSubset(s, o, 2, src, x => CoverageSubset(c, t, x))) return false;
+            int o = outp + 2 + (int)((len - 1) * width);
+            int src = OffN(t, baseOff, arr + 2 + (i * width) - baseOff, width);
+            if (!SerializeSubset(s, o, width, src, x => CoverageSubset(c, t, x))) return false;
         }
         return true;
     }

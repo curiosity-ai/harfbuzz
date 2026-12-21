@@ -499,31 +499,48 @@ internal ref struct Parser(ReadOnlySpan<char> s)
         return true;
     }
 
+    /// <summary>
+    /// <c>hb_parse_int</c> (hb-number.cc): spaces, an optional sign and decimal digits; a value past the int range is a
+    /// failure (not clamped). On failure nothing is consumed.
+    /// </summary>
     public bool Int(out int value)
     {
         value = 0;
-        Space();
-        int start = _p;
-        if (_p < _s.Length && _s[_p] is '-' or '+')
+        int p = _p;
+        while (p < _s.Length && _s[p] is ' ' or '\t' or '\n' or '\v' or '\f' or '\r')
         {
-            _p++;
+            p++;
         }
-        int digits = _p;
-        while (_p < _s.Length && char.IsAsciiDigit(_s[_p]))
+        bool neg = false;
+        if (p < _s.Length && _s[p] is '+' or '-')
         {
-            _p++;
+            neg = _s[p] == '-';
+            p++;
         }
-        if (_p == digits)
+        // _hb_scan_digits: a 64-bit accumulator that notes overflow and keeps reading digits.
+        const ulong Cutoff = ulong.MaxValue / 10, Cutlim = ulong.MaxValue % 10;
+        ulong v = 0;
+        bool any = false, overflow = false;
+        for (; p < _s.Length && char.IsAsciiDigit(_s[p]); p++)
         {
-            _p = start;
+            ulong d = (ulong)(_s[p] - '0');
+            any = true;
+            if (v > Cutoff || (v == Cutoff && d > Cutlim))
+            {
+                overflow = true;
+            }
+            else
+            {
+                v = (v * 10) + d;
+            }
+        }
+        ulong limit = neg ? (ulong)int.MaxValue + 1 : int.MaxValue;
+        if (!any || overflow || v > limit)
+        {
             return false;
         }
-        if (!long.TryParse(_s[start.._p], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long l))
-        {
-            _p = start;
-            return false;
-        }
-        value = (int)Math.Clamp(l, int.MinValue, int.MaxValue);
+        value = (int)(neg ? -(long)v : (long)v);
+        _p = p;
         return true;
     }
 
@@ -551,22 +568,8 @@ internal ref struct Parser(ReadOnlySpan<char> s)
         return false;
     }
 
-    public bool Double(out double value)
-    {
-        value = 0;
-        Space();
-        int start = _p;
-        while (_p < _s.Length && (char.IsAsciiDigit(_s[_p]) || _s[_p] is '-' or '+' or '.' or 'e' or 'E'))
-        {
-            _p++;
-        }
-        if (_p == start || !double.TryParse(_s[start.._p], NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-        {
-            _p = start;
-            return false;
-        }
-        return true;
-    }
+    /// <summary><c>hb_parse_double</c>: HarfBuzz's own number parser and rounding.</summary>
+    public bool Double(out double value) => HbNumberParser.ParseDouble(_s, ref _p, out value);
 }
 
 /// <summary>A small Bloom-like filter over glyph ids (<c>hb_set_digest_t</c>).</summary>

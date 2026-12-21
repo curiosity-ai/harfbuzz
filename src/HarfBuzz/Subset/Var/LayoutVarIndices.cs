@@ -127,15 +127,14 @@ internal static class LayoutVarIndices
 
     private static void GdefCollect(VarIndicesContext c, byte[] t)
     {
-        // TODO(beyond-64k): ligCaretList2 of GDEF 1.4.
-        int lcl = RootOff16(t, 8);
+        int lcl = GdefSubset.LigCaretList(t, out Ty ty);
         if (lcl == 0) return;
-        int cov = Off16(t, lcl, 0);
-        int count = R.U16(t, lcl + 2);
+        int cov = ty.LOff(t, lcl, 0);
+        int count = (int)ty.V(t, lcl + ty.L);
         foreach ((uint g, int i) in ZipCoverage(t, cov, count))
         {
             if (!c.GlyphSet.Has(g)) continue;
-            int lig = Off16(t, lcl, 4 + (i * 2));
+            int lig = ty.Off(t, lcl, ty.L + ty.W + (i * ty.W));
             if (lig == 0) continue;
             int n = R.U16(t, lig);
             for (int k = 0; k < n; k++)
@@ -150,12 +149,19 @@ internal static class LayoutVarIndices
 
     private static void GposCollect(VarIndicesContext c, byte[] t)
     {
+        // get_lookup: LookupList2 (32-bit lookup offsets) of a version 1.2 table when set.
+        int width = 2;
         int lookupList = RootOff16(t, 8);
+        if (R.U32(t, 0) >= 0x00010002 && RootOff32(t, 22) != 0)
+        {
+            lookupList = RootOff32(t, 22);
+            width = 4;
+        }
         int count = U16(t, lookupList, 0);
         for (int i = 0; i < count; i++)
         {
             if (!c.GposLookups.ContainsKey((uint)i)) continue;
-            int lookup = Off16(t, lookupList, 2 + (i * 2));
+            int lookup = OffN(t, lookupList, 2 + (i * width), width);
             if (lookup == 0) continue;
             int type = R.U16(t, lookup);
             int n = R.U16(t, lookup + 4);
@@ -170,22 +176,22 @@ internal static class LayoutVarIndices
         switch (type)
         {
             case 1:
-                if (format == 1) SinglePos1(c, t, sub);
-                else if (format == 2) SinglePos2(c, t, sub);
+                if (format is 1 or 3) SinglePos1(c, t, sub, Ty.Of(format == 3));
+                else if (format is 2 or 4) SinglePos2(c, t, sub, Ty.Of(format == 4));
                 break;
             case 2:
-                if (format == 1) PairPos1(c, t, sub);
-                else if (format == 2) PairPos2(c, t, sub);
+                if (format is 1 or 3) PairPos1(c, t, sub, Ty.Of(format == 3));
+                else if (format is 2 or 4) PairPos2(c, t, sub, Ty.Of(format == 4));
                 break;
             case 3:
-                if (format == 1) CursivePos(c, t, sub);
+                if (format is 1 or 2) CursivePos(c, t, sub, Ty.Of(format == 2));
                 break;
             case 4:
             case 6:
-                if (format == 1) MarkBase(c, t, sub);
+                if (format is 1 or 2) MarkBase(c, t, sub, Ty.Of(format == 2), type == 6);
                 break;
             case 5:
-                if (format == 1) MarkLig(c, t, sub);
+                if (format is 1 or 2) MarkLig(c, t, sub, Ty.Of(format == 2));
                 break;
             case 9:
                 if (format == 1)
@@ -211,53 +217,56 @@ internal static class LayoutVarIndices
         }
     }
 
-    private static void SinglePos1(VarIndicesContext c, byte[] t, int sub)
+    private static void SinglePos1(VarIndicesContext c, byte[] t, int sub, Ty ty)
     {
-        uint vf = R.U16(t, sub + 4);
+        uint vf = R.U16(t, sub + 2 + ty.L);
         if (!HasDevice(vf)) return;
-        if (!CoverageSet.Intersects(t, Off16(t, sub, 2), c.GlyphSet)) return;
-        ValuesCollect(c, t, vf, sub, sub + 6);
+        if (!CoverageSet.Intersects(t, ty.LOff(t, sub, 2), c.GlyphSet)) return;
+        ValuesCollect(c, t, vf, sub, sub + 4 + ty.L);
     }
 
-    private static void SinglePos2(VarIndicesContext c, byte[] t, int sub)
+    private static void SinglePos2(VarIndicesContext c, byte[] t, int sub, Ty ty)
     {
-        uint vf = R.U16(t, sub + 4);
+        uint vf = R.U16(t, sub + 2 + ty.L);
         if (!HasDevice(vf)) return;
-        int valueCount = R.U16(t, sub + 6);
+        int valueCount = (int)ty.V(t, sub + 4 + ty.L);
         int len = GposSubset.Len(vf);
-        foreach ((uint g, int i) in ZipCoverage(t, Off16(t, sub, 2), valueCount))
-            if (c.GlyphSet.Has(g)) ValuesCollect(c, t, vf, sub, sub + 8 + (i * len * 2));
+        int values = sub + 4 + ty.L + ty.W;
+        foreach ((uint g, int i) in ZipCoverage(t, ty.LOff(t, sub, 2), valueCount))
+            if (c.GlyphSet.Has(g)) ValuesCollect(c, t, vf, sub, values + (i * len * 2));
     }
 
-    private static void PairPos1(VarIndicesContext c, byte[] t, int sub)
+    private static void PairPos1(VarIndicesContext c, byte[] t, int sub, Ty ty)
     {
-        uint vf0 = R.U16(t, sub + 4), vf1 = R.U16(t, sub + 6);
+        int L = ty.L, W = ty.W;
+        uint vf0 = R.U16(t, sub + 2 + L), vf1 = R.U16(t, sub + 4 + L);
         if (!HasDevice(vf0) && !HasDevice(vf1)) return;
         int len1 = GposSubset.Len(vf0), len2 = GposSubset.Len(vf1);
-        int count = R.U16(t, sub + 8);
-        foreach ((uint g, int i) in ZipCoverage(t, Off16(t, sub, 2), count))
+        int count = (int)ty.V(t, sub + 6 + L);
+        foreach ((uint g, int i) in ZipCoverage(t, ty.LOff(t, sub, 2), count))
         {
             if (!c.GlyphSet.Has(g)) continue;
-            int ps = Off16(t, sub, 10 + (i * 2));
+            int ps = ty.Off(t, sub, 6 + L + W + (i * W));
             if (ps == 0) continue;
-            int n = R.U16(t, ps);
-            int recordSize = 2 + ((len1 + len2) * 2);
+            int n = (int)ty.V(t, ps);
+            int recordSize = W + ((len1 + len2) * 2);
             for (int k = 0; k < n; k++)
             {
-                int rec = ps + 2 + (k * recordSize);
-                if (!c.GlyphSet.Has(R.U16(t, rec))) continue;
-                if (HasDevice(vf0)) ValuesCollect(c, t, vf0, ps, rec + 2);
-                if (HasDevice(vf1)) ValuesCollect(c, t, vf1, ps, rec + 2 + (len1 * 2));
+                int rec = ps + W + (k * recordSize);
+                if (!c.GlyphSet.Has(ty.V(t, rec))) continue;
+                if (HasDevice(vf0)) ValuesCollect(c, t, vf0, ps, rec + W);
+                if (HasDevice(vf1)) ValuesCollect(c, t, vf1, ps, rec + W + (len1 * 2));
             }
         }
     }
 
-    private static void PairPos2(VarIndicesContext c, byte[] t, int sub)
+    private static void PairPos2(VarIndicesContext c, byte[] t, int sub, Ty ty)
     {
-        uint vf0 = R.U16(t, sub + 4), vf1 = R.U16(t, sub + 6);
+        int L = ty.L;
+        uint vf0 = R.U16(t, sub + 2 + L), vf1 = R.U16(t, sub + 4 + L);
         if (!HasDevice(vf0) && !HasDevice(vf1)) return;
-        int cov = Off16(t, sub, 2), cd1 = Off16(t, sub, 8), cd2 = Off16(t, sub, 10);
-        uint class1Count = R.U16(t, sub + 12), class2Count = R.U16(t, sub + 14);
+        int cov = ty.LOff(t, sub, 2), cd1 = ty.LOff(t, sub, 6 + L), cd2 = ty.LOff(t, sub, 6 + (2 * L));
+        uint class1Count = R.U16(t, sub + 6 + (3 * L)), class2Count = R.U16(t, sub + 8 + (3 * L));
         Set firstGlyphs = new();
         CoverageSet.IntersectSet(t, cov, c.GlyphSet, firstGlyphs);
         if (firstGlyphs.IsEmpty) return;
@@ -269,7 +278,7 @@ internal static class LayoutVarIndices
         class2.Add(0);
         if (class1.IsEmpty || class2.IsEmpty || (class2.Population == 1 && class2.Has(0))) return;
         int len1 = GposSubset.Len(vf0), len2 = GposSubset.Len(vf1);
-        int values = sub + 16;
+        int values = sub + 10 + (3 * L);
         foreach (uint c1 in class1)
         {
             foreach (uint c2 in class2)
@@ -289,34 +298,36 @@ internal static class LayoutVarIndices
         DeviceCollect(c, t, Off16(t, a, 8));
     }
 
-    private static void CursivePos(VarIndicesContext c, byte[] t, int sub)
+    private static void CursivePos(VarIndicesContext c, byte[] t, int sub, Ty ty)
     {
-        int count = R.U16(t, sub + 4);
-        foreach ((uint g, int i) in ZipCoverage(t, Off16(t, sub, 2), count))
+        int W = ty.W;
+        int count = (int)ty.V(t, sub + 2 + ty.L);
+        foreach ((uint g, int i) in ZipCoverage(t, ty.LOff(t, sub, 2), count))
         {
             if (!c.GlyphSet.Has(g)) continue;
-            int rec = sub + 6 + (i * 4);
-            AnchorCollect(c, t, Off16(t, sub, rec - sub));
-            AnchorCollect(c, t, Off16(t, sub, rec + 2 - sub));
+            int rec = sub + 2 + ty.L + W + (i * 2 * W);
+            AnchorCollect(c, t, ty.Off(t, sub, rec - sub));
+            AnchorCollect(c, t, ty.Off(t, sub, rec + W - sub));
         }
     }
 
-    private static void MarkArrayCollect(VarIndicesContext c, byte[] t, int markArray, int coverage)
+    private static void MarkArrayCollect(VarIndicesContext c, byte[] t, int markArray, int coverage, Ty ty)
     {
-        int count = U16(t, markArray, 0);
+        int count = markArray <= 0 ? 0 : (int)ty.V(t, markArray);
         if (count == 0) return;
         foreach ((uint g, int i) in ZipCoverage(t, coverage, count))
         {
             if (!c.GlyphSet.Has(g)) continue;
-            AnchorCollect(c, t, Off16(t, markArray, 2 + (i * 4) + 2));
+            AnchorCollect(c, t, ty.Off(t, markArray, ty.W + (i * (2 + ty.W)) + 2));
         }
     }
 
-    private static void AnchorMatrixCollect(VarIndicesContext c, byte[] t, int matrix, List<uint> indexes)
+    /// <summary>The anchors of an AnchorMatrix with a <paramref name="rowW"/>-byte row count and <paramref name="w"/>-byte offsets.</summary>
+    private static void AnchorMatrixCollect(VarIndicesContext c, byte[] t, int matrix, List<uint> indexes, int rowW, int w)
     {
         foreach (uint i in indexes)
         {
-            int a = Off16(t, matrix, 2 + ((int)i * 2));
+            int a = OffN(t, matrix, rowW + ((int)i * w), w);
             if (a != 0) AnchorCollect(c, t, a);
         }
     }
@@ -333,37 +344,41 @@ internal static class LayoutVarIndices
         return indexes;
     }
 
-    // MarkBase and MarkMark share the layout.
-    private static void MarkBase(VarIndicesContext c, byte[] t, int sub)
+    // MarkBase and MarkMark share the layout (MarkBase's AnchorMatrix rows are a Types::HBUINT, MarkMark's a HBUINT16).
+    private static void MarkBase(VarIndicesContext c, byte[] t, int sub, Ty ty, bool markMark)
     {
-        int markCoverage = Off16(t, sub, 2), baseCoverage = Off16(t, sub, 4);
-        uint classCount = R.U16(t, sub + 6);
-        int markArray = Off16(t, sub, 8), baseArray = Off16(t, sub, 10);
-        MarkArrayCollect(c, t, markArray, markCoverage);
-        Dictionary<uint, uint> klassMapping = GposSubset.MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, c.GlyphSet);
-        List<uint> baseIndexes = AnchorIndexes(t, baseCoverage, U16(t, baseArray, 0), classCount, c.GlyphSet, klassMapping);
-        AnchorMatrixCollect(c, t, baseArray, baseIndexes);
+        int L = ty.L;
+        int markCoverage = ty.LOff(t, sub, 2), baseCoverage = ty.LOff(t, sub, 2 + L);
+        uint classCount = R.U16(t, sub + 2 + (2 * L));
+        int markArray = ty.LOff(t, sub, 4 + (2 * L)), baseArray = ty.LOff(t, sub, 4 + (3 * L));
+        MarkArrayCollect(c, t, markArray, markCoverage, ty);
+        Dictionary<uint, uint> klassMapping = GposSubset.MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, c.GlyphSet, ty);
+        int rowW = markMark ? 2 : ty.W;
+        int rows = baseArray <= 0 ? 0 : (int)LT.Value(t, baseArray, rowW);
+        List<uint> baseIndexes = AnchorIndexes(t, baseCoverage, rows, classCount, c.GlyphSet, klassMapping);
+        AnchorMatrixCollect(c, t, baseArray, baseIndexes, rowW, ty.W);
     }
 
-    private static void MarkLig(VarIndicesContext c, byte[] t, int sub)
+    private static void MarkLig(VarIndicesContext c, byte[] t, int sub, Ty ty)
     {
-        int markCoverage = Off16(t, sub, 2), ligCoverage = Off16(t, sub, 4);
-        uint classCount = R.U16(t, sub + 6);
-        int markArray = Off16(t, sub, 8), ligArray = Off16(t, sub, 10);
-        MarkArrayCollect(c, t, markArray, markCoverage);
-        Dictionary<uint, uint> klassMapping = GposSubset.MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, c.GlyphSet);
-        int count = U16(t, ligArray, 0);
+        int L = ty.L, W = ty.W;
+        int markCoverage = ty.LOff(t, sub, 2), ligCoverage = ty.LOff(t, sub, 2 + L);
+        uint classCount = R.U16(t, sub + 2 + (2 * L));
+        int markArray = ty.LOff(t, sub, 4 + (2 * L)), ligArray = ty.LOff(t, sub, 4 + (3 * L));
+        MarkArrayCollect(c, t, markArray, markCoverage, ty);
+        Dictionary<uint, uint> klassMapping = GposSubset.MarkclassClosureAndRemapIndexes(t, markCoverage, markArray, c.GlyphSet, ty);
+        int count = ligArray <= 0 ? 0 : (int)ty.V(t, ligArray);
         foreach ((uint g, int i) in ZipCoverage(t, ligCoverage, count))
         {
             if (!c.GlyphSet.Has(g)) continue;
-            int matrix = Off16(t, ligArray, 2 + (i * 2));
+            int matrix = ty.Off(t, ligArray, W + (i * W));
             if (matrix == 0) continue;
             int rows = R.U16(t, matrix);
             List<uint> indexes = [];
             for (uint row = 0; row < rows; row++)
                 for (uint col = 0; col < classCount; col++)
                     if (klassMapping.ContainsKey(col)) indexes.Add((row * classCount) + col);
-            AnchorMatrixCollect(c, t, matrix, indexes);
+            AnchorMatrixCollect(c, t, matrix, indexes, 2, W);
         }
     }
 }

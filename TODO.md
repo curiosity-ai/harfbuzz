@@ -5,6 +5,38 @@ Port of HarfBuzz (C++, `.references/harfbuzz/src`) to pure C#. The shaping pipel
 port; font parsing for outlines/rasterization (`Tables/`, `Raster/`) predates it and
 comes from the GPUI C# port.
 
+## Status
+
+**The port is complete**: everything in HarfBuzz 15.2 is ported except the native-library integrations (CoreText,
+DirectWrite, Uniscribe, GDI, FreeType, cairo, glib/gobject, ICU, graphite2, wasm, and fontconfig/GLFW in util/); each
+remaining difference is recorded below with its reason (search for "Recorded"). In brief:
+
+- Shaping: hb-shape / hb-ot-shape with every complex shaper, normalization and fallback; OpenType GSUB/GPOS/GDEF,
+  BASE, JSTF, MATH, feature variations, including the beyond-64k (MediumTypes) formats; AAT morx/mort, kerx/kern,
+  trak, ankr, feat, ltag; legacy kern.
+- Fonts: hb-face / hb-font / hb-ot-font, cmap (with DMAP), metrics, variations (fvar, avar 1/2, gvar, HVAR/VVAR/MVAR,
+  cvar), glyf/GLYF, CFF, CFF2 and VARC outlines, COLRv0/v1, CPAL, sbix, CBDT/CBLC, SVG, synthetic slant/bold, every
+  table sanitizer HarfBuzz runs; the beyond-64k tables (MAXP, HHEA/HMTX, VHEA/VMTX, GLYF/LOCA, GVAR, VORG 2).
+- Libraries: hb-subset (every table, instancing, CFF2→CFF1, repacker with subtable splitting, the experimental entry
+  points and hb_subset_depend), hb-raster, hb-vector (SVG, PDF), hb-gpu (encoders and shader sources).
+- Public `hb_*` API: 445 functions ported, 106 not applicable by design (GC lifetime, user data, deprecated aliases;
+  see "hb_* coverage"), 0 missing.
+- For GPUI, not part of HarfBuzz: `TextShaper`/`FontFace`, font collection and matching, and the swash-compatible
+  `GlyphRasterizer`/`ColorGlyphRasterizer` with TrueType/CFF/auto hinting.
+
+Validation: the upstream suites pass in full (shaping in-house 5716/5716, aots 276/276, text-rendering-tests 437/437;
+subset 1132/1132 byte-identical, repack_tests 7/7; vector 29/29 documents), the upstream `test/api`, `src/test-*` and
+`graph/test-*` programs that apply are ported to xUnit, and `tests/HarfBuzz.NativeTests` compares the port with a
+native 15.2 built from `.references` (`HB_ORACLE_LIB`): cmap, metrics, outlines, color, variations, shaping,
+vertical kerning, sanitizer, layout and face API, buffer (de)serialization, raster, vector, GPU, subset and depend,
+including corruption fuzzers, all with 0 mismatches (the subset fuzz: seeds 1-12 at 10 mutations per table, ~101 000
+subsets each). Test count: 1628 (1590 in HarfBuzz.Tests, 38 in HarfBuzz.NativeTests), 0 failing; 8 skipped without
+the oracle, 3 with it. The Release build has 0 warnings.
+
+Performance: shaping runs at 0.95–1.26× the time of native HarfBuzz 15.0 (HarfBuzzSharp) in the same process across
+the benchmark workloads; steady-state shaping allocates nothing (see Performance for the method and per-workload
+numbers).
+
 ## Validation
 
 Run with `dotnet test --solution HarfBuzz.slnx -c Release` (suite results are written to
@@ -339,9 +371,12 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       glyph; 70 of them differ from the nominal mode) and a by-hand sweep of every glyph of the 168 instruction-less
       glyf fonts with a GSUB in the test corpora at 9/13/24 px, all equal (one font with an empty glyf table is
       drawn by swash and refused by `TtOutlines`, in both modes; not a shaping difference)
-- [ ] Hinting: color images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
-- [ ] AAT leftovers: the per-subtable class caches (speed only); `hb_aat_layout_select_language`
-      (the plan cache keys on the language, so it is not needed)
+- Recorded, not a HarfBuzz difference: hinted color images (`ColorGlyphRasterizer` with `GlyphHinting`, the swash
+  emulation for GPUI) are within 32 levels of swash's, not bit-exact: the coverage rasterizer is not zeno; the hinted
+  layer points are equal.
+- [x] AAT leftovers: the per-subtable class caches were done on hb-speed (see Performance); `hb_aat_layout_select_language`
+      is internal to HarfBuzz and not needed here (the shape-plan cache keys on the language, so the morx language
+      selector is part of the plan)
 - [x] Color: SVG documents. HarfBuzz 15.2 only hands them out: `hb_ot_color_glyph_reference_svg` and paint_glyph's
       `image` call with `HB_PAINT_IMAGE_FORMAT_SVG` (`SVG::accelerator_t::paint_glyph`); hb-raster paints BGRA/PNG images
       only, hb-vector embeds PNG only, and svg.hh's document cache (`get_or_create_doc_cache`, gzip-normalized blobs) has
@@ -365,8 +400,8 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       delta runs past their count fail, a COLR base glyph record with a null paint is a (Null) paint, a null
       Affine2x3 is zeros, stop alpha rounds half away from zero, and a variable font starts with one
       normalized coordinate per axis (`_hb_font_init_variations`, also the face index's named instance).
-      GSUB/GPOS/GDEF, CBLC/CBDT, avar and SVG were already sanitized; the beyond-64k (MediumTypes) layout
-      subtable formats are accepted unchecked (they are not applied either)
+      GSUB/GPOS/GDEF, CBLC/CBDT, avar and SVG were already sanitized (the beyond-64k MediumTypes layout formats
+      are sanitized and applied since hb-be, see "Beyond-64k and paint funcs")
 - [x] Sanitizers: VARC, HVAR/VVAR/MVAR and post were added on hb-gaps; CFF and CFF2 now too (hb-rest): the CFF2
       accelerator sanitizes its variation store (`CFF2ItemVariationStore::sanitize`, a failing one is the Null store whose
       blends take no deltas), and DICT reals parse through a port of `hb_number_parser_t` (`NumberParser.cs`, `parse_bcd`:
@@ -394,9 +429,9 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       the test now warms up three rounds before measuring
 - [x] Shaping speed: 7–22% faster on every workload, 59% on a variable font, 20% on AAT; now 0.93–1.32× native
       15.0 and 1.08–1.39× a clang -O2 15.2 build. What is left is codegen, not caches (see Performance)
-- [ ] `[module: SkipLocalsInit]` is on: every `stackalloc` must be fully written before it
-      is read (a missing `Clear()` in the map builder made required features flaky)
-- [ ] Subsetting (hb-subset) — out of scope unless needed
+- Rule, not a task: `[module: SkipLocalsInit]` is on, so every `stackalloc` must be fully written before it is read
+  (a missing `Clear()` in the map builder once made required features flaky)
+- [x] Subsetting (hb-subset): ported, see the next section
 
 ## Subsetting (hb-subset) — `src/HarfBuzz/Subset/`
 
@@ -527,16 +562,36 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       ranges sort by first/last/value, a CFF2 blend over no regions leaves a plain number, CFF subroutine tokens
       coalesce when hints are not analyzed (keeping an explicit CFF2 endchar), and a failing condition freezes the
       variation-index set (hb_set_t's error state). `SubsetSanitizeTests` pins 12 such cases with 15.2's results
-- [ ] Subset fidelity, left over from the heavier fuzz (hb-rest; seeds 5-12 at 10 mutations per table, ~101 000
-      subsets each, are equal except this one): a corrupt loca that makes a glyph read garbage as a composite (unknown
-      flag bits, a component past the glyph count) is instanced (mode 1) with another bounding box and maxp
-      maxComponentDepth (4 in 15.2, 3 here) than 15.2's (`SourceSansVariable-Roman-nohvar-41,C1.ttf`, seed 10). Fixed
-      from that fuzz: cmap 4 delta-to-zero mappings, caret devices, MATH extendedShapeCoverage, CFF INDEX sizes and
-      items, ligature coverage (see the commits of 2026-12-21 and `SubsetSanitizeTests`)
-- [ ] Beyond-64k layout subsetting: 15.2 (`HB_NO_BEYOND_64K` is off by default) subsets the MediumTypes GSUB/GPOS
-      subtable formats (Single 3/4, Multiple/Alternate/Ligature 2, Context 4-6, ChainContext 4-5, PairPos 3/4, ...) and
-      writes GDEF 1.4 with its 32-bit offsets; the port subsets the 16-bit formats only (and writes GDEF as 1.3), so
-      `context-format6.ttf` differs (excluded from the subset fuzz as known)
+- [x] Subset fidelity under the heavy fuzz (hb-last): the last mismatch (`SourceSansVariable-Roman-nohvar-41,C1.ttf`,
+      seed 10: a corrupt loca makes glyph 1 a composite of glyph 2 and glyph 2 one of glyph 1) was the glyf instancer's
+      cycle check, which refused a glyph as soon as an ancestor had it. `Glyph::get_points` uses `hb_decycler_t`
+      (Floyd's tortoise and hare), which only stops once the tortoise meets a repeated glyph, so the cycle is walked a
+      few times: that sets the bounding box and maxComponentDepth (4). The instancer now runs the same decycler
+      (`SubsetSanitizeTests` `glyf-composite-cycle`). Heavy fuzz after the fix (10 mutations per table, ~101 000
+      subsets per seed over the 396 subset/api fonts, context-format6.ttf included): seeds 1-12, 0 mismatches. Fixed
+      earlier from that fuzz: cmap 4 delta-to-zero mappings, caret devices, MATH extendedShapeCoverage, CFF INDEX
+      sizes and items, ligature coverage
+- [x] Beyond-64k layout subsetting (hb-last), as 15.2 (`HB_NO_BEYOND_64K` is off by default): every MediumTypes
+      GSUB/GPOS subtable format is subset with its field sizes (`Ty` in `Layout/LayoutSubset.cs`: Types::size and
+      Types::LOffset): SingleSubst 3/4, Multiple/Alternate/Ligature/ReverseChainSingle 2, Context 4-6 and
+      ChainContext 4-5 (RuleSet<Types> with 16-bit rule offsets, ClassRuleSet<Types> with 16-bit classes, and the
+      chain equivalents), SinglePos 3/4, PairPos 3/4, Cursive/MarkBase/MarkLig/MarkMark 2 (MarkBase's AnchorMatrix rows
+      are Types::HBUINT, MarkMark's and LigatureAttach's 16-bit); Coverage 3/4 write their 24-bit counts and indices;
+      SingleSubst/SinglePos pick formats 3/4 for 24-bit glyph ids. GSUB/GPOS 1.2 keep the version and write the lists
+      behind scriptList2/featureList2 (a 16-bit LookupList stays behind lookupList, LookupList2 stays 32-bit);
+      GDEF 1.4 grows the header to `get_size ()` and writes 1.4 with the 32-bit offsets (ligCaretList2 is
+      LigCaretList<MediumTypes>) when the source sets one, else the version GDEF::subset picks; the GPOS/GDEF
+      variation-index walks and `get_mark_glyph_sets` read the same. The repacker already handled these formats
+      (graph sanitize of Coverage/ClassDef 3/4, the 24-bit PairPos/MarkBasePos/LigatureSubst formats left unsplit,
+      LookupList2 extension promotion); `ClassDefGraphTests` ports src/graph/test-classdef-graph.cc (6/6, the
+      beyond-64k size estimates and ClassDef format 3 values included). Validation: `context-format6.ttf` is back in
+      the subset fuzz; `SubsetBeyond64kTests` subsets the 488 fonts of the beyond-64k shaping fixture (upper/ and
+      shift/, the latter with every glyph id past 65535) and context-format6.ttf in three modes (mode 1 retains gids,
+      so 24-bit ids are written) against 15.2's output hashes (`Fonts/Beyond64k/subset-expected.txt`, 1467 subsets,
+      written by NativeTests' `PinBeyond64kSubsets`); `HB_SUBSET_DIFF_DIRS` points the corruption fuzz at other
+      fonts: the fixture fonts (seeds 1-2 at 6 mutations, 67 000 subsets each) and fontTools conversions of the
+      subset/api layout fonts (195 upper, 87 shift; seeds 1-3 at 6 mutations) give 0 mismatches. Upstream has no
+      beyond-64k subset tests or expected fonts other than test-subset-cbdt's glyph map (ported)
 - [x] `hb_subset_depend_from_face_or_fail` (hb-rest; HB_EXPERIMENTAL_API in 15.2): `Subset/Depend/SubsetDepend`
       (`FromFaceOrFail`, `LookupGlyph`/`GetEntries`, `LookupSet`), marked `[Experimental("HBEXP001")]`. The builder
       (`DependBuilder`, hb-depend-data.hh: edges deduplicated without their flags, ligature/context sets interned by
@@ -579,8 +634,8 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
 - [x] DMAP (`cmap_accelerator_t`): a DMAP table, sanitized as a cmap, overrides the cmap for nominal glyphs and
       is searched first for variation glyphs (a not-found variant falls back to the cmap's, a default one to the
       combined nominal lookup); `SanitizerTests.DmapOverridesTheCmap` ports upstream `test_subset_DMAP`'s font
-      checks plus a truncated DMAP, both checked against 15.2. (No face-level collect_unicodes/mapping API here yet,
-      so their DMAP union is not ported.)
+      checks plus a truncated DMAP, both checked against 15.2. (The face-level collect_unicodes/mapping DMAP union
+      came later with the public API work: `Face.CollectUnicodes`/`CollectNominalGlyphMapping`.)
 - [x] Outlines bit-identical to 15.2's floats (GPU oracle's `drawbold` varc-6868 difference gone): gvar tuples that
       apply to all points add straight onto the points when no tuple has private point numbers
       (`decompile_deltas_add_to_points`), VARC leaves are drawn scaled and then through a transforming pen
@@ -603,7 +658,7 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
   - HVAR/VVAR and glyf-phantom variable advances clamp to unsigned and wrap through hb_position_t as in C++
 - Supersedes the Performance section's note that rule-set digests are tested after the second glyph: they are now
   tested where HarfBuzz tests them (output, not only speed), and exist for the first 8 subtables only.
-- [ ] Not done on hb-gaps, with reasons:
+- [x] Not done on hb-gaps at the time, both done since:
   - (Done since on hb-speed, see Performance.) Shaping speed (the 1.2–1.55× gap) and the AAT per-subtable class caches: both are speed-only, and this container
     (4 cores shared with four other agents, load ~3) gave ±10–30% run-to-run spread on alternating before/after runs
     (`perf` is not usable on this kernel for instruction counts), so 1–5% changes could not be shown. A
@@ -652,9 +707,9 @@ MSL and HLSL sources, as the C API returns them), `GpuBlob` (recyclable encode o
       of `hb_gpu_paint` to C# and compare with supersampled winding coverage (mean error < 0.03);
       `GpuShaderCompileTests` compile the assembled GLSL (draw, paint; vertex, fragment) with glslangValidator
       when installed
-- [ ] Not ported: `hb_gpu_draw_get_funcs`/`hb_gpu_paint_get_funcs` as objects (the encoders are the sinks),
-      user data, the hb-gpu demo (`util/hb-gpu-demo`, GLFW). WGSL/MSL/HLSL sources are embedded verbatim but
-      only GLSL is compiled in tests (no naga/tint/dxc here)
+- Recorded, not ported: `hb_gpu_draw_get_funcs`/`hb_gpu_paint_get_funcs` as objects (the encoders are the sinks
+  themselves), user data (attach state to your own objects), the hb-gpu demo (`util/hb-gpu-demo`: GLFW/OpenGL, a native
+  integration). WGSL/MSL/HLSL sources are embedded verbatim but only GLSL is compiled in tests (no naga/tint/dxc here)
 
 ## C++ → C# map
 
@@ -698,7 +753,16 @@ MSL and HLSL sources, as the C API returns them), `GpuBlob` (recyclable encode o
 | glyf outlines (GPUI front end), name, head/hhea/maxp/OS2 | `Tables/*.cs` |
 | hb-draw, hb-raster-draw | `Outline.cs`, `Raster/*.cs` |
 | util/hb-shape | `tools/HbShape`, `tests/HarfBuzz.Tests/ShapeSuite/HbShape.cs` |
+| hb-subset*, hb-repacker, graph/*, hb-ot-*-table subset() methods | `Subset/` (see "Subsetting (hb-subset)") |
+| util/hb-subset | `tools/HbSubset`, `tests/HarfBuzz.Tests/SubsetSuite/` |
+| hb-number, hb-number-parser (hb_parse_int/double), hb-common string parsing | `NumberParser.cs`, `Common.cs` (`Parser`) |
+| hb-raster*, hb-vector*, hb-gpu* | `Raster/HbRaster/`, `Vector/`, `Gpu/` (see their sections) |
 | (not HarfBuzz) pixel-space convenience shaper and font matching for GPUI | `Shaping/TextShaper.cs`, `FontFace.cs`, `Collection/` |
+
+The other util/ programs are not ported as programs: hb-view (cairo), hb-fc (fontconfig), hb-ft-raster(-all)
+(FreeType) and the hb-gpu demo are native integrations; hb-info, hb-raster, hb-vector, hb-gpu, hb-subset-depend and
+the *-all drivers are GOption (glib) front ends over library calls that are ported and tested directly
+(`OtLayoutInfo`/`OtName`/... for hb-info, `HbRaster`, `HbVector`, `Gpu`, `SubsetDepend`).
 
 ## hb-raster and hb-vector (`Raster/HbRaster/`, `Vector/`)
 
@@ -861,9 +925,12 @@ Left:
 - [x] Beyond-64k (HB_NO_BEYOND_64K off in 15.2): done on hb-be, see "Beyond-64k and paint funcs (hb-be)".
 - [x] `IPaintFuncs` push_clip_path_start/end, push_group_for and fill_glyph: default interface methods, called by
       COLR where 15.2 calls them; done on hb-be, see "Beyond-64k and paint funcs (hb-be)".
-- [ ] `FontFuncs` and `Face.CreateForTables`: `SetFuncs(null)` means the OpenType functions (HarfBuzz:
-      empty funcs); a face for tables compiles the tables HarfBuzz reads up front and asks the callback
-      lazily only through `ReferenceTable`.
+- Recorded API differences (intentional, results unchanged): `Font.SetFuncs(null)` selects the OpenType functions
+  (`hb_font_set_funcs (font, NULL)` installs empty funcs; here a base `FontFuncs` instance is the forwarding/empty set
+  and a C# null is more naturally "the default"); a face from `Face.CreateForTables` asks its callback up front for the
+  tables HarfBuzz reads (and the subsetter probes) and compiles them into an sfnt, then asks lazily only through
+  `ReferenceTable` for other tags, where HarfBuzz asks on every table reference. The tables and every answer are the
+  same; only the callback's call pattern differs.
 
 ### hb_* coverage
 Totals: 445 ported, 106 n/a, 0 missing (of 551).

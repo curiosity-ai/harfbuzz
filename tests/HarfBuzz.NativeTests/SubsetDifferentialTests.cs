@@ -18,9 +18,6 @@ public sealed unsafe class SubsetDifferentialTests
          "head", "STAT", "hhea", "vhea", "loca", "CBDT", "cvt ",
          "GLYF", "HMTX", "VMTX", "MAXP", "LOCA", "HHEA", "VHEA", "GVAR"];
 
-    // Fonts whose subsets differ for a reason other than sanitizing: context-format6.ttf has a beyond-64k
-    // (MediumTypes) ContextFormat6 GSUB subtable, which 15.2 subsets and the port does not (TODO.md).
-    private static readonly string[] KnownDifferent = ["context-format6.ttf"];
 
     private static int Seed => int.TryParse(Environment.GetEnvironmentVariable("HB_NATIVE_SEED"), CultureInfo.InvariantCulture, out int s) ? s : 1;
 
@@ -44,8 +41,7 @@ public sealed unsafe class SubsetDifferentialTests
         string? filter = Environment.GetEnvironmentVariable("HB_SUBSET_DIFF_FILTER");
         foreach (string path in Fonts())
         {
-            if ((!string.IsNullOrEmpty(filter) && !path.Contains(filter, StringComparison.Ordinal)) ||
-                KnownDifferent.Contains(Path.GetFileName(path)))
+            if (!string.IsNullOrEmpty(filter) && !path.Contains(filter, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -123,6 +119,54 @@ public sealed unsafe class SubsetDifferentialTests
         }
     }
 
+    /// <summary>
+    /// Writes tests/HarfBuzz.Tests/Fonts/Beyond64k/subset-expected.txt (<c>SubsetBeyond64kTests</c>): with
+    /// <c>HB_SUBSET_PIN_DIR</c> = the extracted beyond-64k fixture and <c>HB_SUBSET_PIN_OUT</c> = the file to write, the
+    /// SHA-256 of 15.2's subset of each font in its three modes (the same code points and flags as that test).
+    /// </summary>
+    [Fact]
+    public void PinBeyond64kSubsets()
+    {
+        string? root = Environment.GetEnvironmentVariable("HB_SUBSET_PIN_DIR");
+        string? output = Environment.GetEnvironmentVariable("HB_SUBSET_PIN_OUT");
+        if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(output) || !OracleHasSubset)
+        {
+            return;
+        }
+        var lines = new List<string>();
+        var files = new List<(string Name, string Path)>();
+        foreach (string group in new[] { "upper/in-house", "upper/aots", "upper/text-rendering-tests", "shift/in-house", "shift/text-rendering-tests" })
+        {
+            foreach (string f in Directory.EnumerateFiles(Path.Combine(root, group, "fonts")).Order(StringComparer.Ordinal))
+            {
+                files.Add((group + "/" + Path.GetFileName(f), f));
+            }
+        }
+        files.Add(("api/context-format6.ttf", Path.Combine(FontCorpus.ReferencesRoot, "test", "api", "fonts", "context-format6.ttf")));
+        foreach ((string name, string path) in files)
+        {
+            byte[] data = File.ReadAllBytes(path);
+            for (int mode = 0; mode < 3; mode++)
+            {
+                var collected = new Set();
+                new Face(data).CollectUnicodes(collected);
+                var unicodes = new List<uint>();
+                int i = 0;
+                foreach (uint u in collected)
+                {
+                    if (mode == 2 || (i % 3 == 0 && i < 144))
+                    {
+                        unicodes.Add(u);
+                    }
+                    i++;
+                }
+                byte[]? result = NativeSubset(data, [.. unicodes], mode == 1 ? 1 : 0, glyphs: mode != 2);
+                lines.Add($"{name} {mode} {(result is null ? "fail" : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(result))[..16])}");
+            }
+        }
+        File.WriteAllLines(output, lines);
+    }
+
     private static string FirstDifference(byte[] a, byte[] b)
     {
         int n = Math.Min(a.Length, b.Length);
@@ -137,7 +181,12 @@ public sealed unsafe class SubsetDifferentialTests
     internal static IEnumerable<string> Fonts()
     {
         string root = FontCorpus.ReferencesRoot;
-        foreach (string dir in new[] { Path.Combine(root, "test", "subset", "data", "fonts"), Path.Combine(root, "test", "api", "fonts") })
+        // HB_SUBSET_DIFF_DIRS (path-list) replaces the corpus, e.g. with fonts converted to the beyond-64k formats
+        // (scripts/beyond64k/mksubset.py).
+        string[] dirs = Environment.GetEnvironmentVariable("HB_SUBSET_DIFF_DIRS") is { Length: > 0 } extra
+            ? extra.Split(Path.PathSeparator)
+            : [Path.Combine(root, "test", "subset", "data", "fonts"), Path.Combine(root, "test", "api", "fonts")];
+        foreach (string dir in dirs)
         {
             foreach (string path in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal))
             {
@@ -215,7 +264,7 @@ public sealed unsafe class SubsetDifferentialTests
     private delegate nint PtrU32ToPtr(nint a, uint b);
     private delegate int PtrPtrToInt(nint a, nint b);
 
-    private static byte[]? NativeSubset(byte[] data, uint[] unicodes, int mode)
+    private static byte[]? NativeSubset(byte[] data, uint[] unicodes, int mode, bool glyphs = true)
     {
         fixed (byte* p = data)
         {
@@ -229,7 +278,7 @@ public sealed unsafe class SubsetDifferentialTests
                 setAdd(uset, u);
             }
             nint gset = Fn<PtrToPtr>("hb_subset_input_glyph_set")(input);
-            for (uint g = 0; g < 4; g++)
+            for (uint g = 0; g < (glyphs ? 4u : 0u); g++)
             {
                 setAdd(gset, g);
             }

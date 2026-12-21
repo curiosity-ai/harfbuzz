@@ -333,11 +333,14 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
 - [ ] AAT leftovers: the per-subtable class caches (speed only); `hb_aat_layout_select_language`
       (the plan cache keys on the language, so it is not needed)
-- [ ] Color: SVG documents are handed out but not rendered (`ColorGlyphRasterizer` refuses them, so
-      sbix/CBDT are used); a nested PaintColrGlyph in a synthetic font paints through the unsynthetic
-      sub-font without HarfBuzz's second slant (sub-font paint calls the parent with synthetic on);
-      `colr-transform-no-inverse` glyph 7 with synthetic settings: overflowing transforms give NaN
-      paint extents here and the clip box in HarfBuzz
+- [x] Color: SVG documents. HarfBuzz 15.2 only hands them out: `hb_ot_color_glyph_reference_svg` and paint_glyph's
+      `image` call with `HB_PAINT_IMAGE_FORMAT_SVG` (`SVG::accelerator_t::paint_glyph`); hb-raster paints BGRA/PNG images
+      only, hb-vector embeds PNG only, and svg.hh's document cache (`get_or_create_doc_cache`, gzip-normalized blobs) has
+      no caller in 15.2. The port does the same (`OtColor.GlyphReferenceSvg`, the image call), so nothing is left to
+      port. The two synthetic-slant edge cases were fixed on hb-gaps and are covered against 15.2: a nested
+      PaintColrGlyph in a synthetic font paints through the parent with its slant (`PaintingTheSubFontAppliesTheParentSlant`),
+      and `colr-transform-no-inverse` glyph 7's NaN bounds union like `hb_min`/`hb_max` (`NaNPaintExtentsUnionLikeHbMin`);
+      `ColorFonts`' synthetic slant/bold sweep (extents and paint traces) matches 15.2 on all 1322 corpus fonts
 - [x] Sanitizer emulation for the sfnt directory (`OpenTypeFontFile::sanitize`: table records, TTC
       directories incl. version 1.1/2 headers, dfont resources; a failure empties the blob, so no faces or
       tables), head, maxp (any 1.x version), OS/2 (per-version tails), cmap (every subtable; format 15),
@@ -355,8 +358,11 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
       normalized coordinate per axis (`_hb_font_init_variations`, also the face index's named instance).
       GSUB/GPOS/GDEF, CBLC/CBDT, avar and SVG were already sanitized; the beyond-64k (MediumTypes) layout
       subtable formats are accepted unchecked (they are not applied either)
-- [ ] Sanitizers still missing: VARC (a truncated VARC table is used as is; 15.2 drops it), HVAR/VVAR/MVAR,
-      post, name, kern/GPOS-adjacent tables already covered; gvar's own budget charges (tuples, points)
+- [x] Sanitizers: VARC, HVAR/VVAR/MVAR and post were added on hb-gaps; CFF and CFF2 now too (hb-rest): the CFF2
+      accelerator sanitizes its variation store (`CFF2ItemVariationStore::sanitize`, a failing one is the Null store whose
+      blends take no deltas), and DICT reals parse through a port of `hb_number_parser_t` (`NumberParser.cs`, `parse_bcd`:
+      a malformed real is a DICT error that invalidates the accelerator). The sanitizer fuzz corrupts CFF and CFF2 as
+      well: seeds 1-4 match 15.2 with 0 mismatches
 - [x] One live budget per draw session, as `hb_draw_session_t::get_budget`: VARC records and every glyf,
       CFF2 and CFF leaf they reach spend the VARC context's budget; `Font.DrawGlyph` threads it through
       VARC, glyf, CFF2 and CFF; glyf charges HarfBuzz's `get_points`/`load_points` costs and gvar's (shared
@@ -488,8 +494,24 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       (`Subset/Cff/*`), the cmap subset reader (`Tables/CmapSubset.cs`), GDEF helpers and its structural-only
       sanitize (`Layout/GdefSubset.cs`), VarData readers (`Var/VarStoreSubset.cs` `VarStoreReader`), the tuple
       variations reader (`Var/TupleVariations.cs`) vs `Glyf.cs` gvar, the `GlyfInstancer` point loader
-- [ ] Fidelity gap: most table handlers drop a source table that fails their sanitize, where `_hb_subset_table`
-      fails the whole subset (GSUB/GPOS, VARC, cvar and empty listed tables already fail as upstream)
+- [x] Fidelity (hb-rest): `_hb_subset_table` fails the subset when the source table fails sanitize. `OT/TableSanitize.cs`
+      is a per-tag `hb_sanitize_context_t ().reference_table<T>` over the library's sanitizers (plus head, hdmx, post,
+      VORG, cvar), cached by `Face.ReferenceSanitizedTable`; `Subsetter.RunSubset` runs it first, CFF/CFF2 fail on an
+      invalid accelerator, and the plan reads the sanitized STAT/fvar/CPAL/COLR/GDEF/MVAR as 15.2's plan does (the table
+      handlers' own sanitizers are gone). `SubsetDifferentialTests` (NativeTests, needs `HB_ORACLE_LIB` = a 15.2 build of
+      `harfbuzz-subset.cc`) corrupts every subset table of the 395 subset/api test fonts and compares
+      `hb_subset_or_fail` (null or not, bytes) in two modes: seeds 1-4 at 6 mutations per table (~62 000 subsets each,
+      ~18 000 failing natively) all equal. Fixed on the way, all 15.2 behavior: unknown STAT axis values, COLR paints and
+      ClipBoxes subset to null offsets (`default_return_value`), NN offsets (STAT axis values and design axes, COLR base
+      glyph records), glyf glyphs shorter than the header are EMPTY and broken loca entries are `Glyph ()` with gid -1,
+      the cubic flag is cleared outside GLYF, CPAL colors past numColorRecords are Null, unsorted Coverage/ClassDef
+      ranges sort by first/last/value, a CFF2 blend over no regions leaves a plain number, CFF subroutine tokens
+      coalesce when hints are not analyzed (keeping an explicit CFF2 endchar), and a failing condition freezes the
+      variation-index set (hb_set_t's error state). `SubsetSanitizeTests` pins 12 such cases with 15.2's results
+- [ ] Beyond-64k layout subsetting: 15.2 (`HB_NO_BEYOND_64K` is off by default) subsets the MediumTypes GSUB/GPOS
+      subtable formats (Single 3/4, Multiple/Alternate/Ligature 2, Context 4-6, ChainContext 4-5, PairPos 3/4, ...) and
+      writes GDEF 1.4 with its 32-bit offsets; the port subsets the 16-bit formats only (and writes GDEF as 1.3), so
+      `context-format6.ttf` differs (excluded from the subset fuzz as known)
 - [ ] `hb_subset_depend_from_face_or_fail` (hb-depend.cc, hb-depend-data.hh, test-ot-depend.c): HB_EXPERIMENTAL_API
       only (`HB_NO_SUBSET_DEPEND` without it), like the other experimental subset APIs, so not ported
 

@@ -35,8 +35,8 @@ internal readonly struct ColrTable(byte[] t)
     /// <summary><c>get_base_glyph_record</c>: the record offset, or -1.</summary>
     public int BaseGlyphRecord(uint gid)
     {
+        // baseGlyphsZ is an NNOffset32To: 0 is the start of the table.
         int lo = 0, hi = NumBaseGlyphs - 1, b = BaseGlyphs;
-        if (b == 0) return -1;
         while (lo <= hi)
         {
             int mid = (lo + hi) >> 1;

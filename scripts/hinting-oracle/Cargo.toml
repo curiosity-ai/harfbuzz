@@ -1,0 +1,10 @@
+[package]
+name = "hinting-oracle"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+swash = "0.2.10"
+zeno = "0.3.3"
+
+[workspace]

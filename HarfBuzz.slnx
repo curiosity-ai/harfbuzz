@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HarfBuzz/HarfBuzz.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HarfBuzz.Tests/HarfBuzz.Tests.csproj" />
+    <Project Path="tests/HarfBuzz.NativeTests/HarfBuzz.NativeTests.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/HarfBuzz.Benchmarks/HarfBuzz.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/HbShape/HbShape.csproj" />
+    <Project Path="tools/HbSubset/HbSubset.csproj" />
+  </Folder>
+</Solution>

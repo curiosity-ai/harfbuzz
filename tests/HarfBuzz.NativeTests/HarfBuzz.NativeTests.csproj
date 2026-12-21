@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Differential tests: the managed port against native HarfBuzz (HarfBuzzSharp). -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/HarfBuzz/HarfBuzz.csproj" />
+    <PackageReference Include="HarfBuzzSharp" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.macOS" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Win32" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../HarfBuzz.Tests/Fonts/**/*" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

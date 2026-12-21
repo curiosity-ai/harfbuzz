@@ -1,0 +1,4 @@
+<Project>
+  <!-- Benchmarks compare against native HarfBuzz; take the test-only package versions. -->
+  <Import Project="../tests/Directory.Packages.props" />
+</Project>

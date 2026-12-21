@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/HarfBuzz/HarfBuzz.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fonts/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="HarfBuzzReference.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="RasterReference.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="VectorReference.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Hinting/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="HintingFonts/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ShapingFonts/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Unicode/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Gpu/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

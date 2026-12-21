@@ -1,0 +1,13 @@
+# swash 0.2.10 / skrifa 0.40.0 hinted outlines (scripts/hinting-oracle/generate.sh); do not edit
+font .references/harfbuzz/test/api/fonts/cff2_long_private_blends.otf 0
+var wght=800
+size 13
+coords 13107
+g 0
+g 1 M 0 0 L 8 0 Z
+g 2 M 0 0 L 8 0 Z
+size 26
+coords 13107
+g 0
+g 1 M 0 0 L 16 0 Z
+g 2 M 0 0 L 16 0 Z

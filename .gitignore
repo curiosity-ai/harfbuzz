@@ -1,0 +1,12 @@
+bin/
+obj/
+artifacts/
+*.user
+.vs/
+.idea/
+TestResults/
+*.png.actual
+.DS_Store
+target/
+.claude/worktrees/
+*.nupkg

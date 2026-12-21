@@ -1,0 +1,17 @@
+[package]
+name = "hinting-oracle-shaping"
+version = "0.1.0"
+edition = "2021"
+
+# The same oracle (../src/main.rs) with skrifa's `autohint_shaping` feature turned on inside swash (feature
+# unification): the automatic hinter's GSUB-based glyph style coverage, which GPUI's swash build leaves off.
+[[bin]]
+name = "hinting-oracle-shaping"
+path = "../src/main.rs"
+
+[dependencies]
+swash = "0.2.10"
+zeno = "0.3.3"
+skrifa = { version = "0.40.0", default-features = false, features = ["std", "autohint_shaping"] }
+
+[workspace]

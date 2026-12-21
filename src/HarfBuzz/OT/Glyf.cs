@@ -274,8 +274,17 @@ internal static class Glyf
         return true;
     }
 
-    private static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly, bool extended, ref long budget)
+    private static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly, bool extended, ref long budget) =>
+        ReadSimple(g, numContours, points, phantomOnly, extended, ref budget, keepFlags: false, out _);
+
+    /// <summary>
+    /// <c>SimpleGlyph::get_contour_points</c>: appends the glyph's points; with <paramref name="keepFlags"/>, also returns
+    /// each point's flag byte as read (the instancer recompiles them).
+    /// </summary>
+    internal static bool ReadSimple(ReadOnlySpan<byte> g, int numContours, List<ContourPoint> points, bool phantomOnly, bool extended,
+        ref long budget, bool keepFlags, out byte[]? pointFlags)
     {
+        pointFlags = null;
         if (!R.Has(g, 10, (numContours * 2) + 2))
         {
             return false;
@@ -340,6 +349,10 @@ internal static class Glyf
                     flags[i++] = f;
                 }
             }
+        }
+        if (keepFlags)
+        {
+            pointFlags = flags.ToArray();
         }
         int v = 0; // read_points accumulates in int, as HarfBuzz does (floats lose precision past 2^24)
         for (int i = 0; i < numPoints; i++)

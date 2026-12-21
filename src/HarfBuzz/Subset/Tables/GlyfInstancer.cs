@@ -325,81 +325,9 @@ internal sealed class GlyfInstancer
         return true;
     }
 
-    /// <summary>
-    /// <c>SimpleGlyph::get_contour_points</c>: appends the points; returns their flags (null on failure).
-    /// </summary>
-    private static byte[]? ReadSimple(ReadOnlySpan<byte> g, int numContours, bool extended, List<ContourPoint> points, ref long budget)
-    {
-        if (!R.Has(g, 10, (numContours * 2) + 2)) return null;
-        int numPoints = R.U16(g, 10 + ((numContours - 1) * 2)) + 1;
-        if (numPoints < numContours) return null;
-        if ((budget -= numPoints) < 0) return null;
-        int start = points.Count;
-        for (int i = 0; i < numPoints; i++) points.Add(default);
-        Span<ContourPoint> pts = CollectionsMarshal.AsSpan(points).Slice(start, numPoints);
-        for (int i = 0; i < numContours; i++)
-        {
-            int e = R.U16(g, 10 + (i * 2));
-            if (e < numPoints) pts[e].IsEndPoint = true;
-        }
-        int p = 10 + (numContours * 2);
-        int instructionLength = R.U16(g, p);
-        p += 2 + instructionLength;
-        if (p >= g.Length) return null;
-        byte[] flags = new byte[numPoints];
-        for (int i = 0; i < numPoints;)
-        {
-            if (p >= g.Length) return null;
-            byte f = g[p++];
-            // read_flags: the cubic flag exists only in the beyond-64k GLYF table.
-            if (!extended) f &= unchecked((byte)~FlagCubic);
-            flags[i++] = f;
-            if ((f & FlagRepeat) != 0)
-            {
-                if (p >= g.Length) return null;
-                int repeat = g[p++];
-                while (repeat-- > 0 && i < numPoints) flags[i++] = f;
-            }
-        }
-        int v = 0;
-        for (int i = 0; i < numPoints; i++)
-        {
-            byte f = flags[i];
-            pts[i].OnCurve = (f & FlagOnCurve) != 0;
-            if ((f & FlagXShort) != 0)
-            {
-                if (p >= g.Length) return null;
-                v += (f & FlagXSame) != 0 ? g[p] : -g[p];
-                p++;
-            }
-            else if ((f & FlagXSame) == 0)
-            {
-                if (p + 1 >= g.Length) return null;
-                v += (short)((g[p] << 8) | g[p + 1]);
-                p += 2;
-            }
-            pts[i].X = v;
-        }
-        v = 0;
-        for (int i = 0; i < numPoints; i++)
-        {
-            byte f = flags[i];
-            if ((f & FlagYShort) != 0)
-            {
-                if (p >= g.Length) return null;
-                v += (f & FlagYSame) != 0 ? g[p] : -g[p];
-                p++;
-            }
-            else if ((f & FlagYSame) == 0)
-            {
-                if (p + 1 >= g.Length) return null;
-                v += (short)((g[p] << 8) | g[p + 1]);
-                p += 2;
-            }
-            pts[i].Y = v;
-        }
-        return flags;
-    }
+    /// <summary><c>SimpleGlyph::get_contour_points</c> (the library's): appends the points; returns their flags (null on failure).</summary>
+    private static byte[]? ReadSimple(ReadOnlySpan<byte> g, int numContours, bool extended, List<ContourPoint> points, ref long budget) =>
+        Glyf.ReadSimple(g, numContours, points, phantomOnly: false, extended, ref budget, keepFlags: true, out byte[]? flags) ? flags : null;
 
     private static void W16(Span<byte> o, int p, ushort v) => System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(o[p..], v);
 

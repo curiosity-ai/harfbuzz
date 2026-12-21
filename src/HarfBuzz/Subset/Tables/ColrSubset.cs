@@ -241,7 +241,8 @@ internal static class ColrClosure
     /// <summary><c>_colr_closure</c>.</summary>
     public static void Closure(SubsetPlan plan, Set glyphsColred)
     {
-        byte[] t = plan.Source.ReferenceTable(new Tag(OtTags.Colr)).ToArray();
+        // plan->source->table.COLR: the sanitized table (empty when COLR::sanitize rejects it).
+        byte[] t = plan.Source.ReferenceSanitizedTable(OtTags.Colr).ToArray();
         ColrTable colr = new(t);
         if (!colr.Valid) return;
 
@@ -1268,7 +1269,7 @@ internal static class CpalSubset
             if (firstColorToLayerIndex.ContainsKey(first)) continue;
             if (!s.CheckAssignU16(outp + 6, (firstColorToLayerIndex.Count + 1) * (long)pop, SerializeError.IntOverflow)) return false;
             System.Text.StringBuilder key = new();
-            foreach (uint ci in retained) key.Append(R.U32(t, colorRecords + ((int)(first + ci) * 4))).Append(',');
+            foreach (uint ci in retained) key.Append(ColorRecord(t, colorRecords, numColorRecords, first + ci)).Append(',');
             uint layerIndex = (uint)firstColorIndexForLayer.Count;
             if (retainedToLayer.TryGetValue(key.ToString(), out uint cand))
             {
@@ -1296,7 +1297,8 @@ internal static class CpalSubset
         {
             foreach (uint ci in retained)
             {
-                int o = s.Embed(R.Slice(t, colorRecords + ((int)(first + ci) * 4), 4));
+                int o = s.AllocateSize(4);
+                if (o >= 0) s.PutU32(o, ColorRecord(t, colorRecords, numColorRecords, first + ci));
                 if (o < 0)
                 {
                     s.PopDiscard();
@@ -1305,7 +1307,6 @@ internal static class CpalSubset
             }
         }
         s.AddLink(outp + 8, 4, s.PopPack());
-        _ = numColorRecords;
 
         if (version == 1)
         {
@@ -1332,6 +1333,10 @@ internal static class CpalSubset
         }
         return true;
     }
+
+    /// <summary><c>colorRecordsZ.as_array (numColorRecords)[i]</c>: past the array it is the Null color (0).</summary>
+    private static uint ColorRecord(byte[] t, int colorRecords, int numColorRecords, uint i) =>
+        i < (uint)numColorRecords ? R.U32(t, colorRecords + ((int)i * 4)) : 0u;
 
     private static void CopyArray(Serializer s, int ofs, byte[] t, int src, int size)
     {

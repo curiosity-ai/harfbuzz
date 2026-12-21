@@ -949,7 +949,8 @@ internal sealed partial class Cff2Subset
     public static bool Subset(SubsetContext c)
     {
         Cff2Accelerator acc = new(c.SourceArray, c.Plan.Source);
-        if (!acc.IsValid) { Console.Error.WriteLine("DBG acc invalid"); return false; }
+        // The accelerator's blob is null when it is invalid, and _hb_subset_table fails on a null source blob.
+        if (!acc.IsValid) return c.Serializer.Err(SerializeError.Other);
         Cff2Subset s = new(acc, c.Plan);
         if (!s.Create())
         {

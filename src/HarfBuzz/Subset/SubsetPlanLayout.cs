@@ -517,9 +517,9 @@ internal static partial class SubsetClosures
     /// <summary><c>_nameid_closure</c>.</summary>
     public static void NameIdClosure(SubsetPlan plan, Set dropTables)
     {
-        if (!dropTables.Has(s_stat)) StatCollectNameIds(plan.Source.Table(s_stat), plan.UserAxesLocation, plan.NameIds);
-        if (!plan.AllAxesPinned) FvarCollectNameIds(plan.Source.Table(OtTags.Fvar), plan.UserAxesLocation, plan.AxesOldIndexTagMap, plan.NameIds);
-        if (!dropTables.Has(OtTags.Cpal)) CpalCollectNameIds(plan.Source.Table(OtTags.Cpal), plan.ColrPalettes, plan.NameIds);
+        if (!dropTables.Has(s_stat)) StatCollectNameIds(plan.Source.SanitizedTable(s_stat), plan.UserAxesLocation, plan.NameIds);
+        if (!plan.AllAxesPinned) FvarCollectNameIds(plan.Source.SanitizedTable(OtTags.Fvar), plan.UserAxesLocation, plan.AxesOldIndexTagMap, plan.NameIds);
+        if (!dropTables.Has(OtTags.Cpal)) CpalCollectNameIds(plan.Source.SanitizedTable(OtTags.Cpal), plan.ColrPalettes, plan.NameIds);
         SubsetPlanLayout.LayoutNameIdClosure(plan, dropTables);
     }
 
@@ -527,7 +527,7 @@ internal static partial class SubsetClosures
         location.TryGetValue(tag, out AxisRange r) && (value < r.Minimum || value > r.Maximum);
 
     private static uint AxisTag(ReadOnlySpan<byte> t, int axes, int axisCount, int i) =>
-        (uint)i < (uint)axisCount && axes != 0 ? R.U32(t, axes + (i * 8)) : 0u;
+        (uint)i < (uint)axisCount ? R.U32(t, axes + (i * 8)) : 0u;
 
     /// <summary><c>STAT::collect_name_ids</c>.</summary>
     internal static void StatCollectNameIds(ReadOnlySpan<byte> t, Dictionary<uint, AxisRange> location, Set nameIds)
@@ -535,13 +535,16 @@ internal static partial class SubsetClosures
         if (t.Length < 20 || R.U32(t, 0) == 0) return;
         int axisCount = R.U16(t, 6);
         int axes = (int)R.U32(t, 8);
-        for (int i = 0; i < axisCount; i++) nameIds.Add(axes == 0 ? 0u : R.U16(t, axes + (i * 8) + 4));
+        // designAxesOffset is an NNOffset32To: 0 is the start of the table.
+        for (int i = 0; i < axisCount; i++) nameIds.Add(R.U16(t, axes + (i * 8) + 4));
 
         int valueCount = R.U16(t, 12);
         int valueOffsets = (int)R.U32(t, 14);
         for (int i = 0; i < valueCount; i++)
         {
             int off = R.U16(t, valueOffsets + (i * 2));
+            // A null Offset16To<AxisValue> is the Null AxisValue (format 0), which is not kept.
+            if (off == 0) continue;
             int v = valueOffsets + off;
             int format = R.U16(t, v);
             bool keep;

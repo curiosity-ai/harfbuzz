@@ -83,7 +83,7 @@ internal sealed class OtFace
     public ReadOnlySpan<byte> Os2 => _os2Valid ? Face.Table(OtTags.Os2) : default;
 
     /// <summary><c>OS2::sanitize</c>: the version 0 fields, then the tail of each later version.</summary>
-    private static bool SanitizeOs2(ReadOnlySpan<byte> t)
+    internal static bool SanitizeOs2(ReadOnlySpan<byte> t)
     {
         if (t.IsEmpty)
         {
@@ -210,7 +210,7 @@ internal sealed class OtFace
     /// glyphs and one past the last; the glyph variation data is checked when it is read. GVAR's glyph count
     /// is 24-bit, which moves the fields after it one byte.
     /// </summary>
-    private static bool SanitizeGvar(ReadOnlySpan<byte> t, uint numGlyphs, bool wide)
+    internal static bool SanitizeGvar(ReadOnlySpan<byte> t, uint numGlyphs, bool wide)
     {
         if (t.IsEmpty)
         {

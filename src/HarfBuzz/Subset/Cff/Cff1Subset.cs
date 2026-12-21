@@ -728,7 +728,8 @@ internal sealed class Cff1Subset
     public static bool Subset(SubsetContext c)
     {
         Cff1Accelerator acc = new(c.SourceArray, (uint)c.Plan.Source.GlyphCount);
-        if (!acc.IsValid) return false;
+        // The accelerator's blob is null when it is invalid, and _hb_subset_table fails on a null source blob.
+        if (!acc.IsValid) return c.Serializer.Err(SerializeError.Other);
         Cff1Subset s = new(acc, c.Plan);
         if (!s.Create())
         {

@@ -114,7 +114,7 @@ internal sealed class NameAccelerator
     }
 
     /// <summary><c>name::sanitize</c>.</summary>
-    private static bool Sanitize(ReadOnlySpan<byte> t)
+    internal static bool Sanitize(ReadOnlySpan<byte> t)
     {
         if (t.IsEmpty)
         {

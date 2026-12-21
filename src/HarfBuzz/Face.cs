@@ -96,7 +96,7 @@ public sealed class Face
         return MaxpSanitize(maxp, 2) ? R.U16(maxp, 4) : 0;
     }
 
-    private static bool MaxpSanitize(ReadOnlySpan<byte> t, int countSize)
+    internal static bool MaxpSanitize(ReadOnlySpan<byte> t, int countSize)
     {
         int size = 4 + countSize;
         if (t.Length < size)
@@ -596,6 +596,36 @@ public sealed class Face
 
     internal ReadOnlySpan<byte> Table(uint tag) =>
         FindTable(tag, out int offset, out int length) ? Data.Span.Slice(offset, length) : default;
+
+    private Dictionary<uint, bool>? _sanitizedTables;
+    private readonly Lock _sanitizedTablesLock = new();
+
+    /// <summary>
+    /// The table as <c>hb_sanitize_context_t ().reference_table&lt;T&gt; (face)</c> returns it (the face's sanitized
+    /// table loaders, hb-subset's <c>plan-&gt;source_table&lt;T&gt; ()</c>): empty when <see cref="OT.TableSanitize"/> rejects it.
+    /// </summary>
+    internal ReadOnlyMemory<byte> ReferenceSanitizedTable(uint tag)
+    {
+        ReadOnlyMemory<byte> table = ReferenceTable(new Tag(tag));
+        if (table.IsEmpty)
+        {
+            return table;
+        }
+        bool sane;
+        lock (_sanitizedTablesLock)
+        {
+            _sanitizedTables ??= [];
+            if (!_sanitizedTables.TryGetValue(tag, out sane))
+            {
+                sane = OT.TableSanitize.Sanitize(this, tag, table.Span);
+                _sanitizedTables[tag] = sane;
+            }
+        }
+        return sane ? table : ReadOnlyMemory<byte>.Empty;
+    }
+
+    /// <summary><see cref="ReferenceSanitizedTable"/> as a span.</summary>
+    internal ReadOnlySpan<byte> SanitizedTable(uint tag) => ReferenceSanitizedTable(tag).Span;
 
     internal int TableOffset(uint tag) => FindTable(tag, out int offset, out _) ? offset : -1;
 

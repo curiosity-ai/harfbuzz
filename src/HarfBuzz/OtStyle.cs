@@ -184,7 +184,7 @@ public static class OtStyle
     }
 
     /// <summary><c>STAT::sanitize</c>.</summary>
-    private static bool SanitizeStat(ReadOnlySpan<byte> t)
+    internal static bool SanitizeStat(ReadOnlySpan<byte> t)
     {
         var c = new Sanitizer(t);
         if (!c.CheckStruct(0, 20) || R.U16(t, 0) != 1 || R.U16(t, 2) == 0)

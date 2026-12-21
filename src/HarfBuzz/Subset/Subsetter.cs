@@ -220,6 +220,8 @@ public static class Subsetter
         ReadOnlyMemory<byte> source = plan.Source.ReferenceTable(new Tag(tag));
         // _hb_subset_table: a listed table without data (empty, or out of the file) fails the subset.
         if (source.IsEmpty) return false;
+        // plan->source_table<T> (): a source table that fails T::sanitize is the empty blob, which fails the subset.
+        if (!TableSanitize.Sanitize(plan.Source, tag, source.Span)) return false;
         int bufSize = EstimateTableSize(plan, source.Length, tag);
         byte[] buf = new byte[bufSize];
         Serializer serializer = new(buf, buf.Length);

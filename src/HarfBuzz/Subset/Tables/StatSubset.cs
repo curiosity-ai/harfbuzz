@@ -90,7 +90,9 @@ internal static class StatSubset
                 break;
             }
             default:
-                return false;
+                // AxisValue::dispatch: an unknown format is hb_subset_context_t's default_return_value (true) with
+                // nothing serialized, so its offset is kept as 0 and counted.
+                return true;
         }
         return s.Embed(t.Slice(v, size)) >= 0;
     }

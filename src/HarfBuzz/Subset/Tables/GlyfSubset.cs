@@ -56,13 +56,14 @@ internal readonly struct GlyfGlyph
         Bytes = bytes;
         Gid = gid;
         Extended = extended;
-        short n = R.I16(bytes.Span, 0);
+        // bytes.as<GlyphHeader> (): shorter than the 10-byte header is the Null header (no contours, EMPTY).
+        short n = bytes.Length >= 10 ? R.I16(bytes.Span, 0) : (short)0;
         Type = n == 0 ? GlyfGlyphType.Empty : n > 0 ? GlyfGlyphType.Simple : GlyfGlyphType.Composite;
     }
 
     public int Length => Bytes.Length;
 
-    public short NumberOfContours => R.I16(Bytes.Span, 0);
+    public short NumberOfContours => Bytes.Length >= 10 ? R.I16(Bytes.Span, 0) : (short)0;
 
     /// <summary>The composite records (<c>get_composite_iterator</c>).</summary>
     public List<GlyfComponent> Components() => Type == GlyfGlyphType.Composite ? IterateComponents(Bytes.Span, 10, Extended) : [];
@@ -294,7 +295,9 @@ internal sealed class GlyfAccelerator
 
     public GlyfGlyph GlyphForGid(uint gid, bool needsPaddingRemoval = false)
     {
-        if (gid >= NumGlyphs) return new GlyfGlyph(ReadOnlyMemory<byte>.Empty, gid, Extended);
+        // Glyph (): an empty glyph whose gid is -1 (its phantom points use the metrics of no glyph, and
+        // update_mtx finds no new gid for it).
+        if (gid >= NumGlyphs) return new GlyfGlyph(ReadOnlyMemory<byte>.Empty, uint.MaxValue, Extended);
         ReadOnlySpan<byte> loca = _loca.Span;
         uint start, end;
         if (_short)
@@ -307,7 +310,7 @@ internal sealed class GlyfAccelerator
             start = R.U32(loca, (int)gid * 4);
             end = R.U32(loca, ((int)gid + 1) * 4);
         }
-        if (start > end || end > _glyf.Length) return new GlyfGlyph(ReadOnlyMemory<byte>.Empty, gid, Extended);
+        if (start > end || end > _glyf.Length) return new GlyfGlyph(ReadOnlyMemory<byte>.Empty, uint.MaxValue, Extended);
         GlyfGlyph glyph = new(_glyf.Slice((int)start, (int)(end - start)), gid, Extended);
         return needsPaddingRemoval ? new GlyfGlyph(glyph.TrimPadding(), gid, Extended) : glyph;
     }

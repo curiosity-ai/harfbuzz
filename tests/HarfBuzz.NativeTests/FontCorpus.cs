@@ -92,6 +92,9 @@ public static class FontCorpus
         return result;
     }
 
+    /// <summary>The <c>.references/harfbuzz</c> checkout.</summary>
+    public static string ReferencesRoot => FindReferences() ?? throw new DirectoryNotFoundException(".references/harfbuzz");
+
     private static string? FindReferences()
     {
         for (string? dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))

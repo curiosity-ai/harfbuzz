@@ -13,7 +13,10 @@ internal sealed class ParsedCsOp
     public uint SubrNum;
 }
 
-/// <summary><c>parsed_cs_str_t</c> (always in per-token mode: coalescing only changes memory use).</summary>
+/// <summary>
+/// <c>parsed_cs_str_t</c>. In coalescing mode (hints not analyzed) the tokens between calls are kept as verbatim
+/// segments, flushed at calls and at return/endchar, which also keeps the bytes of a CFF2 return or endchar.
+/// </summary>
 internal sealed class ParsedCsStr
 {
     public readonly List<ParsedCsOp> Values = [];
@@ -22,11 +25,31 @@ internal sealed class ParsedCsStr
     public uint PrefixOp = CffOp.Invalid;
     public double PrefixNum;
 
+    /// <summary><c>coalescing_</c> (<c>enable_coalescing</c>).</summary>
+    public bool Coalescing;
+    private int _lastEnd, _penultimateEnd;
+    private uint _lastOp = CffOp.Invalid;
+
     public void AddOp(uint op, CsEnv env) => AddOp(op, env.Start, env.Length, env.Offset, 0);
 
     public void AddOp(uint op, int start, int length, int offset, uint subrNum)
     {
         if (Parsed) return;
+        _lastOp = op;
+        if (Coalescing)
+        {
+            // Only note token boundaries; bytes are flushed as segments at calls and at the end of the string.
+            _penultimateEnd = _lastEnd;
+            _lastEnd = offset;
+            if (op == CffOp.Return || op == CffOp.EndChar) FlushSegment(start, length, _lastEnd);
+            return;
+        }
+        AddToken(op, start, length, offset, subrNum);
+    }
+
+    /// <summary><c>parsed_values_t::add_op</c>: the bytes [opStart, offset) as one token.</summary>
+    private void AddToken(uint op, int start, int length, int offset, uint subrNum)
+    {
         // hb_array_t::sub_array (opStart, offset - opStart), clamped.
         int s = Math.Min(OpStart, length);
         int n = Math.Max(0, Math.Min(offset - OpStart, length - s));
@@ -37,7 +60,7 @@ internal sealed class ParsedCsStr
     public bool HasImmediateSubrNumber()
     {
         if (Parsed) return true;
-        uint op = Values.Count != 0 ? Values[^1].Op : CffOp.Invalid;
+        uint op = Coalescing ? _lastOp : Values.Count != 0 ? Values[^1].Op : CffOp.Invalid;
         return op == CffOp.ShortInt || op == CffOp.FixedCs || (op >= CffOp.OneByteIntFirst && op <= CffOp.TwoByteNegInt3);
     }
 
@@ -45,8 +68,41 @@ internal sealed class ParsedCsStr
     {
         if (Parsed) return;
         HasCalls = true;
+        _lastOp = op;
+        if (Coalescing)
+        {
+            // Flush the bytes before the subroutine-number token, then skip the number: it is re-encoded.
+            FlushSegment(start, length, _penultimateEnd);
+            OpStart = _lastEnd;
+            AddToken(op, start, length, offset, subrNum);
+            _penultimateEnd = _lastEnd = offset;
+            return;
+        }
+        // Pop the subroutine number.
         if (Values.Count != 0) Values.RemoveAt(Values.Count - 1);
-        AddOp(op, start, length, offset, subrNum);
+        AddToken(op, start, length, offset, subrNum);
+    }
+
+    /// <summary><c>flush_segment</c>: the pending bytes [opStart, end) as verbatim segments of at most 255 bytes.</summary>
+    private void FlushSegment(int start, int length, int end)
+    {
+        int s = OpStart;
+        if (end <= s) return;
+        while (s < end)
+        {
+            int at = Math.Min(s, length);
+            int n = Math.Min(Math.Min(end - s, 255), length - at);
+            if (n <= 0) break;
+            Values.Add(new ParsedCsOp { Op = CffOp.Invalid, Start = start + at, Length = n });
+            s += n;
+        }
+        OpStart = end;
+    }
+
+    /// <summary><c>flush_coalesced</c>: in coalescing mode, the pending bytes through the current position (CFF2).</summary>
+    public void FlushCoalesced(CsEnv env)
+    {
+        if (Coalescing && !Parsed) FlushSegment(env.Start, env.Length, env.Offset);
     }
 
     public void SetPrefix(double num, uint op = CffOp.Invalid)
@@ -60,16 +116,31 @@ internal sealed class ParsedCsStr
 }
 
 /// <summary><c>subr_subset_param_t</c>.</summary>
-internal sealed class SubrSubsetParam(ParsedCsStr charstring, ParsedCsStr[] globalSubrs, ParsedCsStr[] localSubrs, Set globalClosure,
-    Set localClosure, bool dropHints)
+internal sealed class SubrSubsetParam
 {
-    public ParsedCsStr Current = charstring;
-    public readonly ParsedCsStr ParsedCharstring = charstring;
-    public readonly ParsedCsStr[] ParsedGlobalSubrs = globalSubrs;
-    public readonly ParsedCsStr[] ParsedLocalSubrs = localSubrs;
-    public readonly Set GlobalClosure = globalClosure;
-    public readonly Set LocalClosure = localClosure;
-    public readonly bool DropHints = dropHints;
+    public ParsedCsStr Current;
+    public readonly ParsedCsStr ParsedCharstring;
+    public readonly ParsedCsStr[] ParsedGlobalSubrs;
+    public readonly ParsedCsStr[] ParsedLocalSubrs;
+    public readonly Set GlobalClosure;
+    public readonly Set LocalClosure;
+    public readonly bool DropHints;
+
+    /// <summary><c>coalesce</c>: parsed strings (the charstring and each subroutine first reached) coalesce tokens.</summary>
+    public readonly bool Coalesce;
+
+    public SubrSubsetParam(ParsedCsStr charstring, ParsedCsStr[] globalSubrs, ParsedCsStr[] localSubrs, Set globalClosure,
+        Set localClosure, bool dropHints, bool coalesce = false)
+    {
+        Current = ParsedCharstring = charstring;
+        ParsedGlobalSubrs = globalSubrs;
+        ParsedLocalSubrs = localSubrs;
+        GlobalClosure = globalClosure;
+        LocalClosure = localClosure;
+        DropHints = dropHints;
+        Coalesce = coalesce;
+        if (coalesce) charstring.Coalescing = true;
+    }
 
     public ParsedCsStr? GetParsedStrForContext(CallContext context) => context.Type switch
     {
@@ -88,7 +159,11 @@ internal sealed class SubrSubsetParam(ParsedCsStr charstring, ParsedCsStr[] glob
             return;
         }
         if (calling && !s.Parsed && s.Values.Count > 0) env.SetError();
-        else Current = s;
+        else
+        {
+            if (!s.Parsed && Coalesce) s.Coalescing = true;
+            Current = s;
+        }
     }
 }
 

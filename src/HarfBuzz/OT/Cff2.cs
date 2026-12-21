@@ -47,15 +47,12 @@ internal sealed class Cff2
         _globalSubrs = IndexOrNull(t, headerSize + topDictSize);
         _charStrings = IndexOrNull(t, top.CharStrings);
         int fdArray = IndexOrNull(t, top.FdArray);
-        if (top.VarStore > 0 && R.Has(t, top.VarStore, 2))
+        if (top.VarStore > 0 && SanitizeVarStore(t, top.VarStore))
         {
-            // CFF2ItemVariationStore: a 16-bit size, then the ItemVariationStore.
-            int size = R.U16(t, top.VarStore);
-            if (R.Has(t, top.VarStore + 2, size) && size >= 8 && R.U16(t, top.VarStore + 2) == 1)
-            {
-                _varStore = top.VarStore + 2;
-                _varStoreSize = size;
-            }
+            // CFF2ItemVariationStore: a 16-bit size, then the ItemVariationStore. One that does not sanitize is the
+            // Null store (StructAtOffsetOrNull): no regions, so blends take no deltas.
+            _varStore = top.VarStore + 2;
+            _varStoreSize = R.U16(t, top.VarStore);
         }
         if (_charStrings == 0 || _globalSubrs == 0 || fdArray == 0)
         {
@@ -198,6 +195,13 @@ internal sealed class Cff2
         TryIndexItem(t, index, i, out int start, out int length, countSize) ? R.Slice(t, start, length) : default;
 
     // ---- FDSelect (formats 0, 3, 4).
+
+    /// <summary><c>CFF2ItemVariationStore::sanitize</c>: the size, the bytes it covers and the ItemVariationStore.</summary>
+    private static bool SanitizeVarStore(ReadOnlySpan<byte> t, int o)
+    {
+        var c = new Sanitizer(t);
+        return c.CheckStruct(o, 2 + 8) && c.CheckRange(o + 2, R.U16(t, o)) && Layout.LayoutSanitize.ItemVariationStore(ref c, o + 2);
+    }
 
     private static bool SanitizeFdSelect(ReadOnlySpan<byte> t, int o, uint fdCount, uint numGlyphs, uint faceGlyphs)
     {
@@ -451,7 +455,7 @@ internal sealed class Cff2
                     p += 4;
                     break;
                 case 30:
-                    if (!ParseBcd(d, ref p, out double real))
+                    if (!HbNumberParser.ParseCffBcd(d, ref p, out double real))
                     {
                         return false;
                     }
@@ -495,43 +499,6 @@ internal sealed class Cff2
             }
         }
         return true;
-    }
-
-    /// <summary><c>dict_opset_t::parse_bcd</c>.</summary>
-    private static bool ParseBcd(ReadOnlySpan<byte> d, ref int p, out double v)
-    {
-        v = 0;
-        Span<char> buf = stackalloc char[32];
-        int n = 0;
-        while (p < d.Length)
-        {
-            byte b = d[p++];
-            for (int half = 0; half < 2; half++)
-            {
-                int nibble = half == 0 ? b >> 4 : b & 0xF;
-                if (nibble == 0xF)
-                {
-                    if (!double.TryParse(buf[..n], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v))
-                    {
-                        v = 0;
-                    }
-                    return true;
-                }
-                if (n + 2 >= buf.Length || nibble == 0xD)
-                {
-                    return false;
-                }
-                switch (nibble)
-                {
-                    case <= 9: buf[n++] = (char)('0' + nibble); break;
-                    case 0xA: buf[n++] = '.'; break;
-                    case 0xB: buf[n++] = 'E'; break;
-                    case 0xC: buf[n++] = 'E'; buf[n++] = '-'; break;
-                    default: buf[n++] = '-'; break; // 0xE
-                }
-            }
-        }
-        return false;
     }
 
     // ---- Charstrings.

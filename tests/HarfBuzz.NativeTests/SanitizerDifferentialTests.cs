@@ -23,7 +23,7 @@ public sealed class SanitizerDifferentialTests
         ["cmap", "glyf", "loca", "hmtx", "hhea", "vmtx", "head", "maxp", "fvar", "CPAL", "COLR", "sbix",
          "VARC", "HVAR", "VVAR", "MVAR", "avar", "gvar", "post", "OS/2", "vhea",
          // The beyond-64k companion tables (in the extra corpus of converted fonts, HB_NATIVE_EXTRA_FONTS).
-         "MAXP", "HHEA", "HMTX", "GLYF", "LOCA", "GVAR", "VHEA", "VMTX", "VORG"];
+         "MAXP", "HHEA", "HMTX", "GLYF", "LOCA", "GVAR", "VHEA", "VMTX", "VORG", "CFF ", "CFF2"];
 
     private static readonly Tag[] SpecialTables = [Tag.Create("COLR"), Tag.Create("CPAL"), Tag.Create("sbix"), Tag.Create("fvar"), Tag.Create("VARC")];
 

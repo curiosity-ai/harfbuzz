@@ -980,7 +980,9 @@ internal sealed class Cff1Subset
             if (fd >= _acc.FdCount) return false;
             CsEnv env = new(_t, s, l, _acc.GlobalSubrs, _acc.PrivateDicts[fd].LocalSubrs);
             ParsedCsStr cs = ss.ParsedCharstrings[i] = new ParsedCsStr();
-            SubrSubsetParam param = new(cs, ss.ParsedGlobalSubrs, ss.ParsedLocalSubrs[fd], ss.GlobalClosure, ss.LocalClosures[fd], noHinting);
+            // Tokens coalesce when hints are not analyzed (not dropping hints, not populating the accelerator).
+            SubrSubsetParam param = new(cs, ss.ParsedGlobalSubrs, ss.ParsedLocalSubrs[fd], ss.GlobalClosure, ss.LocalClosures[fd], noHinting,
+                coalesce: !noHinting && !_plan.AttachAcceleratorData);
             Cff1SubrSubsetOpset op = new(env, param);
             if (!op.Interpret(ref budget)) return false;
             op.CompleteParsedStr(cs);

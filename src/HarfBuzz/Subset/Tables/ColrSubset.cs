@@ -1034,7 +1034,8 @@ internal static class ColrSubset
     private static bool ClipBoxSubset(Ctx x, int box)
     {
         int format = x.T[box];
-        if (format is not (1 or 2)) return false;
+        // ClipBox::subset: an unknown format is default_return_value (true), serializing nothing.
+        if (format is not (1 or 2)) return true;
         int o = Embed(x, box, 9);
         if (o < 0) return false;
         uint vib = format == 2 ? R.U32(x.T, box + 9) : ColrTable.NoVariation;

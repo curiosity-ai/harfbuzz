@@ -514,11 +514,12 @@ internal class DictEnv(byte[] t, int start, int length)
         }
     }
 
+    /// <summary><c>dict_opset_t::parse_bcd</c> through <see cref="HbNumberParser"/>.</summary>
     private double ParseBcd()
     {
         if (StrError) return 0;
-        System.Text.StringBuilder sb = new();
         const string chars = "0123456789.EE?-?";
+        HbNumberParser parser = new();
         byte b = 0;
         for (int i = 0, count = 0; count < 32; ++i, ++count)
         {
@@ -537,15 +538,15 @@ internal class DictEnv(byte[] t, int start, int length)
             if (nibble == 13) break;
             if (nibble == 15)
             {
-                if (double.TryParse(sb.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) return d;
-                break;
+                int length = parser.Commit();
+                if (length == 0 || length != count) break;
+                return parser.Value;
             }
-            sb.Append(chars[nibble]);
+            if (!parser.Consume(chars[nibble])) break;
             if (nibble == 12)
             {
                 ++count;
-                if (count == 32) break;
-                sb.Append('-');
+                if (count == 32 || !parser.Consume('-')) break;
             }
         }
         SetError();

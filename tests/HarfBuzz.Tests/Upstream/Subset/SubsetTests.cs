@@ -1,4 +1,4 @@
-// Port of test/api/test-subset.c (the HB_EXPERIMENTAL_API tests are not part of the public API and are not ported).
+// Port of test/api/test-subset.c (the HB_EXPERIMENTAL_API tests are in SubsetExperimentalTests).
 using HarfBuzz.Subset;
 using Xunit;
 using static HarfBuzz.Tests.Upstream.HbApi;

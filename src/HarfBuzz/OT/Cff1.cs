@@ -140,6 +140,19 @@ internal sealed class Cff1
         IsValid = true;
     }
 
+    /// <summary>
+    /// <c>get_charstrings_data</c> (hb-subset-table-cff.cc): the raw charstring of <paramref name="glyph"/>, empty when
+    /// the accelerator is invalid or the glyph has none.
+    /// </summary>
+    internal ReadOnlyMemory<byte> CharStringData(uint glyph) =>
+        IsValid && Cff2.TryIndexItem(_table.Span, _charStrings, glyph, out int start, out int length, 2) && length > 0
+            ? _table.Slice(start, length)
+            : default;
+
+    /// <summary><c>get_charstrings_index</c>: the raw CharStrings INDEX, empty when the accelerator is invalid.</summary>
+    internal ReadOnlyMemory<byte> CharStringsIndex() =>
+        IsValid ? _table.Slice(_charStrings, Math.Min(IndexSize(_table.Span, _charStrings), _table.Length - _charStrings)) : default;
+
     // ---- INDEX (CFF1Index: 16-bit count).
 
     /// <summary><c>StructAtOffsetOrNull&lt;CFF1Index&gt;</c>: the INDEX at <paramref name="o"/> if it sanitizes, else 0.</summary>

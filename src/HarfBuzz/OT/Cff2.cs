@@ -122,6 +122,28 @@ internal sealed class Cff2
         IsValid = true;
     }
 
+    /// <summary>
+    /// <c>get_charstrings_data</c> (hb-subset-table-cff.cc): the raw charstring of <paramref name="glyph"/>, empty when
+    /// the accelerator is invalid or the glyph has none.
+    /// </summary>
+    internal ReadOnlyMemory<byte> CharStringData(uint glyph) =>
+        IsValid && TryIndexItem(_table.Span, _charStrings, glyph, out int start, out int length) && length > 0
+            ? _table.Slice(start, length)
+            : default;
+
+    /// <summary><c>get_charstrings_index</c>: the raw CharStrings INDEX (<c>CFFIndex::get_size</c>), empty when invalid.</summary>
+    internal ReadOnlyMemory<byte> CharStringsIndex()
+    {
+        if (!IsValid)
+        {
+            return default;
+        }
+        ReadOnlySpan<byte> t = _table.Span;
+        uint count = R.U32(t, _charStrings);
+        long size = count == 0 ? 4 : 4 + 1 + ((long)t[_charStrings + 4] * (count + 1)) + OffsetAt(t, _charStrings, count) - 1;
+        return _table.Slice(_charStrings, (int)Math.Min(size, t.Length - _charStrings));
+    }
+
     // ---- INDEX (CFF2Index: 32-bit count).
 
     /// <summary><c>StructAtOffsetOrNull&lt;CFF2Index&gt;</c>: the INDEX at <paramref name="o"/> if it sanitizes, else 0.</summary>

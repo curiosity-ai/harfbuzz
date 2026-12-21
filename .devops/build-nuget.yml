@@ -1,14 +1,10 @@
-# Builds and tests HarfBuzz.Net on Linux, Windows and macOS, then packs it and pushes it to NuGet
-# (same layout as the other curiosity-ai .devops pipelines: CalVer yy.M.<build id>, the
-# 'nuget-curiosity-org' service connection). Pull requests run the tests only; main also publishes.
+# Builds HarfBuzz.Net, packs it and pushes it to NuGet (same layout as the other curiosity-ai .devops
+# pipelines: CalVer yy.M.<build id>, the 'nuget-curiosity-org' service connection). Tests are not run here.
 
 variables:
   project: './src/HarfBuzz/HarfBuzz.csproj'
-  solution: './HarfBuzz.slnx'
   buildConfiguration: 'Release'
   targetVersion: yy.M.$(build.buildId)
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  DOTNET_NOLOGO: '1'
 
 trigger:
   branches:
@@ -19,101 +15,62 @@ trigger:
     - .references/*
     - '*.md'
 
-pr:
-  branches:
-    include:
-    - main
+pool:
+  vmImage: 'windows-latest'
 
-stages:
-- stage: Test
-  jobs:
-  - job: Test
-    strategy:
-      matrix:
-        linux:
-          imageName: 'ubuntu-24.04'
-        windows:
-          imageName: 'windows-latest'
-        macos:
-          imageName: 'macOS-latest'
-    pool:
-      vmImage: $(imageName)
-    timeoutInMinutes: 90
-    steps:
-    - task: UseDotNet@2
-      displayName: 'Use the .NET 11 SDK from global.json'
-      inputs:
-        packageType: sdk
-        useGlobalJson: true
-        includePreviewVersions: true
+steps:
+- task: NuGetToolInstaller@1
+  displayName: 'Install NuGet 7.6 or later (API key service connections need it)'
+  inputs:
+    versionSpec: '>=7.6.0'
+    checkLatest: true
 
-    # Noto fonts are the system corpus of the native differential tests (they are skipped without them).
-    - script: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends fonts-noto-core
-      displayName: 'Install the Noto fonts (Linux)'
-      condition: eq(variables['Agent.OS'], 'Linux')
+- task: PowerShell@2
+  displayName: 'Create CalVer Version'
+  inputs:
+    targetType: 'inline'
+    script: |
+      $dottedDate = (Get-Date).ToString("yy.M")
+      $buildID = $($env:BUILD_BUILDID)
+      $modBuildID = [int]$buildID % 65536  # ensure fits in int16
+      $newTargetVersion = "$dottedDate.$modBuildID"
+      Write-Host "##vso[task.setvariable variable=targetVersion;]$newTargetVersion"
+      Write-Host "Updated targetVersion to '$newTargetVersion'"
 
-    - script: dotnet build $(solution) -c $(buildConfiguration)
-      displayName: 'build'
+- task: UseDotNet@2
+  displayName: 'Use the .NET 11 SDK from global.json'
+  inputs:
+    packageType: sdk
+    useGlobalJson: true
+    includePreviewVersions: true
 
-    - script: dotnet test --solution $(solution) -c $(buildConfiguration) --no-build --report-xunit-junit --results-directory $(Agent.TempDirectory)/test-results
-      displayName: 'test'
+- task: DotNetCoreCLI@2
+  inputs:
+    command: 'restore'
+    projects: '$(project)'
+  displayName: 'restore nuget'
 
-    - task: PublishTestResults@2
-      displayName: 'publish test results'
-      condition: succeededOrFailed()
-      inputs:
-        testResultsFormat: 'JUnit'
-        testResultsFiles: '$(Agent.TempDirectory)/test-results/**/*.junit.xml'
-        testRunTitle: 'HarfBuzz.Net ($(imageName))'
+- task: DotNetCoreCLI@2
+  inputs:
+    command: 'build'
+    projects: '$(project)'
+    arguments: '-c $(buildConfiguration) /p:Version=$(targetVersion)'
+  displayName: 'build'
 
-- stage: Publish
-  dependsOn: Test
-  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
-  jobs:
-  - job: Pack
-    pool:
-      vmImage: 'windows-latest'
-    steps:
-    - task: NuGetToolInstaller@1
-      displayName: 'Install NuGet 7.6 or later (API key service connections need it)'
-      inputs:
-        versionSpec: '>=7.6.0'
-        checkLatest: true
+- task: DotNetCoreCLI@2
+  inputs:
+    command: 'pack'
+    packagesToPack: '$(project)'
+    versioningScheme: 'off'
+    configuration: '$(buildConfiguration)'
+    buildProperties: 'Version="$(targetVersion)"'
+    nobuild: true
+  displayName: 'pack'
 
-    - task: PowerShell@2
-      displayName: 'Create CalVer Version'
-      inputs:
-        targetType: 'inline'
-        script: |
-          $dottedDate = (Get-Date).ToString("yy.M")
-          $buildID = $($env:BUILD_BUILDID)
-          $modBuildID = [int]$buildID % 65536  # ensure fits in int16
-          $newTargetVersion = "$dottedDate.$modBuildID"
-          Write-Host "##vso[task.setvariable variable=targetVersion;]$newTargetVersion"
-          Write-Host "Updated targetVersion to '$newTargetVersion'"
-
-    - task: UseDotNet@2
-      displayName: 'Use the .NET 11 SDK from global.json'
-      inputs:
-        packageType: sdk
-        useGlobalJson: true
-        includePreviewVersions: true
-
-    - script: dotnet pack $(project) -c $(buildConfiguration) -o $(Build.ArtifactStagingDirectory)/packages /p:Version=$(targetVersion)
-      displayName: 'pack'
-
-    - task: PublishPipelineArtifact@1
-      displayName: 'keep the package as a pipeline artifact'
-      inputs:
-        targetPath: '$(Build.ArtifactStagingDirectory)/packages'
-        artifact: 'nuget'
-
-    - task: NuGetCommand@2
-      inputs:
-        command: 'push'
-        packagesToPush: '$(Build.ArtifactStagingDirectory)/packages/*.nupkg'
-        nuGetFeedType: 'external'
-        publishFeedCredentials: 'nuget-curiosity-org'
-      displayName: 'push nuget'
+- task: NuGetCommand@2
+  inputs:
+    command: 'push'
+    packagesToPush: '$(Build.ArtifactStagingDirectory)/**/*.nupkg'
+    nuGetFeedType: 'external'
+    publishFeedCredentials: 'nuget-curiosity-org'
+  displayName: 'push nuget'

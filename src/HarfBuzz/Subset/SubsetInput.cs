@@ -221,40 +221,73 @@ public sealed class SubsetInput
     /// <summary><c>hb_subset_input_get_axis_range</c>.</summary>
     public bool TryGetAxisRange(Tag axisTag, out AxisRange range) => AxesLocation.TryGetValue(axisTag.Value, out range);
 
-    /// <summary><c>hb_subset_axis_range_from_string</c>: "v", "min:max", "min:def:max" or "drop" (NaNs).</summary>
+    /// <summary>
+    /// <c>hb_subset_axis_range_from_string</c>: "v", "min:max", "min:def:max" (an empty part is NaN; parts past the
+    /// third are ignored) or "drop" (NaNs). Numbers are read as <c>hb_parse_double</c> does: leading spaces skipped,
+    /// the longest number prefix of each part.
+    /// </summary>
     public static bool TryParseAxisRange(string s, out float min, out float max, out float def)
     {
         min = max = def = float.NaN;
-        static bool Parse(string p, out float v)
-        {
-            bool ok = double.TryParse(p, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d);
-            v = (float)d;
-            return ok;
-        }
-        if (!s.Contains(':'))
+        ReadOnlySpan<char> str = s;
+        int end = str.Length, p = 0;
+        int part = str.IndexOf(':');
+        double v;
+        if (part < 0)
         {
             if (s == "drop") return true;
-            if (!Parse(s, out float v)) return false;
-            min = max = def = v;
+            if (!HbNumberParser.ParseDouble(str, ref p, out v)) return false;
+            min = def = max = (float)v;
             return true;
         }
-        string[] parts = s.Split(':');
-        if (parts.Length is not (2 or 3)) return false;
-        float[] vals = new float[parts.Length];
-        for (int i = 0; i < parts.Length; i++)
+        Span<float> values = stackalloc float[3];
+        int count = 0;
+        for (int i = 0; i < 3; i++)
         {
-            if (parts[i].Length == 0) vals[i] = float.NaN;
-            else if (!Parse(parts[i], out vals[i])) return false;
+            count++;
+            if (p == end || part == p)
+            {
+                values[i] = float.NaN;
+                if (part < 0) break;
+                p = part + 1;
+                part = NextColon(str, p);
+                continue;
+            }
+            int pieceEnd = part >= 0 ? part : end;
+            if (!HbNumberParser.ParseDouble(str[..pieceEnd], ref p, out v)) return false;
+            values[i] = (float)v;
+            if (part < 0) break;
+            p = part + 1;
+            part = NextColon(str, p);
         }
-        if (parts.Length == 2)
+        switch (count)
         {
-            min = vals[0];
-            max = vals[1];
-            return true;
+            case 2:
+                min = values[0];
+                max = values[1];
+                return true;
+            case 3:
+                min = values[0];
+                def = values[1];
+                max = values[2];
+                return true;
+            default:
+                return false;
         }
-        min = vals[0];
-        def = vals[1];
-        max = vals[2];
-        return true;
+
+        static int NextColon(ReadOnlySpan<char> str, int from)
+        {
+            int i = str[from..].IndexOf(':');
+            return i < 0 ? -1 : from + i;
+        }
     }
+
+    /// <summary>
+    /// <c>hb_subset_axis_range_to_string</c>: "min:def:max" of the axis' pinned or limited range in C's <c>%g</c>
+    /// (the format <see cref="TryParseAxisRange"/> reads), or null when the input does not set the axis.
+    /// </summary>
+    public string? AxisRangeToString(Tag axisTag) =>
+        AxesLocation.TryGetValue(axisTag.Value, out AxisRange r)
+            ? $"{SubsetExperimental.FormatG(r.Minimum)}:{SubsetExperimental.FormatG(r.Middle)}:{SubsetExperimental.FormatG(r.Maximum)}"
+            : null;
 }

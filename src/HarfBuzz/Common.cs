@@ -551,22 +551,8 @@ internal ref struct Parser(ReadOnlySpan<char> s)
         return false;
     }
 
-    public bool Double(out double value)
-    {
-        value = 0;
-        Space();
-        int start = _p;
-        while (_p < _s.Length && (char.IsAsciiDigit(_s[_p]) || _s[_p] is '-' or '+' or '.' or 'e' or 'E'))
-        {
-            _p++;
-        }
-        if (_p == start || !double.TryParse(_s[start.._p], NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-        {
-            _p = start;
-            return false;
-        }
-        return true;
-    }
+    /// <summary><c>hb_parse_double</c>: HarfBuzz's own number parser and rounding.</summary>
+    public bool Double(out double value) => HbNumberParser.ParseDouble(_s, ref _p, out value);
 }
 
 /// <summary>A small Bloom-like filter over glyph ids (<c>hb_set_digest_t</c>).</summary>

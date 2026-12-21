@@ -226,6 +226,34 @@ internal struct HbNumberParser
     }
 
     /// <summary>
+    /// <c>hb_parse_double</c> (hb-number.cc, <c>whole_buffer</c> false): skips spaces, then reads the longest number at
+    /// <paramref name="p"/>, which moves past it; false when there is none.
+    /// </summary>
+    public static bool ParseDouble(ReadOnlySpan<char> s, ref int p, out double value)
+    {
+        value = 0;
+        int q = p;
+        while (q < s.Length && s[q] is ' ' or '\t' or '\n' or '\v' or '\f' or '\r')
+        {
+            q++;
+        }
+        int start = q;
+        var parser = new HbNumberParser();
+        while (q < s.Length && parser.Consume(s[q]))
+        {
+            q++;
+        }
+        int length = parser.Commit();
+        if (length == 0)
+        {
+            return false;
+        }
+        value = parser.Value;
+        p = start + length;
+        return true;
+    }
+
+    /// <summary>
     /// <c>dict_opset_t::parse_bcd</c>: the CFF real number at <paramref name="p"/> (after the 30 operator), moving
     /// <paramref name="p"/> past the bytes read; false (an error) when it is malformed or unterminated.
     /// </summary>

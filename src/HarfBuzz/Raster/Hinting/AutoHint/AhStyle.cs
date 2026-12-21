@@ -86,6 +86,9 @@ internal readonly record struct GlyphStyle(ushort Value)
     public const ushort NonBase = 0x100;
     public const ushort Digit = 0x200;
 
+    /// <summary>Marks a glyph output by a GSUB lookup while a style's coverage is computed (best-effort shaping).</summary>
+    public const ushort FromGsubOutput = 0x8000;
+
     public static GlyphStyle Default => new(Unassigned);
 
     public bool IsUnassigned => (Value & StyleIndexMask) == Unassigned;
@@ -105,6 +108,26 @@ internal readonly record struct GlyphStyle(ushort Value)
     /// </summary>
     public GlyphStyle MaybeAssign(GlyphStyle other) =>
         (other.Value & StyleIndexMask) <= (Value & StyleIndexMask) ? new((ushort)((Value & ~StyleIndexMask) | other.Value)) : this;
+
+    public GlyphStyle WithFromGsubOutput() => new((ushort)(Value | FromGsubOutput));
+
+    public GlyphStyle WithoutFromGsubOutput() => new((ushort)(Value & ~FromGsubOutput));
+
+    /// <summary>
+    /// <c>maybe_assign_gsub_output_style</c>: a glyph marked as GSUB output and not yet assigned takes
+    /// <paramref name="style"/> (and loses the mark); returns whether it did.
+    /// </summary>
+    public bool MaybeAssignGsubOutputStyle(StyleClass style, out GlyphStyle result)
+    {
+        if ((Value & FromGsubOutput) != 0 && IsUnassigned)
+        {
+            ushort cleared = (ushort)(Value & ~FromGsubOutput);
+            result = new((ushort)((cleared & ~StyleIndexMask) | style.Index));
+            return true;
+        }
+        result = this;
+        return false;
+    }
 }
 
 /// <summary>
@@ -112,8 +135,9 @@ internal readonly record struct GlyphStyle(ushort Value)
 /// computed on demand.
 /// </summary>
 /// <remarks>
-/// swash builds skrifa without its <c>autohint_shaping</c> feature, so styles come from the character map
-/// alone (<c>ShaperMode::Nominal</c>, FreeType without HarfBuzz): the GSUB coverage passes find nothing.
+/// swash builds skrifa without its <c>autohint_shaping</c> feature, so by default styles come from the character
+/// map alone (<c>ShaperMode::Nominal</c>, FreeType without HarfBuzz); with <see cref="AutohintShaping.BestEffort"/>
+/// the GSUB coverage passes (steps 1, 3a and 3b) run too.
 /// </remarks>
 internal sealed class GlyphStyleMap
 {
@@ -124,13 +148,24 @@ internal sealed class GlyphStyleMap
 
     public int MetricsCount { get; private set; }
 
-    public GlyphStyleMap(int glyphCount, AhCharmap charmap)
+    public GlyphStyleMap(int glyphCount, AhCharmap charmap, AhShaper? shaper)
     {
         _styles = new GlyphStyle[glyphCount];
         _styles.AsSpan().Fill(GlyphStyle.Default);
         _metricsMap.AsSpan().Fill(UnmappedStyle);
-        // Step 1 (styles with OpenType features) and steps 3a/3b (script coverage from GSUB) need the shaper's
-        // GSUB, which the nominal mode does not load.
+        // The visited lookup set of the coverage passes (one bit per lookup).
+        byte[] visited = new byte[shaper is null ? 0 : (shaper.LookupCount + 7) / 8];
+        // Step 1: styles for glyphs covered by OpenType features (the nominal mode has no GSUB).
+        if (shaper is not null)
+        {
+            foreach (StyleClass style in AhTables.StyleClasses)
+            {
+                if (style.Feature is not null && shaper.ComputeCoverage(style, defaultKind: false, _styles, visited))
+                {
+                    UseStyle(style.Index);
+                }
+            }
+        }
         // Step 2: styles for glyphs in the cmap.
         var ranges = AhTables.StyleRanges;
         int rangeCount = ranges.Length / 3;
@@ -185,6 +220,23 @@ internal sealed class GlyphStyleMap
                     UseStyle(rangeStyle.StyleIndex);
                 }
                 last = ix;
+            }
+        }
+        if (shaper is not null)
+        {
+            // Step 3a: script coverage from GSUB.
+            foreach (StyleClass style in AhTables.StyleClasses)
+            {
+                if (style.Feature is null && shaper.ComputeCoverage(style, defaultKind: false, _styles, visited))
+                {
+                    UseStyle(style.Index);
+                }
+            }
+            // Step 3b: the "default" script, Latin in FreeType.
+            StyleClass latin = AhTables.StyleClasses[AhTables.Latn];
+            if (shaper.ComputeCoverage(latin, defaultKind: true, _styles, visited))
+            {
+                UseStyle(latin.Index);
             }
         }
         // Step 4: FreeType's fallback style for the remaining glyphs is Hani.

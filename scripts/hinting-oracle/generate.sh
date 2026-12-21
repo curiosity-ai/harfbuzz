@@ -12,6 +12,11 @@ out="$root/tests/HarfBuzz.Tests/Hinting"
 fonts="$root/tests/HarfBuzz.Tests/Fonts"
 (cd "$here" && cargo build --release --offline --quiet)
 oracle="${CARGO_TARGET_DIR:-$here/target}/release/hinting-oracle"
+# The same oracle built with skrifa's autohint_shaping feature (shaping/Cargo.toml), for the autohint-shaping-*
+# fixtures (GlyphHinter.AutohintShaping = BestEffort); GPUI's swash build has the feature off.
+(cd "$here/shaping" && cargo build --release --offline --quiet)
+shaping_oracle="${CARGO_TARGET_DIR:-$here/shaping/target}/release/hinting-oracle-shaping"
+shaping=0
 latin='Hamburgefonstiv HO0123.,!?@&(/éÅßﬁ'
 sizes="8 13 19.5 26 48"
 
@@ -27,6 +32,7 @@ gen() {
     {
         echo "# swash 0.2.10 / skrifa 0.40.0 hinted outlines (scripts/hinting-oracle/generate.sh); do not edit"
         echo "font $font $face"
+        [[ $shaping == 1 ]] && echo "shaping"
         local a=("$@")
         for ((k = 0; k < ${#a[@]}; k++)); do
             [[ ${a[k]} == --var ]] && echo "var ${a[k+1]}"
@@ -38,6 +44,14 @@ gen() {
         done
     } > "$file"
     echo "wrote $file"
+}
+
+# gen with the autohint_shaping oracle; the fixture's `shaping` line makes the test hint in that mode.
+gen_shaping() {
+    local saved=$oracle
+    oracle=$shaping_oracle shaping=1
+    gen "$@"
+    oracle=$saved shaping=0
 }
 
 gen plex-regular tests/HarfBuzz.Tests/Fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf 0 "$latin"
@@ -103,5 +117,8 @@ gen autohint-cjk-fallback $r/shape/data/text-rendering-tests/fonts/TestCMAP13.tt
 
 # The automatic hinter at variation instances (outlines and style metrics varied), and autohinted COLRv0 layers.
 gen autohint-mplus-var $r/subset/data/fonts/MPLUS1-Variable.ttf 0 '永中文字国あいアイ Hamburgefonstiv 0123' "9 13 19.5 26" --var wght=650
+# Best-effort autohint shaping: GSUB outputs take the styles of their scripts and features (every glyph of Plex).
+gen_shaping autohint-shaping-plex-regular $u/IBMPlexSans-Regular-unhinted.ttf 0 gids:0-414 "13 19.5"
+gen_shaping autohint-shaping-plex-italic $u/IBMPlexSans-Italic-unhinted.ttf 0 gids:0-194 "13"
 gen colr-autohint-table $r/subset/data/fonts/colr-table.ttf 0 gids:0-60 "13 19.5" --color --color-image 0,0
 gen colr-autohint-rocher $r/api/fonts/RocherColorGX.abc.ttf 0 gids:0-19 "16 26" --var BVEL=30,SHDW=60 --color --color-image 0,0

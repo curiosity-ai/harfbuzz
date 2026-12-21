@@ -18,14 +18,17 @@ internal sealed class AutoHintFace
     private readonly bool _isFixedWidth;
     private readonly bool _isItalic;
 
-    public AutoHintFace(FontFace face, TtOutlines outlines, short[] coords)
+    public AutoHintFace(FontFace face, TtOutlines outlines, short[] coords, AutohintShaping shaping = AutohintShaping.Nominal)
     {
         var tables = new SfntTables(face);
         var maxp = tables.Get("maxp").Span;
         // CmapIterLimits::default_for_font: maxp's glyph count, or u16::MAX without maxp.
         int limit = maxp.Length >= 6 ? U16(maxp, 4) : ushort.MaxValue;
-        _font = new AhFont(outlines, new AhCharmap(tables.Get("cmap"), limit), coords);
-        _styles = new Lazy<GlyphStyleMap>(() => new GlyphStyleMap(outlines.GlyphCount, _font.Charmap), LazyThreadSafetyMode.ExecutionAndPublication);
+        var charmap = new AhCharmap(tables.Get("cmap"), limit);
+        // skrifa's Shaper::new: the GSUB is read only in best-effort mode.
+        AhShaper? shaper = shaping == AutohintShaping.BestEffort ? new AhShaper(tables.Get("GSUB").Span, charmap) : null;
+        _font = new AhFont(outlines, charmap, coords, shaper);
+        _styles = new Lazy<GlyphStyleMap>(() => new GlyphStyleMap(outlines.GlyphCount, _font.Charmap, shaper), LazyThreadSafetyMode.ExecutionAndPublication);
         var post = tables.Get("post").Span;
         _isFixedWidth = post.Length >= 16 && U32(post, 12) != 0;
         _isItalic = ReadIsItalic(tables);

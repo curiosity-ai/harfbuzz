@@ -24,6 +24,23 @@ public enum GlyphHinting : byte
     Smooth,
 }
 
+/// <summary>How the automatic hinter maps characters to glyphs for its glyph styles and metrics.</summary>
+public enum AutohintShaping : byte
+{
+    /// <summary>
+    /// skrifa's <c>ShaperMode::Nominal</c> (FreeType without HarfBuzz; swash 0.2.10, which GPUI uses, builds skrifa
+    /// so): styles come from the character map, a cluster maps to its nominal glyph. The default.
+    /// </summary>
+    Nominal,
+
+    /// <summary>
+    /// skrifa's <c>ShaperMode::BestEffort</c> (its <c>autohint_shaping</c> feature): GSUB outputs reachable from a
+    /// style's scripts and features get that style, and feature styles (small caps, superscripts, ...) take their
+    /// blue zones from the feature's single substitutions.
+    /// </summary>
+    BestEffort,
+}
+
 /// <summary>
 /// Produces hinted glyph outlines in pixels, caching up to eight hinting instances per outline format
 /// (font, size, variation) like swash's <c>HintingCache</c>. Not thread-safe; <see cref="GlyphRasterizer"/>
@@ -64,17 +81,34 @@ public sealed class GlyphHinter
 
         private static short[] EffectiveCoords(short[] coords) => coords.AsSpan().ContainsAnyExcept((short)0) ? coords : [];
 
-        private AutoHintFace? _auto;
+        private AutoHintFace? _auto, _autoShaped;
 
-        /// <summary>The automatic hinter's state, for glyf fonts without hinting instructions.</summary>
-        public AutoHintFace AutoHint(TtOutlines glyf)
+        /// <summary>The automatic hinter's state, for glyf fonts without hinting instructions (one per shaping mode).</summary>
+        public AutoHintFace AutoHint(TtOutlines glyf, AutohintShaping shaping)
         {
-            if (Volatile.Read(ref _auto) is { } auto)
+            ref AutoHintFace? slot = ref shaping == AutohintShaping.BestEffort ? ref _autoShaped : ref _auto;
+            if (Volatile.Read(ref slot) is { } auto)
             {
                 return auto;
             }
-            Interlocked.CompareExchange(ref _auto, new AutoHintFace(face, glyf, Coords), null);
-            return _auto!;
+            Interlocked.CompareExchange(ref slot, new AutoHintFace(face, glyf, Coords, shaping), null);
+            return slot!;
+        }
+    }
+
+    private AutohintShaping _autohintShaping;
+
+    /// <summary>
+    /// How the automatic hinter finds glyph styles and metrics glyphs: <see cref="AutohintShaping.Nominal"/> (the
+    /// default, what swash 0.2.10 and so GPUI do) or skrifa's <c>autohint_shaping</c> GSUB-based coverage.
+    /// </summary>
+    public AutohintShaping AutohintShaping
+    {
+        get => _autohintShaping;
+        set
+        {
+            _autohintShaping = value;
+            _lastFace = null;
         }
     }
 
@@ -130,7 +164,7 @@ public sealed class GlyphHinter
             {
                 // skrifa's Engine::AutoFallback: the automatic hinter for glyf fonts without instructions.
                 _autoHinter ??= new AutoHinter();
-                return _autoHinter.Draw(data.AutoHint(glyf), glyph.Value, glyf.UnitsPerEm > 0 ? ppem : null, HintingTarget.Swash, output);
+                return _autoHinter.Draw(data.AutoHint(glyf, _autohintShaping), glyph.Value, glyf.UnitsPerEm > 0 ? ppem : null, HintingTarget.Swash, output);
             }
             Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, glyf, null, data.Coords);
             if (!entry.Enabled)

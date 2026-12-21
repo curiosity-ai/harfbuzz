@@ -70,7 +70,7 @@ public sealed class AutoHintTests
         var face = Load(Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/subset/data/fonts/NotoIKEAHebrewLatin-Regular.ttf"));
         var outlines = TtOutlines.TryCreate(face)!;
         var charmap = new AhCharmap(new SfntTables(face).Get("cmap"), outlines.GlyphCount);
-        var map = new GlyphStyleMap(outlines.GlyphCount, charmap);
+        var map = new GlyphStyleMap(outlines.GlyphCount, charmap, null);
         Assert.True(map.TryGetStyle((int)charmap.Map('A'), out var latin));
         Assert.Equal("Latin", latin.StyleClass!.Name);
         Assert.False(latin.IsDigit);

@@ -105,6 +105,10 @@ public sealed class HintingOracleTests
                 case "size":
                     size = float.Parse(fields[1], CultureInfo.InvariantCulture);
                     break;
+                case "shaping":
+                    // An oracle built with skrifa's autohint_shaping feature (scripts/hinting-oracle/generate.sh --shaping).
+                    hinter.AutohintShaping = AutohintShaping.BestEffort;
+                    break;
                 case "c":
                     {
                         // COLRv0 layers as swash's scale_color_outline gives them with hint(true): every point must match.

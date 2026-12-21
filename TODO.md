@@ -198,7 +198,7 @@ Glyf fonts without instructions (maxp `maxSizeOfInstructions` 0, no fpgm/prep) t
 hinter (`Raster/Hinting/AutoHint/`, FreeType's autofit as skrifa ports it), as swash's `Engine::AutoFallback`
 does; CFF fonts always take the CFF hinter. Ported: the nominal shaper mode swash gets (skrifa without its
 `autohint_shaping` feature, i.e. FreeType without HarfBuzz: glyph styles from the cmap through skrifa's own
-charmap selection and iterators; GSUB-based style coverage is not used and not ported), the 60 scripts / 90
+charmap selection and iterators; skrifa's best-effort GSUB coverage is opt-in, see below), the 60 scripts / 90
 styles / coverage ranges (converted by `scripts/extract-autohint-styles.py` from skrifa's generated tables),
 per-style standard widths and blue zones (latin incl. "long" Hebrew zones and neutral zones; cjk fills/flats;
 indic without blues), outline analysis (near/weak points, directions, segments, edges, links, serifs), latin
@@ -329,8 +329,17 @@ draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
 
 ## Gaps / next
 
-- [ ] Hinting: the autohinter's `autohint_shaping` (GSUB) style coverage, which swash does not enable; color
-      images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
+- [x] Hinting: the autohinter's `autohint_shaping` (hb-rest): skrifa 0.40's `ShaperMode::BestEffort`
+      (outline/autohint/shape.rs) as `AutoHint/AhShaper.cs`, opt-in through `GlyphHinter.AutohintShaping =
+      AutohintShaping.BestEffort` (default `Nominal`, what GPUI's swash build does): GSUB outputs of a style's
+      scripts and features get that style (glyph style map steps 1, 3a, 3b, read-fonts' script tags and table
+      validation), feature styles shape their blue characters with the feature's single substitutions, and
+      multi-character clusters keep all their glyphs. Verified against swash built with skrifa's feature
+      (`scripts/hinting-oracle/shaping/`, `gen_shaping` in generate.sh): fixtures `autohint-shaping-plex-*` (every
+      glyph; 70 of them differ from the nominal mode) and a by-hand sweep of every glyph of the 168 instruction-less
+      glyf fonts with a GSUB in the test corpora at 9/13/24 px, all equal (one font with an empty glyf table is
+      drawn by swash and refused by `TtOutlines`, in both modes; not a shaping difference)
+- [ ] Hinting: color images are within 32 levels of swash's, not bit-exact (coverage rasterizer vs zeno, not hinting).
 - [ ] AAT leftovers: the per-subtable class caches (speed only); `hb_aat_layout_select_language`
       (the plan cache keys on the language, so it is not needed)
 - [x] Color: SVG documents. HarfBuzz 15.2 only hands them out: `hb_ot_color_glyph_reference_svg` and paint_glyph's
@@ -518,6 +527,12 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
       ranges sort by first/last/value, a CFF2 blend over no regions leaves a plain number, CFF subroutine tokens
       coalesce when hints are not analyzed (keeping an explicit CFF2 endchar), and a failing condition freezes the
       variation-index set (hb_set_t's error state). `SubsetSanitizeTests` pins 12 such cases with 15.2's results
+- [ ] Subset fidelity, left over from the heavier fuzz (hb-rest; seeds 5-12 at 10 mutations per table, ~101 000
+      subsets each, are equal except this one): a corrupt loca that makes a glyph read garbage as a composite (unknown
+      flag bits, a component past the glyph count) is instanced (mode 1) with another bounding box and maxp
+      maxComponentDepth (4 in 15.2, 3 here) than 15.2's (`SourceSansVariable-Roman-nohvar-41,C1.ttf`, seed 10). Fixed
+      from that fuzz: cmap 4 delta-to-zero mappings, caret devices, MATH extendedShapeCoverage, CFF INDEX sizes and
+      items, ligature coverage (see the commits of 2026-12-21 and `SubsetSanitizeTests`)
 - [ ] Beyond-64k layout subsetting: 15.2 (`HB_NO_BEYOND_64K` is off by default) subsets the MediumTypes GSUB/GPOS
       subtable formats (Single 3/4, Multiple/Alternate/Ligature 2, Context 4-6, ChainContext 4-5, PairPos 3/4, ...) and
       writes GDEF 1.4 with its 32-bit offsets; the port subsets the 16-bit formats only (and writes GDEF as 1.3), so
@@ -594,7 +609,7 @@ fallback) with per-suite baselines. **1132 / 1132 byte-identical**: every suite 
     (`perf` is not usable on this kernel for instruction counts), so 1–5% changes could not be shown. A
     ChainContextFormat3 lookahead/backtrack coverage cache (exact, mapping-cache blocks 1–2) was tried on
     code-ligatures and reverted unmeasured. The digest changes above were checked for regressions in the same noise.
-  - Hinting `autohint_shaping` (skrifa's BestEffort shaper: GSUB-based style coverage and feature-shaped blue
+  - (Done since on hb-rest, see Gaps.) Hinting `autohint_shaping` (skrifa's BestEffort shaper: GSUB-based style coverage and feature-shaped blue
     strings, `outline/autohint/shape.rs`, ~700 lines plus read-fonts' script/lang-sys selection): possible as an
     opt-in, but GPUI's swash pins skrifa without it, so it has no consumer, and it needs a second oracle build
     with the feature; left for a session that needs it.

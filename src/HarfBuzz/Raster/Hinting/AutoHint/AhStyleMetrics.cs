@@ -6,8 +6,14 @@ using HarfBuzz.Raster.Hinting.TrueType;
 namespace HarfBuzz.Raster.Hinting.AutoHint;
 
 /// <summary>The font data the metrics computations read, and their scratch buffers (owned by one hinter).</summary>
-internal sealed class AhFont(TtOutlines outlines, AhCharmap charmap, short[] coords)
+internal sealed class AhFont(TtOutlines outlines, AhCharmap charmap, short[] coords, AhShaper? shaper = null)
 {
+    /// <summary>The best-effort shaper (<see cref="AutohintShaping.BestEffort"/>), or null for the nominal mode.</summary>
+    public readonly AhShaper? Shaper = shaper;
+
+    private readonly int[]?[] _featureLookups = new int[AhTables.StyleClasses.Length][];
+    private readonly bool[] _featureLookupsDone = new bool[AhTables.StyleClasses.Length];
+
     public readonly TtOutlines Outlines = outlines;
     public readonly AhCharmap Charmap = charmap;
 
@@ -15,18 +21,57 @@ internal sealed class AhFont(TtOutlines outlines, AhCharmap charmap, short[] coo
     public readonly short[] Coords = coords;
 
     /// <summary>
-    /// The nominal cluster shaper (<c>ShaperMode::Nominal</c>): a single code point maps to its nominal glyph;
-    /// clusters of several characters are rejected. Returns false for an empty result.
+    /// <c>ClusterShaper::shape</c>: the nominal glyph of each character (0 when unmapped). The nominal mode rejects
+    /// clusters of several characters; in best-effort mode a style with a feature applies the feature's single
+    /// substitutions and rejects a cluster they do not change.
     /// </summary>
-    public bool ShapeCluster(int[] cluster, out uint glyph)
+    public void ShapeCluster(StyleClass style, int[] cluster, List<uint> output)
     {
-        glyph = 0;
-        if (cluster.Length != 1)
+        output.Clear();
+        foreach (int ch in cluster)
         {
-            return false;
+            output.Add(Charmap.Map((uint)ch));
         }
-        glyph = Charmap.Map((uint)cluster[0]);
-        return true;
+        if (Shaper is null)
+        {
+            if (output.Count > 1)
+            {
+                output.Clear();
+            }
+            return;
+        }
+        int[]? lookups = FeatureLookups(style);
+        if (lookups is null)
+        {
+            return;
+        }
+        bool didSubst = false;
+        foreach (int lookup in lookups)
+        {
+            for (int i = 0; i < output.Count; i++)
+            {
+                uint glyph = output[i];
+                if (Shaper.ApplySingle(lookup, ref glyph))
+                {
+                    output[i] = glyph;
+                    didSubst = true;
+                }
+            }
+        }
+        if (!didSubst)
+        {
+            output.Clear();
+        }
+    }
+
+    private int[]? FeatureLookups(StyleClass style)
+    {
+        if (!_featureLookupsDone[style.Index])
+        {
+            _featureLookups[style.Index] = Shaper!.FeatureLookups(style);
+            _featureLookupsDone[style.Index] = true;
+        }
+        return _featureLookups[style.Index];
     }
 
     /// <summary><c>OutlineGlyphCollection::get</c> for glyf.</summary>
@@ -41,6 +86,9 @@ internal sealed class AhScratch
     public readonly int[] Values1 = new int[BlueStringMaxLen];
     public readonly int[] Values2 = new int[BlueStringMaxLen];
     public readonly int[] SortedIndices = new int[UnscaledAxisMetrics.MaxBlues];
+
+    /// <summary>The glyphs of a shaped cluster.</summary>
+    public readonly List<uint> Shaped = [];
 
     // FreeType's AF_BLUE_STRING_MAX_LEN.
     public const int BlueStringMaxLen = 51;
@@ -90,9 +138,12 @@ internal static class AhStyleMetrics
         var axis = scratch.Axis;
         uint glyph = 0;
         bool found = false;
+        var shaped = scratch.Shaped;
         foreach (var cluster in style.Script.StdChars)
         {
-            if (font.ShapeCluster(cluster, out uint gid) && gid != 0 && font.HasGlyph(gid))
+            // The first cluster that maps to exactly one existing glyph.
+            font.ShapeCluster(style, cluster, shaped);
+            if (shaped.Count == 1 && shaped[0] is var gid && gid != 0 && font.HasGlyph(gid))
             {
                 glyph = gid;
                 found = true;
@@ -220,17 +271,22 @@ internal static class AhStyleMetrics
             {
                 int bestYExtremum = blueZones.IsTop() ? int.MinValue : int.MaxValue;
                 bool bestIsRound = false;
-                if (font.ShapeCluster(cluster, out uint gid) && gid != 0 && font.HasGlyph(gid))
+                font.ShapeCluster(style, cluster, scratch.Shaped);
+                foreach (uint gid in scratch.Shaped)
                 {
+                    if (gid == 0 || !font.HasGlyph(gid))
+                    {
+                        continue;
+                    }
                     const int yOffset = 0;
                     if (!outline.LoadUnscaled(scratch.Loader, font.Outlines, font.Coords, (int)gid))
                     {
-                        goto NextCluster;
+                        goto NextGlyph;
                     }
                     // Reject glyphs that can't produce any rendering.
                     if (outline.PointCount <= 2)
                     {
-                        goto NextCluster;
+                        goto NextGlyph;
                     }
                     int contourFirst, contourLength, bestPointIx, bestY;
                     if (blueZones.IsTopLike())
@@ -240,7 +296,7 @@ internal static class AhStyleMetrics
                         (ascender, descender) = (f.Ascender, f.Descender);
                         if (!hit)
                         {
-                            goto NextCluster;
+                            goto NextGlyph;
                         }
                         bestY = f.BestY;
                     }
@@ -251,7 +307,7 @@ internal static class AhStyleMetrics
                         (ascender, descender) = (f.Ascender, f.Descender);
                         if (!hit)
                         {
-                            goto NextCluster;
+                            goto NextGlyph;
                         }
                         bestY = f.BestY;
                     }
@@ -330,7 +386,7 @@ internal static class AhStyleMetrics
                             // Skip the degenerate case.
                             if (prevIx == bestPointIx)
                             {
-                                goto NextCluster;
+                                goto NextGlyph;
                             }
                             bool isLtr = contour[prevIx].Fx < bestX;
                             int first = segmentLast;
@@ -435,7 +491,7 @@ internal static class AhStyleMetrics
                     if (isRound && blueZones.IsNeutral())
                     {
                         // Ignore round segments for neutral zones.
-                        goto NextCluster;
+                        goto NextGlyph;
                     }
                     if (blueZones.IsTop())
                     {
@@ -450,8 +506,8 @@ internal static class AhStyleMetrics
                         bestYExtremum = bestY;
                         bestIsRound = isRound;
                     }
+                NextGlyph:;
                 }
-            NextCluster:
                 if (bestYExtremum != int.MinValue && bestYExtremum != int.MaxValue)
                 {
                     if (bestIsRound)
@@ -601,29 +657,33 @@ internal static class AhStyleMetrics
                     isFill = false;
                     continue;
                 }
-                if (!font.ShapeCluster(cluster, out uint gid) || gid == 0 || !font.HasGlyph(gid))
+                font.ShapeCluster(style, cluster, scratch.Shaped);
+                foreach (uint gid in scratch.Shaped)
                 {
-                    continue;
-                }
-                if (!outline.LoadUnscaled(scratch.Loader, font.Outlines, font.Coords, (int)gid) || outline.PointCount <= 2)
-                {
-                    continue;
-                }
-                bool takeMax = (isHorizontal && isRight) || (!isHorizontal && isTop);
-                var points = outline.PointSpan;
-                int bestPos = isHorizontal ? points[0].Fx : points[0].Fy;
-                for (int i = 1; i < points.Length; i++)
-                {
-                    int c = isHorizontal ? points[i].Fx : points[i].Fy;
-                    bestPos = takeMax ? Math.Max(bestPos, c) : Math.Min(bestPos, c);
-                }
-                if (isFill)
-                {
-                    fills[nFills++] = bestPos;
-                }
-                else
-                {
-                    flats[nFlats++] = bestPos;
+                    if (gid == 0 || !font.HasGlyph(gid))
+                    {
+                        continue;
+                    }
+                    if (!outline.LoadUnscaled(scratch.Loader, font.Outlines, font.Coords, (int)gid) || outline.PointCount <= 2)
+                    {
+                        continue;
+                    }
+                    bool takeMax = (isHorizontal && isRight) || (!isHorizontal && isTop);
+                    var points = outline.PointSpan;
+                    int bestPos = isHorizontal ? points[0].Fx : points[0].Fy;
+                    for (int i = 1; i < points.Length; i++)
+                    {
+                        int c = isHorizontal ? points[i].Fx : points[i].Fy;
+                        bestPos = takeMax ? Math.Max(bestPos, c) : Math.Min(bestPos, c);
+                    }
+                    if (isFill)
+                    {
+                        fills[nFills++] = bestPos;
+                    }
+                    else
+                    {
+                        flats[nFlats++] = bestPos;
+                    }
                 }
             }
             if (nFlats == 0 && nFills == 0)

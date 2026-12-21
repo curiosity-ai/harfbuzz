@@ -11,39 +11,9 @@ internal static class TupleValues
     private const int ValuesAreZeros = 0x80, ValuesAreBytes = 0x00, ValuesAreWords = 0x40, ValuesAreLongs = 0xC0,
         ValuesSizeMask = 0xC0, ValueRunCountMask = 0x3F;
 
-    /// <summary><c>TupleValues::decompile</c> of <paramref name="values"/>.Length values (no consume_all).</summary>
-    public static bool Decompile(ReadOnlySpan<byte> d, ref int p, int end, Span<int> values)
-    {
-        int i = 0, count = values.Length;
-        while (i < count)
-        {
-            if (p >= end) return false;
-            int control = d[p++];
-            int runCount = (control & ValueRunCountMask) + 1;
-            int stop = i + runCount;
-            if (stop > count) return false;
-            switch (control & ValuesSizeMask)
-            {
-                case ValuesAreZeros:
-                    values[i..stop].Clear();
-                    i = stop;
-                    break;
-                case ValuesAreWords:
-                    if (end - p < runCount * 2) return false;
-                    for (; i < stop; i++, p += 2) values[i] = (short)((d[p] << 8) | d[p + 1]);
-                    break;
-                case ValuesAreLongs:
-                    if (end - p < runCount * 4) return false;
-                    for (; i < stop; i++, p += 4) values[i] = (int)(((uint)d[p] << 24) | ((uint)d[p + 1] << 16) | ((uint)d[p + 2] << 8) | d[p + 3]);
-                    break;
-                default:
-                    if (end - p < runCount) return false;
-                    for (; i < stop; i++) values[i] = (sbyte)d[p++];
-                    break;
-            }
-        }
-        return true;
-    }
+    /// <summary><c>TupleValues::decompile</c> of <paramref name="values"/>.Length values in [p, end) (the library's).</summary>
+    public static bool Decompile(ReadOnlySpan<byte> d, ref int p, int end, Span<int> values) =>
+        TupleVariationData.DecompileDeltas(d[..Math.Clamp(end, 0, d.Length)], ref p, values);
 
     /// <summary><c>TupleValues::compile_unsafe</c>.</summary>
     public static void Compile(ReadOnlySpan<int> values, List<byte> o)
@@ -173,8 +143,9 @@ internal static class TupleValues
 /// <summary>The reading side of <c>TupleVariationData</c>.</summary>
 internal static class TupleVariationReader
 {
-    public const int EmbeddedPeakTuple = 0x8000, IntermediateRegion = 0x4000, PrivatePointNumbers = 0x2000, TupleIndexMask = 0x0FFF;
-    public const int SharedPointNumbers = 0x8000, CountMask = 0x0FFF;
+    public const int EmbeddedPeakTuple = TupleVariationData.EmbeddedPeakTuple, IntermediateRegion = TupleVariationData.IntermediateRegion,
+        PrivatePointNumbers = TupleVariationData.PrivatePointNumbers, TupleIndexMask = TupleVariationData.TupleIndexMask;
+    public const int SharedPointNumbers = TupleVariationData.SharedPointNumbers, CountMask = TupleVariationData.CountMask;
 
     /// <summary><c>TupleVariationHeader::get_size</c>.</summary>
     public static int HeaderSize(ReadOnlySpan<byte> d, int h, int axisCount)
@@ -184,53 +155,15 @@ internal static class TupleVariationReader
         return 4 + (count * axisCount * 2);
     }
 
-    /// <summary><c>decompile_points</c>.</summary>
-    public static bool DecompilePoints(ReadOnlySpan<byte> d, ref int p, int end, List<int> points)
-    {
-        points.Clear();
-        if (p + 1 > end) return false;
-        int count = d[p++];
-        if ((count & 0x80) != 0)
-        {
-            if (p + 1 > end) return false;
-            count = ((count & 0x7F) << 8) | d[p++];
-        }
-        int n = 0, i = 0;
-        while (i < count)
-        {
-            if (p + 1 > end) return false;
-            int control = d[p++];
-            int run = (control & 0x7F) + 1;
-            int stop = i + run;
-            if (stop > count) return false;
-            if ((control & 0x80) != 0)
-            {
-                if (p + (run * 2) > end) return false;
-                for (; i < stop; i++, p += 2)
-                {
-                    n += R.U16(d, p);
-                    points.Add(n);
-                }
-            }
-            else
-            {
-                if (p + run > end) return false;
-                for (; i < stop; i++)
-                {
-                    n += d[p++];
-                    points.Add(n);
-                }
-            }
-        }
-        return true;
-    }
+    /// <summary><c>decompile_points</c> in [p, end) (the library's).</summary>
+    public static bool DecompilePoints(ReadOnlySpan<byte> d, ref int p, int end, List<int> points) =>
+        TupleVariationData.DecompilePoints(d[..Math.Clamp(end, 0, d.Length)], ref p, points);
 
     /// <summary><c>TupleVariationHeader::calculate_scalar</c> with embedded or shared peaks (2.14 coordinates).</summary>
     public static float CalculateScalar(ReadOnlySpan<byte> d, int h, ReadOnlySpan<int> coords, int coordCount, ReadOnlySpan<byte> sharedTuples)
     {
         int ti = R.U16(d, h + 2);
         int index = ti & TupleIndexMask;
-        bool hasInterm = (ti & IntermediateRegion) != 0;
         ReadOnlySpan<byte> peak;
         int all = h + 4;
         if ((ti & EmbeddedPeakTuple) != 0)
@@ -242,41 +175,11 @@ internal static class TupleVariationReader
             if ((index + 1) * coordCount * 2 > sharedTuples.Length) return 0f;
             peak = sharedTuples.Slice(index * coordCount * 2, coordCount * 2);
         }
+        bool intermediate = (ti & IntermediateRegion) != 0;
         int startT = all + ((ti & EmbeddedPeakTuple) != 0 ? coordCount * 2 : 0);
-        int endT = startT + (coordCount * 2);
-        float scalar = 1f;
-        for (int i = 0; i < coordCount; i++)
-        {
-            int pk = R.I16(peak, i * 2);
-            if (pk == 0) continue;
-            int v = i < coords.Length ? coords[i] : 0;
-            if (v == 0) return 0f;
-            if (v == pk) continue;
-            if (hasInterm)
-            {
-                int start = R.I16(d, startT + (i * 2));
-                int end = R.I16(d, endT + (i * 2));
-                if (start > pk || pk > end || (start < 0 && end > 0 && pk != 0)) continue;
-                if (v < start || v > end) return 0f;
-                if (v < pk)
-                {
-                    if (pk != start) scalar *= (float)(v - start) / (pk - start);
-                }
-                else if (pk != end)
-                {
-                    scalar *= (float)(end - v) / (end - pk);
-                }
-            }
-            else if (v < Math.Min(0, pk) || v > Math.Max(0, pk))
-            {
-                return 0f;
-            }
-            else
-            {
-                scalar *= (float)v / pk;
-            }
-        }
-        return scalar;
+        ReadOnlySpan<byte> start = intermediate ? d.Slice(startT, coordCount * 2) : default;
+        ReadOnlySpan<byte> end = intermediate ? d.Slice(startT + (coordCount * 2), coordCount * 2) : default;
+        return TupleVariationData.CalculateScalar(peak, start, end, intermediate, coords, coordCount);
     }
 
     /// <summary><c>tuple_iterator_t</c> over one TupleVariationData.</summary>

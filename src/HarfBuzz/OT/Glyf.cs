@@ -845,63 +845,6 @@ internal static class Gvar
         return data.Length >= 4 + w ? data : default;
     }
 
-    /// <summary><c>TupleVariationHeader::calculate_scalar</c>.</summary>
-    private static float Scalar(ReadOnlySpan<byte> peak, ReadOnlySpan<byte> start, ReadOnlySpan<byte> end, bool intermediate, ReadOnlySpan<int> coords, int axisCount)
-    {
-        float scalar = 1f;
-        for (int i = 0; i < axisCount; i++)
-        {
-            int v = i < coords.Length ? coords[i] : 0;
-            int p = R.I16(peak, i * 2);
-            if (p == 0)
-            {
-                continue;
-            }
-            // A zero coordinate on a peaked axis zeroes the tuple, before the intermediate region is looked at.
-            if (v == 0)
-            {
-                return 0f;
-            }
-            if (v == p)
-            {
-                continue;
-            }
-            if (intermediate)
-            {
-                int s = R.I16(start, i * 2), e = R.I16(end, i * 2);
-                if (s > p || p > e || (s < 0 && e > 0 && p != 0))
-                {
-                    continue;
-                }
-                if (v < s || v > e)
-                {
-                    return 0f;
-                }
-                if (v < p)
-                {
-                    if (p != s)
-                    {
-                        scalar *= (float)(v - s) / (p - s);
-                    }
-                }
-                else if (p != e)
-                {
-                    scalar *= (float)(e - v) / (e - p);
-                }
-            }
-            else if (v < Math.Min(0, p) || v > Math.Max(0, p))
-            {
-                return 0f;
-            }
-            else
-            {
-                scalar *= (float)v / p;
-            }
-        }
-        return scalar;
-    }
-
-    /// <summary>Packed point numbers; an empty list means all points.</summary>
     /// <summary><c>tuple_iterator_t::is_valid</c> for tuple <paramref name="k"/>: its header (with its tuples) fits.</summary>
     private static bool TupleHeaderFits(ReadOnlySpan<byte> data, int h, int k, int tuples, int axisCount)
     {
@@ -931,97 +874,6 @@ internal static class Gvar
             count = ((count & 0x7F) << 8) | d[p++];
         }
         return count;
-    }
-
-    private static bool DecompilePoints(ReadOnlySpan<byte> d, ref int p, List<int> points)
-    {
-        points.Clear();
-        if (p >= d.Length)
-        {
-            return false;
-        }
-        int count = d[p++];
-        if ((count & 0x80) != 0)
-        {
-            if (p >= d.Length)
-            {
-                return false;
-            }
-            count = ((count & 0x7F) << 8) | d[p++];
-        }
-        int n = 0;
-        while (points.Count < count)
-        {
-            if (p >= d.Length)
-            {
-                return false;
-            }
-            int control = d[p++];
-            int run = (control & 0x7F) + 1;
-            if (points.Count + run > count)
-            {
-                return false; // decompile_points: a run past the point count fails.
-            }
-            bool words = (control & 0x80) != 0;
-            for (int j = 0; j < run && points.Count < count; j++)
-            {
-                if (p + (words ? 2 : 1) > d.Length)
-                {
-                    return false;
-                }
-                n += words ? R.U16(d, p) : d[p];
-                p += words ? 2 : 1;
-                points.Add(n);
-            }
-        }
-        return true;
-    }
-
-    /// <summary>Packed deltas; values before <paramref name="start"/> are decoded but not stored.</summary>
-    private static bool DecompileDeltas(ReadOnlySpan<byte> d, ref int p, Span<float> deltas, int start)
-    {
-        int i = 0;
-        while (i < deltas.Length)
-        {
-            if (p >= d.Length)
-            {
-                return false;
-            }
-            int control = d[p++];
-            int run = (control & 0x3F) + 1;
-            // TupleValues::decompile: a run past the expected count fails the glyph.
-            if (i + run > deltas.Length)
-            {
-                return false;
-            }
-            int size = (control & 0xC0) switch
-            {
-                0x80 => 0,
-                0x40 => 2,
-                0xC0 => 4,
-                _ => 1,
-            };
-            if (p + ((long)run * size) > d.Length)
-            {
-                return false;
-            }
-            for (int j = 0; j < run && i < deltas.Length; j++, i++)
-            {
-                float v = size switch
-                {
-                    0 => 0,
-                    1 => (sbyte)d[p],
-                    2 => R.I16(d, p),
-                    _ => R.I32(d, p),
-                };
-                p += size;
-                if (i >= start)
-                {
-                    deltas[i] = v;
-                }
-            }
-        }
-        return true;
     }
 
     private static float InferDelta(float target, float prev, float next, float prevDelta, float nextDelta)
@@ -1087,7 +939,7 @@ internal static class Gvar
         // A null data offset is HarfBuzz's Null object, outside the glyph's bytes: the shared point numbers fail to
         // decode there (nothing is applied) and every tuple's serialized data is out of range.
         bool nullData = dataOffset == 0;
-        bool hasTuples = (tupleCount & SharedPointNumbers) == 0 || (!nullData && DecompilePoints(data, ref serialized, sharedIndices));
+        bool hasTuples = (tupleCount & SharedPointNumbers) == 0 || (!nullData && TupleVariationData.DecompilePoints(data, ref serialized, sharedIndices));
         int sharedCharge = sharedIndices.Count;
         if (!hasTuples && !nullData)
         {
@@ -1147,7 +999,7 @@ internal static class Gvar
             {
                 return false;
             }
-            float scalar = sharedPeakMissing ? 0f : Scalar(peak, start, end, intermediate, coords, axisCount);
+            float scalar = sharedPeakMissing ? 0f : TupleVariationData.CalculateScalar(peak, start, end, intermediate, coords, axisCount);
             if (scalar == 0f)
             {
                 continue;
@@ -1179,7 +1031,7 @@ internal static class Gvar
             ReadOnlySpan<byte> d = data[..(tupleData + size)];
             int p = tupleData;
             bool hasPrivate = (index & PrivatePointNumbers) != 0;
-            if (hasPrivate && !DecompilePoints(d, ref p, scratch.PrivateIndices))
+            if (hasPrivate && !TupleVariationData.DecompilePoints(d, ref p, scratch.PrivateIndices))
             {
                 return false;
             }
@@ -1197,7 +1049,7 @@ internal static class Gvar
                 scratch.YDeltas = new float[numDeltas];
             }
             Span<float> xd = scratch.XDeltas.AsSpan(0, numDeltas), yd = scratch.YDeltas.AsSpan(0, numDeltas);
-            if (!DecompileDeltas(d, ref p, xd, startDeltas) || !DecompileDeltas(d, ref p, yd, startDeltas))
+            if (!TupleVariationData.DecompileDeltas(d, ref p, xd, startDeltas) || !TupleVariationData.DecompileDeltas(d, ref p, yd, startDeltas))
             {
                 return false;
             }

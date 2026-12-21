@@ -203,7 +203,7 @@ internal sealed class Cff2
         return c.CheckStruct(o, 2 + 8) && c.CheckRange(o + 2, R.U16(t, o)) && Layout.LayoutSanitize.ItemVariationStore(ref c, o + 2);
     }
 
-    private static bool SanitizeFdSelect(ReadOnlySpan<byte> t, int o, uint fdCount, uint numGlyphs, uint faceGlyphs)
+    internal static bool SanitizeFdSelect(ReadOnlySpan<byte> t, int o, uint fdCount, uint numGlyphs, uint faceGlyphs)
     {
         if (!R.Has(t, o, 1))
         {

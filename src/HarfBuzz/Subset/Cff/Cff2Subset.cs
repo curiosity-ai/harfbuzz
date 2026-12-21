@@ -100,7 +100,7 @@ internal sealed class Cff2Accelerator
 
         if (FdSelectOffset != 0)
         {
-            FdSelect = FdSelect.Read(t, FdSelectOffset, FdArray.Count, NumGlyphs, faceGlyphs);
+            FdSelect = FdSelect.Read(t, FdSelectOffset, FdArray.Count, NumGlyphs, faceGlyphs, cff2: true);
             if (FdSelect.IsNull) return false;
         }
 

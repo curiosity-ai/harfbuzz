@@ -714,38 +714,16 @@ internal readonly struct FdSelect(int offset, int format)
 
     /// <param name="numGlyphs">The glyphs the FDSelect must cover (the CharStrings count).</param>
     /// <param name="faceGlyphs">The sanitizer's glyph count (the face's); ranges start and end within it.</param>
-    public static FdSelect Read(ReadOnlySpan<byte> t, long offset, uint fdCount, uint numGlyphs, uint faceGlyphs = uint.MaxValue)
+    /// <summary>
+    /// <c>StructAtOffsetOrNull&lt;CFF1FDSelect|CFF2FDSelect&gt;</c>: the FDSelect at <paramref name="offset"/> when the
+    /// library's sanitizer accepts it (CFF1: formats 0 and 3; CFF2 also 4), else the Null one.
+    /// </summary>
+    public static FdSelect Read(ReadOnlySpan<byte> t, long offset, uint fdCount, uint numGlyphs, uint faceGlyphs, bool cff2)
     {
-        if (faceGlyphs == uint.MaxValue) faceGlyphs = numGlyphs;
         if (offset <= 0 || offset >= t.Length) return default;
         int o = (int)offset;
-        int format = t[o];
-        switch (format)
-        {
-            case 0:
-                if (o + 1 + numGlyphs > t.Length) return default;
-                return new FdSelect(o, 0);
-            case 3:
-            case 4:
-            {
-                int gs = format == 3 ? 2 : 4, fs = format == 3 ? 1 : 2;
-                if (o + 1 + gs > t.Length) return default;
-                uint n = format == 3 ? R.U16(t, o + 1) : R.U32(t, o + 1);
-                long end = o + 1 + gs + ((long)n * (gs + fs)) + gs;
-                if (n == 0 || end > t.Length) return default;
-                FdSelect s = new(o, format);
-                if (s.RangeFirst(t, 0) != 0) return default;
-                for (uint i = 0; i < n; i++)
-                {
-                    if (s.RangeFd(t, i) >= fdCount || s.RangeFirst(t, i) >= faceGlyphs) return default;
-                    if (i > 0 && s.RangeFirst(t, i - 1) >= s.RangeFirst(t, i)) return default;
-                }
-                uint sentinel = s.Sentinel(t);
-                if (!(sentinel > s.RangeFirst(t, n - 1) && sentinel <= faceGlyphs && sentinel >= numGlyphs)) return default;
-                return s;
-            }
-        }
-        return default;
+        bool valid = cff2 ? Cff2.SanitizeFdSelect(t, o, fdCount, numGlyphs, faceGlyphs) : Cff1.SanitizeFdSelect(t, o, fdCount, numGlyphs);
+        return valid ? new FdSelect(o, t[o]) : default;
     }
 
     private int GidSize => Format == 3 ? 2 : 4;

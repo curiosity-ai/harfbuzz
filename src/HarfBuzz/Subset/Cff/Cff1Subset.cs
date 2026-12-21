@@ -78,7 +78,7 @@ internal sealed class Cff1Accelerator
         if (IsCid)
         {
             FdArray = CffIndex.Read(t, FdArrayOffset);
-            FdSelect = FdArray.IsNull ? default : FdSelect.Read(t, FdSelectOffset, FdArray.Count, faceGlyphs);
+            FdSelect = FdArray.IsNull ? default : FdSelect.Read(t, FdSelectOffset, FdArray.Count, faceGlyphs, faceGlyphs, cff2: false);
             if (FdArray.IsNull || FdSelect.IsNull) return false;
             FdCount = FdArray.Count;
         }
@@ -309,34 +309,9 @@ internal sealed class Cff1Accelerator
 
     // ---- Charset ----
 
-    private int SanitizeCharset(long offset, uint numGlyphs)
-    {
-        if (offset <= 0 || offset >= T.Length) return -1;
-        int o = (int)offset;
-        int format = T[o];
-        switch (format)
-        {
-            case 0:
-                return o + 1 + ((numGlyphs - 1) * 2L) <= T.Length ? o : -1;
-            case 1:
-            case 2:
-            {
-                int rs = format == 1 ? 3 : 4;
-                uint n = numGlyphs - 1;
-                int p = o + 1;
-                while (n > 0)
-                {
-                    if (p + rs > T.Length) return -1;
-                    uint nLeft = format == 1 ? T[p + 2] : R.U16(T, p + 2);
-                    if (n < nLeft + 1) return -1;
-                    n -= nLeft + 1;
-                    p += rs;
-                }
-                return o;
-            }
-        }
-        return -1;
-    }
+    /// <summary><c>Charset::sanitize</c> (the library's): the charset offset, or -1.</summary>
+    private int SanitizeCharset(long offset, uint numGlyphs) =>
+        offset > 0 && offset < T.Length && Cff1.SanitizeCharset(T, (int)offset, numGlyphs) ? (int)offset : -1;
 
     /// <summary><c>Charset::get_sid</c> (without the cache).</summary>
     private uint CharsetGetSid(uint glyph)
@@ -401,33 +376,9 @@ internal sealed class Cff1Accelerator
 
     // ---- Encoding ----
 
-    private int SanitizeEncoding(long offset)
-    {
-        if (offset <= 0 || offset >= T.Length) return -1;
-        int o = (int)offset;
-        int format = T[o] & 0x7F;
-        int p;
-        if (format == 0)
-        {
-            if (o + 2 > T.Length) return -1;
-            p = o + 2 + T[o + 1];
-        }
-        else if (format == 1)
-        {
-            if (o + 2 > T.Length) return -1;
-            p = o + 2 + (T[o + 1] * 2);
-        }
-        else
-        {
-            return -1;
-        }
-        if (p > T.Length) return -1;
-        if ((T[o] & 0x80) != 0)
-        {
-            if (p + 1 > T.Length || p + 1 + (T[p] * 3) > T.Length) return -1;
-        }
-        return o;
-    }
+    /// <summary><c>Encoding::sanitize</c> (the library's): the encoding offset, or -1.</summary>
+    private int SanitizeEncoding(long offset) =>
+        offset > 0 && offset < T.Length && Cff1.SanitizeEncoding(T, (int)offset) ? (int)offset : -1;
 
     private uint EncodingGetCode(uint glyph)
     {

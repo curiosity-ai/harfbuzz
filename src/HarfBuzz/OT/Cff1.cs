@@ -196,7 +196,7 @@ internal sealed class Cff1
 
     // ---- Charset, Encoding, FDSelect.
 
-    private static bool SanitizeCharset(ReadOnlySpan<byte> t, int o, uint numGlyphs)
+    internal static bool SanitizeCharset(ReadOnlySpan<byte> t, int o, uint numGlyphs)
     {
         if (!R.Has(t, o, 1))
         {
@@ -237,7 +237,7 @@ internal sealed class Cff1
     }
 
     /// <summary><c>Encoding::sanitize</c>.</summary>
-    private static bool SanitizeEncoding(ReadOnlySpan<byte> t, int o)
+    internal static bool SanitizeEncoding(ReadOnlySpan<byte> t, int o)
     {
         if (!R.Has(t, o, 1))
         {
@@ -285,7 +285,7 @@ internal sealed class Cff1
     }
 
     /// <summary><c>CFF1FDSelect::sanitize</c>: formats 0 and 3.</summary>
-    private static bool SanitizeFdSelect(ReadOnlySpan<byte> t, int o, uint fdCount, uint numGlyphs)
+    internal static bool SanitizeFdSelect(ReadOnlySpan<byte> t, int o, uint fdCount, uint numGlyphs)
     {
         if (!R.Has(t, o, 1))
         {

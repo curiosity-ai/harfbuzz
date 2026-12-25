@@ -254,6 +254,10 @@ public sealed class RasterizerTests
 
 public sealed class HintedRasterizerTests
 {
+    // A static array, not an inline (ReadOnlySpan<float>)[...] in the loop: unoptimized (Debug) builds allocate
+    // a new array for that collection expression on every call, which the allocation test counted.
+    private static readonly float[] s_sizes = [13f, 19.5f, 40f];
+
     [Theory]
     [InlineData("plex")]
     [InlineData("lilex")]
@@ -280,7 +284,7 @@ public sealed class HintedRasterizerTests
         var canvas = new byte[256 * 256];
         void RenderAll()
         {
-            foreach (float size in (ReadOnlySpan<float>)[13f, 19.5f, 40f])
+            foreach (float size in s_sizes)
             {
                 foreach (var g in glyphs)
                 {

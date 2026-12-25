@@ -218,6 +218,18 @@ public sealed class RasterizerTests
     }
 
     [Fact]
+    public void AccumulationRejectsAShorterDestination()
+    {
+        // The vector loop writes four bytes at a time past the slice's own bounds checks, so a destination
+        // shorter than the row must be refused up front rather than written past (here into the array's tail).
+        var cells = new float[8];
+        cells.AsSpan().Fill(0.5f);
+        var backing = new byte[8];
+        Assert.Throws<ArgumentException>(() => CoverageRasterizer.AccumulateRow(cells, backing.AsSpan(0, 4)));
+        Assert.All(backing, b => Assert.Equal(0, b));
+    }
+
+    [Fact]
     public void SteadyStateRasterizationDoesNotAllocate()
     {
         var face = TestFonts.PlexRegular;

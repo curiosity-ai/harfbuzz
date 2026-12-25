@@ -180,6 +180,11 @@ public sealed class CoverageRasterizer : ILineSink, IDisposable
     /// <summary>Prefix-sums <paramref name="cells"/> and writes clamped |sum| × 255 to <paramref name="alpha"/>.</summary>
     internal static void AccumulateRow(ReadOnlySpan<float> cells, Span<byte> alpha)
     {
+        // The vector loop below stores through a raw reference, so the destination's length is checked here once.
+        if (alpha.Length < cells.Length)
+        {
+            throw new ArgumentException("The destination is shorter than the row.", nameof(alpha));
+        }
         int n = cells.Length;
         int x = 0;
         float acc = 0;

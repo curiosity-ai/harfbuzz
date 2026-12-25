@@ -8,14 +8,22 @@ public enum FontDataLoading : byte
 {
     /// <summary>Read the whole file into a managed array.</summary>
     ReadAll,
-    /// <summary>Memory-map the file read-only; pages load on demand and are shared with other processes.</summary>
+    /// <summary>
+    /// Memory-map the file read-only; pages load on demand and are shared with other processes.
+    /// The file must not be shortened or replaced in place while the font is in use: reading a page
+    /// past the new end of the file faults and ends the process. Use <see cref="ReadAll"/> for files
+    /// that other programs may rewrite.
+    /// </summary>
     MemoryMap,
 }
 
 /// <summary>Helpers that open font files as <see cref="ReadOnlyMemory{T}"/>.</summary>
 public static class FontData
 {
-    /// <summary>Opens <paramref name="path"/> using <paramref name="loading"/>.</summary>
+    /// <summary>
+    /// Opens <paramref name="path"/> using <paramref name="loading"/>. With <see cref="FontDataLoading.MemoryMap"/>
+    /// the file must stay unchanged while the returned memory is in use (see that value).
+    /// </summary>
     public static ReadOnlyMemory<byte> Open(string path, FontDataLoading loading) => loading switch
     {
         FontDataLoading.ReadAll => File.ReadAllBytes(path),
@@ -63,8 +71,19 @@ internal sealed unsafe class MappedFontMemory : MemoryManager<byte>
             throw new FontFormatException("Font file is too large.");
         }
         var file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
-        var view = file.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
-        return new MappedFontMemory(file, view, (int)length).Memory;
+        MemoryMappedViewAccessor? view = null;
+        try
+        {
+            view = file.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
+            return new MappedFontMemory(file, view, (int)length).Memory;
+        }
+        catch
+        {
+            // Nothing holds the mapping yet: release the view and the file instead of leaking their handles.
+            view?.Dispose();
+            file.Dispose();
+            throw;
+        }
     }
 
     public override Span<byte> GetSpan()

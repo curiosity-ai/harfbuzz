@@ -1,32 +1,191 @@
 # HarfBuzz.Net
 
-A pure C# port of [HarfBuzz](https://harfbuzz.github.io/), the OpenType text shaping
-engine, for .NET 11 on Windows, Linux and macOS. No native libraries: AOT and
-trimming compatible.
+Text shaping for .NET in pure C#: a complete port of [HarfBuzz](https://harfbuzz.github.io/), the engine that browsers, Android and
+many desktop applications use to turn text into glyphs. There is no native library to ship.
 
-Status: complete. Everything in HarfBuzz 15.2 is ported except the native-library
-integrations (CoreText, DirectWrite, Uniscribe, GDI, FreeType, cairo, glib/gobject, ICU,
-graphite2, wasm): shaping (OpenType incl. the beyond-64k formats, AAT, every complex
-shaper), fonts (outlines, metrics, variations, color, sanitizers), the public `hb_*` API,
-hb-subset, hb-raster, hb-vector and hb-gpu. The upstream C++ sources this port follows are
-kept in [.references/harfbuzz](.references/harfbuzz); [TODO.md](TODO.md) maps C++ files to
-C# and records every remaining difference with its reason.
+```sh
+dotnet add package HarfBuzz.Net
+```
 
-Validation: the upstream shaping suites (in-house 5716/5716, aots 276/276,
-text-rendering-tests 437/437) and subset suites (1132/1132 byte-identical) pass in full,
-the applicable upstream API tests are ported to xUnit, and differential tests and corruption
-fuzzers against a native 15.2 build find 0 mismatches. 1628 tests, 0 failing. Shaping runs at
-0.95–1.26× the time of native HarfBuzz 15.0 in the same process and allocates nothing in
-steady state.
+A font file does not say "draw this glyph for this letter". Letters join and change shape in Arabic, reorder in Devanagari, merge into
+ligatures (`fi`, `=>`), carry stacked marks in Thai, and move closer together through kerning. Shaping applies those rules: it takes a
+string and a font and returns the glyphs to draw, with their positions.
+
+- **The same results as HarfBuzz 15.2.** The port follows the C++ code and passes HarfBuzz's own shaping and subsetting test suites.
+- **Fast.** Shaping takes 1.0 to 1.4 times as long as the native library. See [Benchmarks](#benchmarks).
+- **.NET 11 on Windows, Linux and macOS**, compatible with native AOT and trimming.
+
+## What it does
+
+| | |
+|---|---|
+| **Shaping** | OpenType (GSUB, GPOS) and Apple (AAT) layout, every script HarfBuzz supports, vertical text |
+| **Fonts** | TrueType, CFF, CFF2, variable and colour fonts; metrics, outlines, names, math tables |
+| **Subsetting** | Keep only the glyphs that a document needs; fix or limit the axes of a variable font |
+| **Drawing** | Glyphs as pixels (with optional hinting), SVG, PDF, or data for GPU text shaders |
+| **Finding fonts** | Installed fonts by family, weight and style, and a fallback for a missing character |
+
+It does not break lines, split text into runs of one direction and script, or choose fonts for you. Those steps come before shaping, as
+with HarfBuzz itself.
+
+## Examples
+
+### Shape text
+
+```csharp
+using HarfBuzz;
+using Buffer = HarfBuzz.Buffer; // not System.Buffer
+
+var font = new Font(Face.FromFile("IBMPlexSans-Regular.ttf"));
+
+var buffer = new Buffer();
+buffer.AddUtf16("Hello, office!");
+buffer.GuessSegmentProperties(); // direction, script and language from the text
+
+Shaper.Shape(font, buffer);
+
+for (int i = 0; i < buffer.Length; i++)
+{
+    GlyphInfo glyph = buffer.GlyphInfos[i];
+    GlyphPosition position = buffer.GlyphPositions[i];
+    Console.WriteLine($"glyph {glyph.Codepoint} from character {glyph.Cluster}, advance {position.XAdvance}");
+}
+```
+
+Positions are in font units unless you call `font.SetScale`. To shape more text, call `buffer.ClearContents()` and use the same objects
+again, which avoids allocating memory for each call.
+
+### Choose features, axes and language
+
+```csharp
+var font = new Font(Face.FromFile("Roboto-Variable.ttf"));
+font.SetVariations([new Variation("wght", 700), new Variation("wdth", 85)]);
+Shaper.Shape(font, buffer, [Feature.Parse("-liga"), Feature.Parse("tnum")]); // no ligatures, tabular figures
+```
+
+```csharp
+buffer.AddUtf16("اللغة");
+buffer.Direction = Direction.RightToLeft;
+buffer.Script = Script.Arabic;
+buffer.Language = Language.FromString("ar");
+```
+
+### Draw text as pixels
+
+`TextShaper` works in pixels rather than font units, and `GlyphRasterizer` gives an 8-bit coverage mask for each glyph:
+
+```csharp
+using System.Numerics;
+using HarfBuzz;
+using HarfBuzz.Raster;
+using HarfBuzz.Shaping;
+
+FontFace face = FontFace.Load("IBMPlexSans-Regular.ttf");
+
+float x = 0;
+foreach (ShapedGlyph glyph in TextShaper.Shared.Shape("Hello", face, fontSize: 32))
+{
+    var origin = new Vector2(x + glyph.XOffset, -glyph.YOffset);
+    var pixel = new Vector2(MathF.Floor(origin.X), MathF.Floor(origin.Y));
+
+    // One byte per pixel. The bounds are relative to `pixel`, on the baseline.
+    byte[] mask = GlyphRasterizer.Shared.Rasterize(face, glyph.Glyph, 32, origin - pixel, out RasterBounds bounds);
+    // ... blend `mask` at (pixel.X + bounds.X, pixel.Y + bounds.Y)
+    x += glyph.XAdvance;
+}
+```
+
+### Export a glyph as SVG
+
+```csharp
+using HarfBuzz.Vector;
+
+font.TryGetNominalGlyph('g', out uint glyph);
+
+VectorDraw svg = VectorDraw.CreateOrFail(VectorFormat.Svg)!; // or VectorFormat.Pdf
+svg.DrawGlyph(font, glyph, VectorExtentsMode.Expand);
+File.WriteAllBytes("g.svg", svg.Render()!);
+```
+
+### Subset a font
+
+```csharp
+using HarfBuzz.Subset;
+
+var input = new SubsetInput();
+foreach (System.Text.Rune rune in "Hello, world".EnumerateRunes())
+    input.Unicodes.Add((uint)rune.Value);
+
+byte[]? subset = Subsetter.Subset(Face.FromFile("IBMPlexSans-Regular.ttf"), input); // 200 KB becomes 4 KB
+```
+
+### Coming from HarfBuzz or HarfBuzzSharp
+
+Names follow the C API: `hb_buffer_t` is `Buffer`, `hb_shape` is `Shaper.Shape`, `hb_font_set_variations` is `Font.SetVariations`. Nothing
+needs to be disposed or reference-counted.
+
+## Benchmarks
+
+Time to shape one text, against the native library (HarfBuzz 15.0 from the HarfBuzzSharp package) in the same process. Lower is better;
+1.00 means as fast as native.
+
+| Text | Font | Characters | HarfBuzz.Net | Native | Ratio |
+|---|---|---|---|---|---|
+| One word | IBM Plex Sans | 5 | 0.37 µs | 0.37 µs | 1.01 |
+| Latin, CFF font | Inter | 44 | 2.64 µs | 2.22 µs | 1.19 |
+| Thai | Noto Sans Thai | 45 | 4.48 µs | 3.69 µs | 1.20 |
+| Arabic | Noto Naskh Arabic | 60 | 4.51 µs | 3.75 µs | 1.22 |
+| Devanagari | Noto Sans Devanagari | 61 | 11.3 µs | 9.31 µs | 1.22 |
+| Source code with ligatures | Lilex | 88 | 24.8 µs | 19.7 µs | 1.26 |
+| Latin, variable font | Roboto, weight 700 | 116 | 6.35 µs | 4.84 µs | 1.29 |
+| Latin paragraph | IBM Plex Sans | 116 | 7.75 µs | 5.71 µs | 1.35 |
+| Tamil, Apple layout tables | HarfBuzz test font | 48 | 8.79 µs | 6.22 µs | 1.41 |
+| Urdu Nastaliq | Noto Nastaliq Urdu | 65 | 51.7 µs | 35.7 µs | 1.41 |
+
+- **What that means:** the Latin paragraph runs at about 15 million characters per second on one core.
+- **Memory:** no allocation per call once warmed up, except in Indic scripts (Devanagari, Bengali and
+  others), which allocate 64 bytes per syllable.
+- **Conditions:** December 2026, package 26.12.9901, .NET 11.0.1, Linux, a virtual machine with an Intel Xeon at 2.30 GHz, other work
+  running on its other cores. After a warm-up, both libraries take turns in rounds of 2 ms; the numbers are the mean of the fastest quarter
+  of 400 rounds, median of three processes. The Latin paragraph varied most between processes, from 1.08 to 1.39; the others stayed
+  within 0.15.
+
+The same texts on your machine (the Noto fonts are read from `/usr/share/fonts/truetype/noto`; texts whose font is missing are skipped):
+
+```sh
+dotnet run -c Release --project benchmarks/HarfBuzz.Benchmarks
+```
+
+That program times the two libraries one after the other, so run it on an idle machine.
+
+## How it is tested
+
+| Check | Result |
+|---|---|
+| HarfBuzz's shaping suites (in-house, AOTS, Unicode text-rendering-tests) | 6,429 of 6,429 |
+| HarfBuzz's subsetting suites | 1,132 of 1,132 files identical byte for byte |
+| Random text and damaged fonts, compared with a native build of HarfBuzz 15.2 (see TODO.md) | no differences |
+| Hinting, compared with FreeType 2.13 | all TrueType outlines and widths equal in the fonts compared |
+
+Fonts are treated as untrusted input: offsets and counts are checked, damaged tables are ignored the way HarfBuzz ignores them, and work
+is limited.
+
+Not ported: HarfBuzz's bridges to other native libraries (CoreText, DirectWrite, FreeType, ICU, Graphite, Cairo and the like).
+[TODO.md](https://github.com/curiosity-ai/harfbuzz/blob/main/TODO.md) lists every remaining difference with its reason.
+
+## Building
 
 ```sh
 dotnet build HarfBuzz.slnx
-dotnet test --solution HarfBuzz.slnx
-./pack.sh          # builds artifacts/packages/HarfBuzz.Net.*.nupkg
+dotnet test --solution HarfBuzz.slnx -c Release
+./pack.sh    # artifacts/packages/HarfBuzz.Net.*.nupkg
 ```
 
-Releases: the Azure DevOps pipeline [.devops/build-nuget.yml](.devops/build-nuget.yml) builds,
-packs and pushes `HarfBuzz.Net` to NuGet on every merge to `main`, with a CalVer version
-(`yy.M.<build id>`). It runs no tests; run them locally.
+The C++ sources that the port follows are in
+[.references/harfbuzz](https://github.com/curiosity-ai/harfbuzz/tree/main/.references/harfbuzz), for reading and for their test data only.
+[CLAUDE.md](https://github.com/curiosity-ai/harfbuzz/blob/main/CLAUDE.md) has the code layout and coding rules. Every merge to `main` that
+changes the library publishes a package, with a version made of the date and build number (`yy.M.build`).
 
-Licensed under the same "Old MIT" license as HarfBuzz ([COPYING](COPYING)).
+## Licence
+
+The "Old MIT" licence of HarfBuzz: [COPYING](https://github.com/curiosity-ai/harfbuzz/blob/main/COPYING).

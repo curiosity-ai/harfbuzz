@@ -131,24 +131,23 @@ Time to shape one text, against the native library (HarfBuzz 15.0 from the HarfB
 
 | Text | Font | Characters | HarfBuzz.Net | Native | Ratio |
 |---|---|---|---|---|---|
-| One word | IBM Plex Sans | 5 | 0.37 µs | 0.37 µs | 1.01 |
-| Latin, CFF font | Inter | 44 | 2.64 µs | 2.22 µs | 1.19 |
-| Thai | Noto Sans Thai | 45 | 4.48 µs | 3.69 µs | 1.20 |
-| Arabic | Noto Naskh Arabic | 60 | 4.51 µs | 3.75 µs | 1.22 |
-| Devanagari | Noto Sans Devanagari | 61 | 11.3 µs | 9.31 µs | 1.22 |
-| Source code with ligatures | Lilex | 88 | 24.8 µs | 19.7 µs | 1.26 |
-| Latin, variable font | Roboto, weight 700 | 116 | 6.35 µs | 4.84 µs | 1.29 |
-| Latin paragraph | IBM Plex Sans | 116 | 7.75 µs | 5.71 µs | 1.35 |
-| Tamil, Apple layout tables | HarfBuzz test font | 48 | 8.79 µs | 6.22 µs | 1.41 |
-| Urdu Nastaliq | Noto Nastaliq Urdu | 65 | 51.7 µs | 35.7 µs | 1.41 |
+| One word | IBM Plex Sans | 5 | 0.36 µs | 0.38 µs | 0.97 |
+| Latin paragraph | IBM Plex Sans | 116 | 6.15 µs | 5.68 µs | 1.08 |
+| Devanagari | Noto Sans Devanagari | 61 | 10.5 µs | 9.28 µs | 1.13 |
+| Latin, CFF font | Inter | 44 | 2.64 µs | 2.23 µs | 1.19 |
+| Thai | Noto Sans Thai | 45 | 4.37 µs | 3.67 µs | 1.19 |
+| Arabic | Noto Naskh Arabic | 60 | 4.48 µs | 3.72 µs | 1.20 |
+| Source code with ligatures | Lilex | 88 | 24.6 µs | 19.5 µs | 1.25 |
+| Latin, variable font | Roboto, weight 700 | 116 | 6.25 µs | 4.81 µs | 1.30 |
+| Tamil, Apple layout tables | HarfBuzz test font | 48 | 8.68 µs | 6.22 µs | 1.39 |
+| Urdu Nastaliq | Noto Nastaliq Urdu | 65 | 50.8 µs | 37.6 µs | 1.41 |
 
-- **What that means:** the Latin paragraph runs at about 15 million characters per second on one core.
-- **Memory:** no allocation per call once warmed up, except in Indic scripts (Devanagari, Bengali and
-  others), which allocate 64 bytes per syllable.
-- **Conditions:** December 2026, package 26.12.9901, .NET 11.0.1, Linux, a virtual machine with an Intel Xeon at 2.30 GHz, other work
-  running on its other cores. After a warm-up, both libraries take turns in rounds of 2 ms; the numbers are the mean of the fastest quarter
-  of 400 rounds, median of three processes. The Latin paragraph varied most between processes, from 1.08 to 1.39; the others stayed
-  within 0.15.
+- **What that means:** the Latin paragraph runs at about 19 million characters per second on one core.
+- **Memory:** no allocation per call once warmed up.
+- **Conditions:** December 2026, .NET 11.0.1, Linux, a virtual machine with an Intel Xeon at 2.30 GHz, other work running on its other
+  cores. Each library first shapes the text for about five seconds, with pauses, until the JIT has finished optimizing. Then the two take
+  turns in rounds of 2 ms. The numbers are the mean of the fastest quarter of 400 rounds, median of five processes. The JIT does not
+  optimize the same way every time: the Latin paragraph took 1.36 times as long as native in one of the five processes.
 
 The same texts on your machine (the Noto fonts are read from `/usr/share/fonts/truetype/noto`; texts whose font is missing are skipped):
 

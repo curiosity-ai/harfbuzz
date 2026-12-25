@@ -111,6 +111,9 @@ internal sealed class IndicShaper : OtShaper
 
     public sealed record Config(string Script, bool HasOldSpec, uint Virama, byte RephPos, RephMode RephMode, BlwfMode BlwfMode);
 
+    // Scripts with rules of their own, compared as tags: a string would be allocated for every syllable.
+    private const uint Deva = 0x44657661, Knda = 0x4B6E6461, Mlym = 0x4D6C796D, Taml = 0x54616D6C;
+
     private static readonly Config[] Configs =
     [
         new("", false, 0, IndicPosition.BeforePost, RephMode.Implicit, BlwfMode.PreAndPost),
@@ -350,9 +353,9 @@ internal sealed class IndicShaper : OtShaper
     {
         var indicPlan = (IndicShapePlan)plan.Data!;
         GlyphInfo[] info = buffer.Info;
-        string script = ScriptTag.ToString(buffer.Script.Tag);
+        uint script = buffer.Script.Tag;
 
-        if (script == "Knda" && start + 3 <= end && IsOneOf(info[start], Flag(Ra)) && IsOneOf(info[start + 1], Flag(H)) &&
+        if (script == Knda && start + 3 <= end && IsOneOf(info[start], Flag(Ra)) && IsOneOf(info[start + 1], Flag(H)) &&
             IsOneOf(info[start + 2], Flag(ZWJ)))
         {
             buffer.MergeClusters(start + 1, start + 3);
@@ -444,7 +447,7 @@ internal sealed class IndicShaper : OtShaper
 
         if (indicPlan.IsOldSpec)
         {
-            bool disallowDoubleHalants = script == "Knda";
+            bool disallowDoubleHalants = script == Knda;
             for (int i = @base + 1; i < end; i++)
             {
                 if (info[i].ShaperCategory == H)
@@ -615,7 +618,7 @@ internal sealed class IndicShaper : OtShaper
             }
         }
 
-        if (indicPlan.IsOldSpec && script == "Deva")
+        if (indicPlan.IsOldSpec && script == Deva)
         {
             for (int i = start; i + 1 < @base; i++)
             {
@@ -705,7 +708,7 @@ internal sealed class IndicShaper : OtShaper
     {
         var indicPlan = (IndicShapePlan)plan.Data!;
         GlyphInfo[] info = buffer.Info;
-        string script = ScriptTag.ToString(buffer.Script.Tag);
+        uint script = buffer.Script.Tag;
 
         uint viramaGlyph = (uint)Math.Max(0, indicPlan.ViramaGlyph);
         if (viramaGlyph != 0)
@@ -753,7 +756,7 @@ internal sealed class IndicShaper : OtShaper
                         break;
                     }
                 }
-                if (script == "Mlym")
+                if (script == Mlym)
                 {
                     for (int i = @base + 1; i < end; i++)
                     {
@@ -800,7 +803,7 @@ internal sealed class IndicShaper : OtShaper
         if (start + 1 < end && start < @base)
         {
             int newPos = @base == end ? @base - 2 : @base - 1;
-            if (script != "Mlym" && script != "Taml")
+            if (script != Mlym && script != Taml)
             {
                 while (true)
                 {
@@ -880,7 +883,7 @@ internal sealed class IndicShaper : OtShaper
                     if (GlyphInfoProps.LigatedAndDidntMultiply(info[i]))
                     {
                         int newPos = @base;
-                        if (script != "Mlym" && script != "Taml")
+                        if (script != Mlym && script != Taml)
                         {
                             while (newPos > start && !IsOneOf(info[newPos - 1], Flag(M) | Flag(MPst) | Flag(H)))
                             {

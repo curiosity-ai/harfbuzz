@@ -230,6 +230,39 @@ public sealed class ShapingTests
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
+    /// <summary>The Indic shaper, with scripts it treats specially (Knda, Mlym) and one it does not (Beng).</summary>
+    [Theory]
+    [InlineData("text-rendering-tests/fonts/NotoSansKannada-Regular.ttf", "ಕನ್ನಡ ಭಾಷೆ ರ್ಕ")]
+    [InlineData("in-house/fonts/270b89df543a7e48e206a2d830c0e10e5265c630.ttf", "സ്റ്റ്")]
+    [InlineData("in-house/fonts/1a3d8f381387dd29be1e897e4b5100ac8b4829e1.ttf", "বেবে")]
+    public void SteadyStateIndicShapingDoesNotAllocate(string fontPath, string text)
+    {
+        var debuggable = (System.Diagnostics.DebuggableAttribute?)Attribute.GetCustomAttribute(
+            typeof(Shaper).Assembly, typeof(System.Diagnostics.DebuggableAttribute));
+        if (debuggable?.IsJITOptimizerDisabled == true)
+        {
+            Assert.Skip("Allocation-free shaping is only guaranteed for optimized builds; run with -c Release.");
+        }
+        string path = Path.Combine(HintingOracleTests.RepositoryRoot, ".references/harfbuzz/test/shape/data", fontPath);
+        var font = new Font(new Face(File.ReadAllBytes(path)));
+        var buffer = new Buffer();
+        void Shape()
+        {
+            buffer.ClearContents();
+            buffer.AddUtf16(text);
+            buffer.GuessSegmentProperties();
+            Shaper.Shape(font, buffer);
+        }
+        Shape();
+        Shape();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 3; i++)
+        {
+            Shape();
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     [Fact]
     public void AlternatingShapePlansGiveTheirOwnOutputWithoutAllocating()
     {

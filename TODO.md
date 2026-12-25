@@ -362,7 +362,9 @@ TrueType outlines and advances equal. One Inter (CFF) glyph lacks a zero-length 
       (`ShapingTests.SteadyStateShapingDoesNotAllocate`, skipped in Debug because unoptimized
       code allocates a stub per `ReadOnlySpan<T>` static-data read): apply contexts are
       cached per thread, recursion match positions are kept per nesting depth, and the shape-plan
-      key compares user features through a per-thread probe (`SteadyStateShapingWithUserFeaturesDoesNotAllocate`)
+      key compares user features through a per-thread probe (`SteadyStateShapingWithUserFeaturesDoesNotAllocate`);
+      the Indic shaper compares script tags, not strings (`SteadyStateIndicShapingDoesNotAllocate`; it allocated
+      64 bytes per syllable, devanagari 1.22 → 1.13× native)
 
 ## Gaps / next
 

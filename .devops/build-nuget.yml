@@ -15,6 +15,9 @@ trigger:
     - .references/*
     - '*.md'
 
+# This pipeline publishes to NuGet, so it must not build pull requests (Azure does so unless told otherwise).
+pr: none
+
 pool:
   vmImage: 'windows-latest'
 

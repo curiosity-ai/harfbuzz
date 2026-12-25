@@ -122,3 +122,7 @@ gen_shaping autohint-shaping-plex-regular $u/IBMPlexSans-Regular-unhinted.ttf 0 
 gen_shaping autohint-shaping-plex-italic $u/IBMPlexSans-Italic-unhinted.ttf 0 gids:0-194 "13"
 gen colr-autohint-table $r/subset/data/fonts/colr-table.ttf 0 gids:0-60 "13 19.5" --color --color-image 0,0
 gen colr-autohint-rocher $r/api/fonts/RocherColorGX.abc.ttf 0 gids:0-19 "16 26" --var BVEL=30,SHDW=60 --color --color-image 0,0
+
+# GlyphHinter.Mode = Light and Mono against FreeType itself (freetype.c; written with 2.13.2). FreeType must be built without
+# HarfBuzz, as distributions do (its autohinter then maps characters through the cmap, AutohintShaping.Nominal).
+"$here/generate-freetype.sh"

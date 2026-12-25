@@ -27,10 +27,19 @@ public sealed class HintedOutline
 
     public bool IsEmpty => _verbCount == 0;
 
+    /// <summary>
+    /// The advance width of a TrueType outline that FreeType gives in the same <see cref="HintingMode"/>, in 1/64 pixel
+    /// and rounded to whole pixels; in <see cref="HintingMode.Subpixel"/> the rounded linear advance. 0 for CFF outlines,
+    /// whose hinting never moves anything horizontally, and when there is no outline. Unlike FreeType, a TrueType font's
+    /// <c>hdmx</c> table is not consulted.
+    /// </summary>
+    public int Advance { get; internal set; }
+
     public void Clear()
     {
         _coordCount = 0;
         _verbCount = 0;
+        Advance = 0;
     }
 
     private void Verb(OutlineVerb verb)

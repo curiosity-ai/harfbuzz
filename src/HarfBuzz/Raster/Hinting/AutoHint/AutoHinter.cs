@@ -178,9 +178,11 @@ internal sealed class AutoHinter
                 p.X -= pp1x;
             }
         }
-        // The hinted advance (skrifa's AdjustedMetrics) is not used: swash keeps the linear metrics.
-        _ = pp2x;
         outline.ToPath(output, ref _pathPoints, ref _pathFlags);
+        // FreeType afloader.c: glyphs without an advance keep none; fixed-width fonts, and digits that all have the
+        // same width, keep the scaled advance (except in light mode).
+        bool keepsAdvance = !target.IsLight && (face.IsFixedWidth || (style.IsDigit && metrics.DigitsHaveSameWidth));
+        output.Advance = hAdvance == 0 ? 0 : AhMath.PixRound(keepsAdvance ? HintMath.Mul(hAdvance, xScale) : pp2x - pp1x);
         return true;
     }
 

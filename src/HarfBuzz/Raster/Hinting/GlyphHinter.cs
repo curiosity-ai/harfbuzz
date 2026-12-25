@@ -112,6 +112,27 @@ public sealed class GlyphHinter
         }
     }
 
+    private HintingMode _mode;
+
+    /// <summary>
+    /// The kind of rendering to hint for: <see cref="HintingMode.Subpixel"/> (the default, what swash and so GPUI do), or
+    /// one of FreeType's load targets. Setting another mode drops the cached TrueType hinting instances.
+    /// </summary>
+    public HintingMode Mode
+    {
+        get => _mode;
+        set
+        {
+            if (_mode == value)
+            {
+                return;
+            }
+            _mode = value;
+            _lastFace = null;
+            _glyfEntries.Clear();
+        }
+    }
+
     /// <summary>The normalized coordinates the hinter uses for <paramref name="face"/> (all axes; for tests).</summary>
     internal static short[] NormalizedCoords(FontFace face) => HintingCoords.Compute(face);
 
@@ -160,11 +181,11 @@ public sealed class GlyphHinter
         {
             // swash: a size of 0 (or a font without units per em) means unscaled.
             float? ppem = pixelSize > 0 ? pixelSize : null;
-            if (!glyf.PreferInterpreter)
+            if (!glyf.PreferInterpreter || _mode == HintingMode.Light)
             {
                 // skrifa's Engine::AutoFallback: the automatic hinter for glyf fonts without instructions.
                 _autoHinter ??= new AutoHinter();
-                return _autoHinter.Draw(data.AutoHint(glyf, _autohintShaping), glyph.Value, glyf.UnitsPerEm > 0 ? ppem : null, HintingTarget.Swash, output);
+                return _autoHinter.Draw(data.AutoHint(glyf, _autohintShaping), glyph.Value, glyf.UnitsPerEm > 0 ? ppem : null, HintingTarget.For(_mode), output);
             }
             Entry entry = GetEntry(_glyfEntries, face, pixelSize > 0 ? pixelSize : 0, glyf, null, data.Coords);
             if (!entry.Enabled)
@@ -267,18 +288,18 @@ public sealed class GlyphHinter
             entry.Size = size;
             // skrifa: an instance whose fpgm or prep fails is not created, and one whose prep disables
             // hinting draws unhinted; swash then draws unhinted either way.
-            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size, coords) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null, coords);
+            entry.Enabled = glyf is not null ? Configure(entry.Instance, glyf, size, coords, HintingTarget.For(_mode)) : ConfigureCff(entry, cff!, size > 0 && cff!.UnitsPerEm > 0 ? size : null, coords);
         }
         return entry;
     }
 
     /// <summary>skrifa's <c>HintingInstance::reconfigure</c> for the interpreter; false when hinting is disabled or fails.</summary>
-    private static bool Configure(TtHintInstance instance, TtOutlines outlines, float size, short[] coords)
+    private static bool Configure(TtHintInstance instance, TtOutlines outlines, float size, short[] coords, HintingTarget target)
     {
         float? ppem = size > 0 ? size : null;
         int scale = outlines.ComputeHintedScale(ppem).Scale;
         int roundedPpem = (HintMath.Mul(scale, outlines.UnitsPerEm) + 32) >> 6;
-        if (!instance.Reconfigure(outlines, scale, roundedPpem, HintingTarget.Swash, coords, coords.Length))
+        if (!instance.Reconfigure(outlines, scale, roundedPpem, target, coords, coords.Length))
         {
             return false;
         }

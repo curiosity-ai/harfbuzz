@@ -7,7 +7,8 @@ namespace HarfBuzz.Tests;
 /// <summary>
 /// Compares <see cref="GlyphHinter"/> with swash 0.2.10 / skrifa 0.40.0, which GPUI uses on Linux: the
 /// fixtures in <c>Hinting/</c> hold the hinted outlines swash produces (verbs and points), written by
-/// <c>scripts/hinting-oracle/generate.sh</c>. Every point must match exactly.
+/// <c>scripts/hinting-oracle/generate.sh</c>. The <c>freetype-*</c> fixtures hold FreeType's own outlines and advances
+/// for the other <see cref="HintingMode"/>s. Every point must match exactly.
 /// </summary>
 public sealed class HintingOracleTests
 {
@@ -37,6 +38,28 @@ public sealed class HintingOracleTests
     [Theory]
     [MemberData(nameof(Fixtures))]
     public void OutlinesMatchSwash(string fixture) => Compare(Path.Combine(AppContext.BaseDirectory, "Hinting", fixture + ".txt"));
+
+    [Fact]
+    public void ModeChangesDropCachedOutlines()
+    {
+        var face = FontFace.Load(File.ReadAllBytes(Path.Combine(RepositoryRoot, "tests/HarfBuzz.Tests/Fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf")));
+        var glyph = face.GetGlyphIndex('a');
+        var hinter = new GlyphHinter();
+        Assert.Equal(HintingMode.Subpixel, hinter.Mode);
+        string subpixel = Outline(HintingMode.Subpixel), light = Outline(HintingMode.Light), mono = Outline(HintingMode.Mono);
+        Assert.Equal(3, new HashSet<string> { subpixel, light, mono }.Count);
+        Assert.Equal(subpixel, Outline(HintingMode.Subpixel));
+        Assert.Equal(mono, Outline(HintingMode.Mono));
+
+        string Outline(HintingMode mode)
+        {
+            hinter.Mode = mode;
+            Assert.True(hinter.TryGetOutline(face, glyph, 13, out HintedOutline outline));
+            var sb = new StringBuilder();
+            Format(outline, sb);
+            return sb.ToString();
+        }
+    }
 
     /// <summary>
     /// By-hand sweeps: set <c>HINTING_SWEEP_DIR</c> to a directory of oracle outputs in the fixture format (for
@@ -109,6 +132,22 @@ public sealed class HintingOracleTests
                     // An oracle built with skrifa's autohint_shaping feature (scripts/hinting-oracle/generate.sh --shaping).
                     hinter.AutohintShaping = AutohintShaping.BestEffort;
                     break;
+                case "mode":
+                    // FreeType's outlines for a load target (scripts/hinting-oracle/freetype.c).
+                    hinter.Mode = Enum.Parse<HintingMode>(fields[1], ignoreCase: true);
+                    break;
+                case "a":
+                    {
+                        // The hinted advance of a TrueType outline, in 1/64 pixel.
+                        Assert.NotNull(face);
+                        glyphs++;
+                        int advance = hinter.TryGetOutline(face, new GlyphId(ushort.Parse(fields[1], CultureInfo.InvariantCulture)), size, out HintedOutline hinted) ? hinted.Advance : -1;
+                        if (advance != int.Parse(fields[2], CultureInfo.InvariantCulture) && mismatches++ < 5)
+                        {
+                            report.Append($"size {size} advance of glyph {fields[1]}:\n  expected: {fields[2]}\n  ours:     {advance}\n");
+                        }
+                    }
+                    break;
                 case "c":
                     {
                         // COLRv0 layers as swash's scale_color_outline gives them with hint(true): every point must match.
@@ -134,7 +173,7 @@ public sealed class HintingOracleTests
                         }
                         if (!SameOutline(line, actual.ToString()) && mismatches++ < 5)
                         {
-                            report.Append($"size {size} color glyph {fields[1]}:\n  swash: {Truncate(line)}\n  ours:  {Truncate(actual.ToString())}\n");
+                            report.Append($"size {size} color glyph {fields[1]}:\n  expected: {Truncate(line)}\n  ours:     {Truncate(actual.ToString())}\n");
                         }
                     }
                     break;
@@ -147,7 +186,7 @@ public sealed class HintingOracleTests
                         string ours = ColorImage(colorRasterizer, face, ushort.Parse(fields[1], CultureInfo.InvariantCulture), size);
                         if (!SameImage(line, ours) && mismatches++ < 5)
                         {
-                            report.Append($"size {size} color glyph {fields[1]}:\n  swash: {Truncate(line)}\n  ours:  {Truncate(ours)}\n");
+                            report.Append($"size {size} color glyph {fields[1]}:\n  expected: {Truncate(line)}\n  ours:     {Truncate(ours)}\n");
                         }
                     }
                     break;
@@ -167,13 +206,13 @@ public sealed class HintingOracleTests
                     }
                     if (!SameOutline(line, actual.ToString()) && mismatches++ < 5)
                     {
-                        report.Append($"size {size} glyph {fields[1]}:\n  swash: {Truncate(line)}\n  ours:  {Truncate(actual.ToString())}\n");
+                        report.Append($"size {size} glyph {fields[1]}:\n  expected: {Truncate(line)}\n  ours:     {Truncate(actual.ToString())}\n");
                     }
                     break;
             }
         }
         Assert.True(glyphs > 0);
-        Assert.True(mismatches == 0, $"{mismatches} of {glyphs} outlines or images differ from swash:\n{report}");
+        Assert.True(mismatches == 0, $"{mismatches} of {glyphs} outlines or images differ from the oracle:\n{report}");
     }
 
     /// <summary>Formats our hinted color image like the oracle's <c>ci</c> lines (swash's gray 128 foreground, RGBA).</summary>

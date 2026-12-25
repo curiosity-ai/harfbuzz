@@ -151,7 +151,10 @@ internal sealed class TtGlyphLoader
                 points[i].X -= xShift;
             }
         }
-        return ToPath(points, Scratch.Flags, Scratch.Contours, _pointCount, _contourCount, output);
+        bool ok = ToPath(points, Scratch.Flags, Scratch.Contours, _pointCount, _contourCount, output);
+        // FreeType rounds the advance of every glyph loaded with hinting (ft_glyphslot_grid_fit_metrics).
+        output.Advance = HintMath.RoundF26Dot6(unchecked(_phantom[1].X - xShift));
+        return ok;
     }
 
     /// <summary>

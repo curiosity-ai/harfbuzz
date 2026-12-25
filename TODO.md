@@ -264,8 +264,13 @@ Swept by hand: URW Nimbus Sans/C059/Bookman with accented glyphs rewritten as se
 Noto Sans Hebrew VF and M+ 1 VF at 2–3 instances; AdobeVFPrototype (default and 3 instances), a 60-axis CFF2
 store; BungeeColor, Twemoji, colr-table, colr-shared-layers, RocherColorGX, GPUI's color and variable test
 fonts (color images) — about 60,000 outlines/images, all equal. Not ported because swash's options never use
-them: `Mono` and other targets, hdmx widths and hinted advances (linear metrics are preserved), COLRv1 (swash
-draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
+them: hdmx widths, COLRv1 (swash draws only COLRv0 layers in color; `ColorGlyphRasterizer` paints v1 unhinted).
+
+`GlyphHinter.Mode` selects FreeType's `FT_LOAD_TARGET_LIGHT` (`Light`) or `FT_LOAD_TARGET_MONO` (`Mono`) instead of swash's
+target (`Subpixel`, the default and unchanged), and `HintedOutline.Advance` is the advance FreeType gives with it. Compared
+with FreeType 2.13.2 (`scripts/hinting-oracle/freetype.c`): fixtures `freetype-*`, and by hand every glyph of the test
+suite's Plex, Lilex, Noto (instructed and dehinted) and Inter fonts at 11 whole sizes from 8 to 48 px in both modes: all
+TrueType outlines and advances equal. One Inter (CFF) glyph lacks a zero-length line that FreeType keeps, in every mode.
 
 ## Done
 
